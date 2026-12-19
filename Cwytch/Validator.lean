@@ -1,0 +1,129 @@
+import Cwytch.Semantics
+
+/-!
+# An executable validator
+
+Groups are matched by a "list of successes": `arrG` returns every way the
+group can match a prefix of the array (as the leftovers), so choices and
+optional entries backtrack without any extra machinery.
+
+Rules can be recursive, so the checker takes a fuel argument. Running out of
+fuel only ever makes it reject, which keeps it sound for any fuel.
+
+In a map, an entry that may repeat (`*`, `+`, `n*m`) takes the *first*
+matching map entry each time, rather than trying every one, which would be
+exponential. This keeps the validator sound but loses completeness when two
+group entries can match the same keys; listing the wildcard entry last, as
+the RFC recommends, avoids the problem.
+-/
+
+namespace Cwytch
+
+/-- Up to `n` items of `xs` satisfying `f`, from the front: every count and
+what is left after it. -/
+def arrReps (f : CBOR → Bool) : Nat → List CBOR → List (Nat × List CBOR)
+  | 0, xs => [(0, xs)]
+  | n + 1, xs =>
+    (0, xs) :: match xs with
+      | x :: xs' => if f x then (arrReps f n xs').map fun (k, r) => (k + 1, r) else []
+      | [] => []
+
+/-- Every way to take out one entry satisfying `f`. -/
+def pickAll {α : Type} (f : α → Bool) : List α → List (α × List α)
+  | [] => []
+  | x :: xs =>
+    let rest := (pickAll f xs).map fun (y, ys) => (y, x :: ys)
+    if f x then (x, xs) :: rest else rest
+
+/-- Take out the first entry satisfying `f`, if there is one. -/
+def pickFirst {α : Type} (f : α → Bool) : List α → List (α × List α)
+  | [] => []
+  | x :: xs =>
+    if f x then [(x, xs)] else (pickFirst f xs).map fun (y, ys) => (y, x :: ys)
+
+/-- Up to `n` entries satisfying `f`, taken out of `kvs`. With `first`, each
+step uses `pickFirst`, otherwise `pickAll`. -/
+def mapReps {α : Type} (f : α → Bool) (first : Bool) : Nat → List α → List (Nat × List α)
+  | 0, kvs => [(0, kvs)]
+  | n + 1, kvs =>
+    (0, kvs) :: ((if first then pickFirst f kvs else pickAll f kvs).flatMap fun (_, kvs') =>
+      (mapReps f first n kvs').map fun (k, r) => (k + 1, r))
+
+def checkPrim (lo hi : Nat) : CBOR → Bool
+  | .bytes b => lo ≤ b.length && b.length ≤ hi
+  | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
+  | .uint n => lo ≤ byteLen n && byteLen n ≤ hi
+  | _ => false
+
+/-- The most repetitions worth trying for `o` against `len` items. -/
+def Occ.bound (o : Occ) (len : Nat) : Nat := (o.hi.getD len).min len
+
+mutual
+def checkTy (S : Schema) : Nat → Ty → CBOR → Bool
+  | 0, _, _ => false
+  | fuel + 1, t, v =>
+    match t, v with
+    | .any, _ => true
+    | .uint, .uint _ => true
+    | .nint, .nint _ => true
+    | .tstr, .text _ => true
+    | .bstr, .bytes _ => true
+    | .bool, .bool _ => true
+    | .null, .null => true
+    | .undefined, .undefined => true
+    | .intLit i, v => v.toInt? == some i
+    | .textLit s, .text s' => s == s'
+    | .boolLit b, .bool b' => b == b'
+    | .range lo hi, v => match v.toInt? with
+      | some i => decide (lo ≤ i) && decide (i ≤ hi)
+      | none => false
+    | .size t lo hi, v => checkPrim lo hi v && checkTy S fuel t v
+    | .ref n, v => match S.type? n with
+      | some t => checkTy S fuel t v
+      | none => false
+    | .alt a b, v => checkTy S fuel a v || checkTy S fuel b v
+    | .array g, .array xs => (arrG S fuel g xs).any (·.isEmpty)
+    | .map g, .map kvs => (mapG S fuel g kvs).any (·.isEmpty)
+    | .tag n t, .tag m v => n == m && checkTy S fuel t v
+    | _, _ => false
+
+def arrG (S : Schema) : Nat → Group → List CBOR → List (List CBOR)
+  | 0, _, _ => []
+  | fuel + 1, g, xs =>
+    match g with
+    | .empty => [xs]
+    | .entry o _ t | .kv o _ t =>
+      (arrReps (fun x => checkTy S fuel t x) (o.bound xs.length) xs).filterMap
+        fun (k, r) => if o.allows k then some r else none
+    | .seq a b => (arrG S fuel a xs).flatMap fun ys => arrG S fuel b ys
+    | .alt a b => arrG S fuel a xs ++ arrG S fuel b xs
+    | .ref n => match S.group? n with
+      | some g => arrG S fuel g xs
+      | none => []
+
+def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → List (List (CBOR × CBOR))
+  | 0, _, _ => []
+  | fuel + 1, g, kvs =>
+    let entries (o : Occ) (k v : Ty) :=
+      (mapReps (fun p => checkTy S fuel k p.1 && checkTy S fuel v p.2)
+          (o.hi != some 1) (o.bound kvs.length) kvs).filterMap
+        fun (n, r) => if o.allows n then some r else none
+    match g with
+    | .empty => [kvs]
+    | .entry o (some l) t => entries o (.textLit l) t
+    | .entry _ none _ => []
+    | .kv o k v => entries o k v
+    | .seq a b => (mapG S fuel a kvs).flatMap fun r => mapG S fuel b r
+    | .alt a b => mapG S fuel a kvs ++ mapG S fuel b kvs
+    | .ref n => match S.group? n with
+      | some g => mapG S fuel g kvs
+      | none => []
+end
+
+/-- Fuel used by `validate`. -/
+def defaultFuel : Nat := 256
+
+def validate (S : Schema) (v : CBOR) (fuel := defaultFuel) : Bool :=
+  checkTy S fuel (.ref S.root) v
+
+end Cwytch

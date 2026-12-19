@@ -1,0 +1,10 @@
+name = "cwytch"
+version = "0.1.0"
+defaultTargets = ["Cwytch"]
+testDriver = "CwytchTest"
+
+[[lean_lib]]
+name = "Cwytch"
+
+[[lean_lib]]
+name = "CwytchTest"
