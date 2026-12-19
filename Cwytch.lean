@@ -3,4 +3,7 @@ import Cwytch.Ast
 import Cwytch.Semantics
 import Cwytch.Validator
 import Cwytch.Soundness
+import Cwytch.Surface
+import Cwytch.Parse
+import Cwytch.Format
 import Cwytch.Syntax
