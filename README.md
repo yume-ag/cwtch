@@ -40,6 +40,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/Format.lean` | A printer from that tree back to CDDL text |
 | `Cwytch/Resolve.lean` | Lowering from that tree to the core, reporting what the core can't express yet |
 | `Cwytch/Syntax.lean` | The `cddl name where ...` and `cddl_schema` commands |
+| `Cwytch/Syntax/Elab.lean` | What `cddl` blocks and `cddl_file` share: from parsed rules to Lean constants |
 | `Cwytch/Syntax/File.lean` | The `cddl_file` command, which reads a `.cddl` file while Lean compiles |
 | `Cwytch/Syntax/Env.lean` | The record of rules defined so far, which lets blocks refer to each other |
 | `Cwytch/Cli.lean`, `Main.lean` | The `cwytch` command |
@@ -48,6 +49,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `CwytchTest/Errors.lean` | Schema mistakes that are reported as compile errors |
 | `CwytchTest/File.lean` | Schemas read from `CwytchTest/cddl/*.cddl` |
 | `CwytchTest/Parse.lean` | Parsing, formatting, resolving and decoding |
+| `CwytchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
 
 See `docs/adr/` for the reasoning behind the larger decisions.
 
@@ -65,15 +67,33 @@ See `docs/adr/` for the reasoning behind the larger decisions.
   type, a duplicate rule and the wrong number of generic arguments are errors
   at that name.
 
-In `.cddl` files, also:
+Also:
 
 * sockets and other rules extended with `/=` and `//=`;
 * names with `-`, `.`, `$` and `@`;
+* optional commas between entries, and `;` comments;
 * the rest of the prelude that doesn't need floats (`tdate`, `biguint`,
   `bigint`, `encoded-cbor`, ...);
 * `#0` to `#5`, `#7.20` to `#7.23` and `#`;
 * `.default` (dropped, as it doesn't change what matches), and `.le` and
   `.lt` on `uint` (as ranges).
+
+## CDDL blocks in Lean
+
+The body of a `cddl N where` block is CDDL, exactly as in a `.cddl` file,
+read by the same parser and resolver:
+
+```lean
+cddl Net where
+  ; A comment before a rule becomes the docstring of its constant.
+  $address /= [4, bytes .size 4]
+  $address /= [6, bytes .size 16]
+  packet = { src: $address  dst: $address  ? time-to-live: 0 .. 255 }
+```
+
+The body runs up to the first line that starts in column 0, so rules must be
+indented. Comments inside a block are CDDL comments (`;`), not Lean ones
+(`--`). Errors point at the offending token in the Lean file.
 
 ## Reading `.cddl` files
 
@@ -148,8 +168,6 @@ name end up in one schema, that's an error.
 * Control operators other than `.size`, `.default`, and `.le` and `.lt` on
   `uint`. `.cbor` would need the decoder in the semantics.
 * Floats.
-* In `cddl` blocks: sockets, and names with `-`, `$` or `@`, which aren't
-  Lean identifiers. Files have both.
 * Generic arguments that are groups, and generic parameters as range bounds.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
 * Completeness of the validator. In maps, a repeated entry takes the first
@@ -161,8 +179,6 @@ name end up in one schema, that's an error.
 
 * A CBOR encoder, and a proved encode/decode round trip for the decoder.
 * `.cbor` and cuts in the core, which most of the Conway schema needs.
-* Moving the `cddl` command onto the same syntax tree and resolver, so blocks
-  and files accept the same language.
 * Differential testing against cuddle's validator on generated data.
 * A generator, with a proof that everything it produces is valid.
 * Schema inclusion ("is every Babbage value still valid under Conway?") for

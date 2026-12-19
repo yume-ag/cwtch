@@ -4,7 +4,7 @@ Date: 2026-12-19
 
 ## Status
 
-Accepted
+Accepted. The two front ends it mentions under Consequences are merged by ADR 0002.
 
 ## Context
 
