@@ -51,6 +51,6 @@ as well as at compile time.
   the cost of rewriting `Cwytch.Syntax`.
 * The parser and resolver are unverified code in front of a verified
   validator. Soundness is relative to the core schema they produce.
-* The CBOR decoder is also unverified, until there is an encoder to prove a
-  round trip against.
+* The CBOR decoder is also unverified. (Later: a round trip with an
+  encoder is proved; see `Cwytch/CBOR/RoundTrip.lean`.)
 * Comments survive formatting only before and after rules and group entries.

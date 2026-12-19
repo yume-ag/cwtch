@@ -30,7 +30,9 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | File | Contents |
 | --- | --- |
 | `Cwytch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
-| `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding (not verified yet) |
+| `Cwytch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization) |
+| `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding |
+| `Cwytch/CBOR/RoundTrip.lean` | `decode_encodeBytes : decode (encodeBytes v) = .ok v`, for items with arguments below 2^64 |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `HasTy S t v`: what it means for `v` to match `t`, as inductive relations |
 | `Cwytch/Validator.lean` | An executable validator (list-of-successes matching, with fuel) |
@@ -50,6 +52,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `CwytchTest/File.lean` | Schemas read from `CwytchTest/cddl/*.cddl` |
 | `CwytchTest/Parse.lean` | Parsing, formatting, resolving and decoding |
 | `CwytchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
+| `CwytchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
 
 See `docs/adr/` for the reasoning behind the larger decisions.
 
@@ -177,8 +180,10 @@ name end up in one schema, that's an error.
 
 ## Possible next steps
 
-* A CBOR encoder, and a proved encode/decode round trip for the decoder.
 * `.cbor` and cuts in the core, which most of the Conway schema needs.
+* Proving more about the decoder: that it accepts only well-formed CBOR,
+  and what it does with encodings other than the encoder's (indefinite
+  lengths, longer arguments).
 * Differential testing against cuddle's validator on generated data.
 * A generator, with a proof that everything it produces is valid.
 * Schema inclusion ("is every Babbage value still valid under Conway?") for
