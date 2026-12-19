@@ -3,219 +3,150 @@ import Cwytch.Semantics
 /-!
 # An executable validator
 
-Groups are matched by a "list of successes": `arrG` returns every way the
-group can match a prefix of the array (as the leftovers), so choices and
-optional entries backtrack without any extra machinery.
+Computes the outcomes of `Cwytch.Semantics`: PEG matching, with greedy
+repetition, ordered choice, map picks and cuts (ADR 0004). There is no
+search: each group gives one outcome.
 
-Rules can be recursive, so the checker takes a fuel argument. Running out of
-fuel only ever makes it reject, which keeps it sound for any fuel.
+Rules can be recursive, so the checker takes fuel. Running out of fuel gives
+`none`, which is kept apart from a `false` result: treating it as "doesn't
+match" would change what a greedy repetition or an ordered choice does next.
+`validate` accepts only when the outcome is `some true`, so it is sound for
+any fuel.
 
-In a map, an entry that may repeat (`*`, `+`, `n*m`) takes the *first*
-matching map entry each time, rather than trying every one, which would be
-exponential. This keeps the validator sound but loses completeness when two
-group entries can match the same keys; listing the wildcard entry last, as
-the RFC recommends, avoids the problem.
+The helpers for repetitions take the type check as a function, so that each
+function here recurses on one argument (fuel, a list, or a budget), and the
+kernel can evaluate `validate` (for `decide +kernel`).
 -/
 
 namespace Cwytch
 
-/-- Up to `n` items of `xs` satisfying `f`, from the front: every count and
-what is left after it. -/
-def arrReps (f : CBOR → Bool) : Nat → List CBOR → List (Nat × List CBOR)
-  | 0, xs => [(0, xs)]
-  | n + 1, xs =>
-    (0, xs) :: match xs with
-      | x :: xs' => if f x then (arrReps f n xs').map fun (k, r) => (k + 1, r) else []
-      | [] => []
+/-- Greedily, how many items from the start of `xs` satisfy `f` (at most
+`allow`), and what is left. `none` if `f` runs out of fuel. -/
+def arrReps (f : CBOR → Option Bool) : Option Nat → List CBOR → Option (Nat × List CBOR)
+  | some 0, xs => some (0, xs)
+  | _, [] => some (0, [])
+  | allow, x :: xs => do
+    if ← f x then
+      let (k, r) ← arrReps f (Occ.dec allow) xs
+      return (k + 1, r)
+    else return (0, x :: xs)
 
-/-- Every way to take out one entry satisfying `f`. -/
-def pickAll {α : Type} (f : α → Bool) : List α → List (α × List α)
-  | [] => []
-  | x :: xs =>
-    let rest := (pickAll f xs).map fun (y, ys) => (y, x :: ys)
-    if f x then (x, xs) :: rest else rest
+/-- Pick a member out of a map for an entry whose key satisfies `fk` and
+value `fv`: the first member whose key and value match. With `cut`, the
+first member whose key matches is the one, and if its value doesn't, that is
+a cut. -/
+def mapPick (fk fv : CBOR → Option Bool) (cut : Bool) : List (CBOR × CBOR) → Option PickOut
+  | [] => some .none
+  | (a, b) :: kvs => do
+    if ← fk a then
+      if ← fv b then return .found kvs
+      else if cut then return .cut
+      else return (← mapPick fk fv cut kvs).cons (a, b)
+    else return (← mapPick fk fv cut kvs).cons (a, b)
 
-/-- Take out the first entry satisfying `f`, if there is one. -/
-def pickFirst {α : Type} (f : α → Bool) : List α → List (α × List α)
-  | [] => []
-  | x :: xs =>
-    if f x then [(x, xs)] else (pickFirst f xs).map fun (y, ys) => (y, x :: ys)
-
-/-- Up to `n` entries satisfying `f`, taken out of `kvs`. With `first`, each
-step uses `pickFirst`, otherwise `pickAll`. -/
-def mapReps {α : Type} (f : α → Bool) (first : Bool) : Nat → List α → List (Nat × List α)
-  | 0, kvs => [(0, kvs)]
-  | n + 1, kvs =>
-    (0, kvs) :: ((if first then pickFirst f kvs else pickAll f kvs).flatMap fun (_, kvs') =>
-      (mapReps f first n kvs').map fun (k, r) => (k + 1, r))
-
-/-! ## Faster versions, proved equal
-
-The definitions above are the reference: proofs, and `decide +kernel`, use
-them. Compiled code uses the versions below instead, through `@[csimp]`,
-which Lean accepts only with a proof that the two are equal (ADR 0003). -/
-
-/-- `arrReps` in one pass: the counts in reverse, after `acc`. -/
-def arrRepsGo (f : CBOR → Bool) (k : Nat) : Nat → List CBOR → List (Nat × List CBOR) →
-    List (Nat × List CBOR)
-  | 0, xs, acc => (k, xs) :: acc
-  | n + 1, xs, acc => match xs with
-    | x :: xs' => if f x then arrRepsGo f (k + 1) n xs' ((k, xs) :: acc) else (k, xs) :: acc
-    | [] => (k, xs) :: acc
-
-/-- `arrReps`, in linear time. -/
-def arrRepsFast (f : CBOR → Bool) (n : Nat) (xs : List CBOR) : List (Nat × List CBOR) :=
-  (arrRepsGo f 0 n xs []).reverse
-
-theorem arrRepsGo_eq (f : CBOR → Bool) : ∀ (n k : Nat) (xs : List CBOR) acc,
-    arrRepsGo f k n xs acc = ((arrReps f n xs).map fun (j, r) => (k + j, r)).reverse ++ acc := by
-  intro n
-  induction n with
-  | zero => intro k xs acc; simp [arrRepsGo, arrReps]
-  | succ n ih =>
-    intro k xs acc
-    cases xs with
-    | nil => simp [arrRepsGo, arrReps]
-    | cons x xs =>
-      by_cases h : f x <;>
-        simp [arrRepsGo, arrReps, h, ih, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
-
-@[csimp] theorem arrReps_eq_fast : @arrReps = @arrRepsFast := by
-  funext f n xs
-  simp [arrRepsFast, arrRepsGo_eq]
-
-theorem pickFirst_length {α : Type} (f : α → Bool) : ∀ l : List α, (pickFirst f l).length ≤ 1
-  | [] => by simp [pickFirst]
-  | x :: xs => by
-    by_cases h : f x <;> simp [pickFirst, h, pickFirst_length f xs]
-
-/-- `mapReps` with `first`, in one pass: `pickFirst` gives at most one way
-on at each step, so the counts form a chain. -/
-def mapRepsGo {α : Type} (f : α → Bool) (k : Nat) : Nat → List α → List (Nat × List α) →
-    List (Nat × List α)
-  | 0, kvs, acc => (k, kvs) :: acc
-  | n + 1, kvs, acc => match pickFirst f kvs with
-    | [(_, kvs')] => mapRepsGo f (k + 1) n kvs' ((k, kvs) :: acc)
-    | _ => (k, kvs) :: acc
-
-/-- `mapReps` without `first`, as it is. It is a copy rather than a call to
-`mapReps`, which compiled code would turn back into `mapRepsFast`. -/
-def mapRepsAll {α : Type} (f : α → Bool) : Nat → List α → List (Nat × List α)
-  | 0, kvs => [(0, kvs)]
-  | n + 1, kvs =>
-    (0, kvs) :: ((pickAll f kvs).flatMap fun (_, kvs') =>
-      (mapRepsAll f n kvs').map fun (k, r) => (k + 1, r))
-
-/-- `mapReps`, in linear time when `first` (the case of `*`, `+` and `n*m`). -/
-def mapRepsFast {α : Type} (f : α → Bool) (first : Bool) (n : Nat) (kvs : List α) :
-    List (Nat × List α) :=
-  if first then (mapRepsGo f 0 n kvs []).reverse else mapRepsAll f n kvs
-
-theorem mapRepsGo_eq {α : Type} (f : α → Bool) : ∀ (n k : Nat) (kvs : List α) acc,
-    mapRepsGo f k n kvs acc =
-      ((mapReps f true n kvs).map fun (j, r) => (k + j, r)).reverse ++ acc := by
-  intro n
-  induction n with
-  | zero => intro k kvs acc; simp [mapRepsGo, mapReps]
-  | succ n ih =>
-    intro k kvs acc
-    have hlen := pickFirst_length f kvs
-    rcases h : pickFirst f kvs with _ | ⟨⟨y, kvs'⟩, _ | ⟨q, r⟩⟩
-    · simp [mapRepsGo, mapReps, h]
-    · simp [mapRepsGo, mapReps, h, ih, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
-    · simp [h] at hlen
-
-theorem mapRepsAll_eq {α : Type} (f : α → Bool) : ∀ n (kvs : List α),
-    mapRepsAll f n kvs = mapReps f false n kvs := by
-  intro n
-  induction n with
-  | zero => intro kvs; simp [mapRepsAll, mapReps]
-  | succ n ih => intro kvs; simp [mapRepsAll, mapReps, ih]
-
-@[csimp] theorem mapReps_eq_fast : @mapReps = @mapRepsFast := by
-  funext α f first n kvs
-  cases first <;> simp [mapRepsFast, mapRepsGo_eq, mapRepsAll_eq]
-
-def checkPrim (lo hi : Nat) : CBOR → Bool
-  | .bytes b => lo ≤ b.length && b.length ≤ hi
-  | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
-  | .uint n => lo ≤ hi && byteLen n ≤ hi
-  | _ => false
-
-/-- The most repetitions worth trying for `o` against `len` items. -/
-def Occ.bound (o : Occ) (len : Nat) : Nat := (o.hi.getD len).min len
+/-- Greedily pick members for an entry, at most `allow` of them: how many,
+and what is left, or `none` inside for a cut. `budget` bounds the number of
+picks; each takes a member out, so one more than the map's size is enough. -/
+def mapReps (fk fv : CBOR → Option Bool) (cut : Bool) :
+    Nat → Option Nat → List (CBOR × CBOR) → Option (Option (Nat × List (CBOR × CBOR)))
+  | 0, _, _ => none
+  | budget + 1, allow, kvs =>
+    if allow = some 0 then some (some (0, kvs)) else do
+    match ← mapPick fk fv cut kvs with
+    | .none => return some (0, kvs)
+    | .cut => return none
+    | .found kvs' =>
+      return (← mapReps fk fv cut budget (Occ.dec allow) kvs').map fun (n, rest) => (n + 1, rest)
 
 mutual
-def checkTy (S : Schema) : Nat → Ty → CBOR → Bool
-  | 0, _, _ => false
+/-- The outcome of matching `v` against `t`, or `none` when out of fuel. -/
+def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
+  | 0, _, _ => none
   | fuel + 1, t, v =>
-    match t, v with
-    | .any, _ => true
-    | .uint, .uint _ => true
-    | .nint, .nint _ => true
-    | .tstr, .text _ => true
-    | .bstr, .bytes _ => true
-    | .bool, .bool _ => true
-    | .null, .null => true
-    | .undefined, .undefined => true
-    | .intLit i, v => v.toInt? == some i
-    | .textLit s, .text s' => s == s'
-    | .bytesLit b, .bytes b' => b == b'
-    | .boolLit b, .bool b' => b == b'
-    | .range lo hi, v => match v.toInt? with
-      | some i => decide (lo ≤ i) && decide (i ≤ hi)
-      | none => false
-    | .size t lo hi, v => checkPrim lo hi v && checkTy S fuel t v
-    | .cbor base inner seq, .bytes b =>
-      checkTy S fuel base (.bytes b) && match CBOR.decodeContent seq b with
-        | some w => checkTy S fuel inner w
-        | none => false
-    | .ref n args, v => match S.type? n args with
+    match t with
+    | .size t lo hi => do return (← checkTy S fuel t v) && checkPrim lo hi v
+    | .cbor base inner seq =>
+      match v with
+      | .bytes b => do
+        if ← checkTy S fuel base (.bytes b) then
+          match CBOR.decodeContent seq b with
+          | some w => checkTy S fuel inner w
+          | none => return false
+        else return false
+      | _ => some false
+    | .ref n args =>
+      match S.type? n args with
       | some t => checkTy S fuel t v
-      | none => false
-    | .alt a b, v => checkTy S fuel a v || checkTy S fuel b v
-    | .array g, .array xs => (arrG S fuel g xs).any (·.isEmpty)
-    | .map g, .map kvs => (mapG S fuel g kvs).any (·.isEmpty)
-    | .tag n t, .tag m v => n == m && checkTy S fuel t v
-    | _, _ => false
+      | none => some false
+    | .param _ => some false
+    | .alt a b => do if ← checkTy S fuel a v then return true else checkTy S fuel b v
+    | .array g =>
+      match v with
+      | .array xs => arrDone <$> arrG S fuel g xs
+      | _ => some false
+    | .map g =>
+      match v with
+      | .map kvs => MapOut.done <$> mapG S fuel g kvs
+      | _ => some false
+    | .tag n t =>
+      match v with
+      | .tag m w => if n = m then checkTy S fuel t w else some false
+      | _ => some false
+    | t => some (primMatch t v)
 
-def arrG (S : Schema) : Nat → Group → List CBOR → List (List CBOR)
-  | 0, _, _ => []
+/-- The outcome of matching `g` against the start of `xs`. -/
+def arrG (S : Schema) : Nat → Group → List CBOR → Option (Option (List CBOR))
+  | 0, _, _ => none
   | fuel + 1, g, xs =>
     match g with
-    | .empty => [xs]
-    | .entry o _ t | .kv o _ t _ =>
-      (arrReps (fun x => checkTy S fuel t x) (o.bound xs.length) xs).filterMap
-        fun (k, r) => if o.allows k then some r else none
-    | .seq a b => (arrG S fuel a xs).flatMap fun ys => arrG S fuel b ys
-    | .alt a b => arrG S fuel a xs ++ arrG S fuel b xs
-    | .ref n args => match S.group? n args with
+    | .empty => some (some xs)
+    | .entry o _ t | .kv o _ t _ => do
+      let (k, rest) ← arrReps (checkTy S fuel t) o.hi xs
+      return if o.lo ≤ k then some rest else none
+    | .seq a b => do
+      match ← arrG S fuel a xs with
+      | some ys => arrG S fuel b ys
+      | none => return none
+    | .alt a b => do
+      match ← arrG S fuel a xs with
+      | some ys => return some ys
+      | none => arrG S fuel b xs
+    | .ref n args =>
+      match S.group? n args with
       | some g => arrG S fuel g xs
-      | none => []
+      | none => some none
 
-def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → List (List (CBOR × CBOR))
-  | 0, _, _ => []
+/-- The outcome of matching `g` against the members `kvs` of a map. -/
+def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → Option MapOut
+  | 0, _, _ => none
   | fuel + 1, g, kvs =>
-    let entries (o : Occ) (k v : Ty) :=
-      (mapReps (fun p => checkTy S fuel k p.1 && checkTy S fuel v p.2)
-          (o.hi != some 1) (o.bound kvs.length) kvs).filterMap
-        fun (n, r) => if o.allows n then some r else none
     match g with
-    | .empty => [kvs]
-    | .entry o (some l) t => entries o (.textLit l) t
-    | .entry _ none _ => []
-    | .kv o k v _ => entries o k v
-    | .seq a b => (mapG S fuel a kvs).flatMap fun r => mapG S fuel b r
-    | .alt a b => mapG S fuel a kvs ++ mapG S fuel b kvs
-    | .ref n args => match S.group? n args with
+    | .empty => some (.ok kvs)
+    | .entry o (some l) t =>
+      repsOut o <$> mapReps (checkTy S fuel (.textLit l)) (checkTy S fuel t) true
+        (kvs.length + 1) o.hi kvs
+    | .entry _ none _ => some .fail
+    | .kv o k v cut =>
+      repsOut o <$> mapReps (checkTy S fuel k) (checkTy S fuel v) cut (kvs.length + 1) o.hi kvs
+    | .seq a b => do
+      match ← mapG S fuel a kvs with
+      | .ok kvs' => mapG S fuel b kvs'
+      | r => return r
+    | .alt a b => do
+      match ← mapG S fuel a kvs with
+      | .fail => mapG S fuel b kvs
+      | r => return r
+    | .ref n args =>
+      match S.group? n args with
       | some g => mapG S fuel g kvs
-      | none => []
+      | none => some .fail
 end
 
 /-- Fuel used by `validate`. -/
 def defaultFuel : Nat := 256
 
+/-- Whether `v` matches the root of `S`, within `fuel`. -/
 def validate (S : Schema) (v : CBOR) (fuel := defaultFuel) : Bool :=
-  checkTy S fuel (.ref S.root []) v
+  checkTy S fuel (.ref S.root []) v == some true
 
 end Cwytch

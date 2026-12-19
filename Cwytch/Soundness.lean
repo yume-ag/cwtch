@@ -3,223 +3,283 @@ import Cwytch.Validator
 /-!
 # The validator is sound
 
-`validate S v = true → Valid S v`, for any fuel. Completeness does not hold in
-general (see the note on maps in `Cwytch.Validator`), and fuel can run out.
+Every outcome the validator computes is the one the semantics gives:
+`checkTy S fuel t v = some b → Matches S t v b`, and likewise for groups. In
+particular `validate S v fuel = true → Valid S v`, for any fuel.
 -/
 
 namespace Cwytch
 
-theorem arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Bool}
-    (hf : ∀ x, f x = true → HasTy S t x) :
-    ∀ {n xs k r}, (k, r) ∈ arrReps f n xs → ArrReps S t k xs r := by
-  intro n
-  induction n with
-  | zero => intro xs k r h; simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .zero
-  | succ n ih =>
-    intro xs k r h
-    simp only [arrReps, List.mem_cons, Prod.mk.injEq] at h
-    rcases h with ⟨rfl, rfl⟩ | h
-    · exact .zero
-    · cases xs with
-      | nil => simp at h
-      | cons x xs =>
-        simp only at h
-        split at h
-        · simp only [List.mem_map, Prod.exists, Prod.mk.injEq] at h
-          obtain ⟨k', r', hm, rfl, rfl⟩ := h
-          exact .succ (hf x ‹_›) (ih hm)
-        · simp at h
-
-theorem pickAll_sound {α : Type} {f : α → Bool} :
-    ∀ {xs : List α} {y ys}, (y, ys) ∈ pickAll f xs → Pick y xs ys ∧ f y = true := by
+theorem arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
+    (hf : ∀ x b, f x = some b → Matches S t x b) :
+    ∀ {xs allow k r}, arrReps f allow xs = some (k, r) → ArrReps S t allow xs k r := by
   intro xs
   induction xs with
-  | nil => simp [pickAll]
+  | nil =>
+    intro allow k r h
+    match allow with
+    | some 0 => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
+    | some (n + 1) => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .nil (by simp)
+    | none => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .nil (by simp)
   | cons x xs ih =>
-    intro y ys h
-    have hrest : (y, ys) ∈ (pickAll f xs).map (fun p => (p.1, x :: p.2)) →
-        Pick y (x :: xs) ys ∧ f y = true := by
-      intro h
-      simp only [List.mem_map, Prod.exists, Prod.mk.injEq] at h
-      obtain ⟨y', ys', hm, rfl, rfl⟩ := h
-      obtain ⟨hp, hy⟩ := ih hm
-      exact ⟨.tail hp, hy⟩
-    simp only [pickAll] at h
-    split at h
-    · rcases List.mem_cons.mp h with h | h
-      · simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨.head, ‹_›⟩
-      · exact hrest h
-    · exact hrest h
+    intro allow k r h
+    have step : allow ≠ some 0 → ArrReps S t allow (x :: xs) k r := by
+      intro hne
+      have h' : (do
+          if ← f x then
+            let (k, r) ← arrReps f (Occ.dec allow) xs
+            return (k + 1, r)
+          else return (0, x :: xs) : Option (Nat × List CBOR)) = some (k, r) := by
+        match allow, hne with
+        | some (n + 1), _ => simpa [arrReps] using h
+        | none, _ => simpa [arrReps] using h
+      cases hx : f x with
+      | none => simp [hx] at h'
+      | some b =>
+        cases b with
+        | false =>
+          simp [hx] at h'
+          obtain ⟨rfl, rfl⟩ := h'
+          exact .stop hne (hf _ _ hx)
+        | true =>
+          simp only [hx, ite_true, Option.pure_def, Option.bind_eq_bind, Option.bind_some] at h'
+          cases hr : arrReps f (Occ.dec allow) xs with
+          | none => simp [hr] at h'
+          | some p =>
+            obtain ⟨k', r'⟩ := p
+            simp [hr] at h'
+            obtain ⟨rfl, rfl⟩ := h'
+            exact .step hne (hf _ _ hx) (ih hr)
+    match allow with
+    | some 0 => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
+    | some (n + 1) => exact step (by simp)
+    | none => exact step (by simp)
 
-theorem pickFirst_sound {α : Type} {f : α → Bool} :
-    ∀ {xs : List α} {y ys}, (y, ys) ∈ pickFirst f xs → Pick y xs ys ∧ f y = true := by
-  intro xs
-  induction xs with
-  | nil => simp [pickFirst]
-  | cons x xs ih =>
-    intro y ys h
-    simp only [pickFirst] at h
-    split at h
-    · simp only [List.mem_singleton, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h; exact ⟨.head, ‹_›⟩
-    · simp only [List.mem_map, Prod.exists, Prod.mk.injEq] at h
-      obtain ⟨y', ys', hm, rfl, rfl⟩ := h
-      obtain ⟨hp, hy⟩ := ih hm
-      exact ⟨.tail hp, hy⟩
+theorem mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
+    (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
+    ∀ {kvs r}, mapPick fk fv cut kvs = some r → MapPick S k v cut kvs r := by
+  intro kvs
+  induction kvs with
+  | nil => intro r h; simp [mapPick] at h; subst h; exact .nil
+  | cons p kvs ih =>
+    obtain ⟨a, b⟩ := p
+    intro r h
+    simp only [mapPick] at h
+    cases hka : fk a with
+    | none => simp [hka] at h
+    | some kb =>
+      cases kb with
+      | false =>
+        simp only [hka, Option.bind_eq_bind, Option.bind_some, Bool.false_eq_true, ite_false] at h
+        cases hr : mapPick fk fv cut kvs with
+        | none => simp [hr] at h
+        | some r' =>
+          simp [hr] at h; subst h
+          exact .skipKey (hk _ _ hka) (ih hr)
+      | true =>
+        simp only [hka, Option.bind_eq_bind, Option.bind_some, ite_true] at h
+        cases hvb : fv b with
+        | none => simp [hvb] at h
+        | some vb =>
+          cases vb with
+          | true => simp [hvb] at h; subst h; exact .hit (hk _ _ hka) (hv _ _ hvb)
+          | false =>
+            cases cut with
+            | true => simp [hvb] at h; subst h; exact .cut (hk _ _ hka) (hv _ _ hvb)
+            | false =>
+              simp only [hvb, Option.bind_some, Bool.false_eq_true, ite_false] at h
+              cases hr : mapPick fk fv false kvs with
+              | none => simp [hr] at h
+              | some r' =>
+                simp [hr] at h; subst h
+                exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr)
 
-theorem mapReps_sound {S : Schema} {k v : Ty} {f : CBOR × CBOR → Bool} {first : Bool}
-    (hf : ∀ p, f p = true → HasTy S k p.1 ∧ HasTy S v p.2) :
-    ∀ {m kvs n r}, (n, r) ∈ mapReps f first m kvs → MapReps S k v n kvs r := by
-  intro m
-  induction m with
-  | zero => intro kvs n r h; simp [mapReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .zero
-  | succ m ih =>
-    intro kvs n r h
-    simp only [mapReps, List.mem_cons, Prod.mk.injEq] at h
-    rcases h with ⟨rfl, rfl⟩ | h
-    · exact .zero
-    · simp only [List.mem_flatMap, List.mem_map, Prod.exists, Prod.mk.injEq] at h
-      obtain ⟨a, b, kvs', hpick, n', r', hm, rfl, rfl⟩ := h
-      have ⟨hp, hfp⟩ : Pick (a, b) kvs kvs' ∧ f (a, b) = true := by
-        cases first
-        · exact pickAll_sound (by simpa using hpick)
-        · exact pickFirst_sound (by simpa using hpick)
-      obtain ⟨ha, hb⟩ := hf _ hfp
-      exact .succ hp ha hb (ih hm)
-
-theorem checkPrim_sound {S : Schema} {t : Ty} {lo hi : Nat} {v : CBOR}
-    (hp : checkPrim lo hi v = true) (ht : HasTy S t v) : HasTy S (.size t lo hi) v := by
-  cases v <;> simp [checkPrim] at hp
-  · exact .sizeUInt ht hp.1 hp.2
-  · exact .sizeBytes ht hp.1 hp.2
-  · exact .sizeText ht hp.1 hp.2
+theorem mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
+    (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
+    ∀ {budget allow kvs r}, mapReps fk fv cut budget allow kvs = some r → MapReps S k v cut allow kvs r := by
+  intro budget
+  induction budget with
+  | zero => intro allow kvs r h; simp [mapReps] at h
+  | succ budget ih =>
+    intro allow kvs r h
+    by_cases hne : allow = some 0
+    · subst hne; simp [mapReps] at h; subst h; exact .full
+    · simp only [mapReps, hne, ite_false] at h
+      have h' := h
+      cases hp : mapPick fk fv cut kvs with
+      | none => simp [hp] at h'
+      | some p =>
+        have hpick := mapPick_sound hk hv hp
+        cases p with
+        | none => simp [hp] at h'; subst h'; exact .stop hne hpick
+        | cut => simp [hp] at h'; subst h'; exact .cut hne hpick
+        | found kvs' =>
+          simp only [hp, Option.bind_eq_bind, Option.bind_some] at h'
+          cases hr : mapReps fk fv cut budget (Occ.dec allow) kvs' with
+          | none => simp [hr] at h'
+          | some r' =>
+            simp [hr] at h'; subst h'
+            exact .step hne hpick (ih hr)
 
 theorem sound (S : Schema) : ∀ fuel,
-    (∀ t v, checkTy S fuel t v = true → HasTy S t v) ∧
-    (∀ g xs r, r ∈ arrG S fuel g xs → ArrG S g xs r) ∧
-    (∀ g kvs r, r ∈ mapG S fuel g kvs → MapG S g kvs r) := by
+    (∀ t v b, checkTy S fuel t v = some b → Matches S t v b) ∧
+    (∀ g xs r, arrG S fuel g xs = some r → ArrMatch S g xs r) ∧
+    (∀ g kvs r, mapG S fuel g kvs = some r → MapMatch S g kvs r) := by
   intro fuel
   induction fuel with
   | zero =>
-    refine ⟨fun _ _ h => ?_, fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;>
+    refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;>
       simp [checkTy, arrG, mapG] at h
   | succ fuel ih =>
     obtain ⟨ihT, ihA, ihM⟩ := ih
     refine ⟨?_, ?_, ?_⟩
-    · intro t v h
+    · intro t v b h
       cases t with
-      | any => exact .any
-      | uint => cases v <;> simp [checkTy] at h; exact .uint
-      | nint => cases v <;> simp [checkTy] at h; exact .nint
-      | tstr => cases v <;> simp [checkTy] at h; exact .tstr
-      | bstr => cases v <;> simp [checkTy] at h; exact .bstr
-      | bool => cases v <;> simp [checkTy] at h; exact .bool
-      | null => cases v <;> simp [checkTy] at h; exact .null
-      | undefined => cases v <;> simp [checkTy] at h; exact .undefined
-      | intLit i => simp [checkTy] at h; exact .intLit h
-      | textLit s => cases v <;> simp [checkTy] at h; subst h; exact .textLit
-      | bytesLit b => cases v <;> simp [checkTy] at h; subst h; exact .bytesLit
-      | boolLit b => cases v <;> simp [checkTy] at h; subst h; exact .boolLit
-      | range lo hi =>
-        simp only [checkTy] at h
-        split at h
-        · simp at h; exact .range ‹_› h.1 h.2
-        · simp at h
       | size t lo hi =>
-        simp only [checkTy, Bool.and_eq_true] at h
-        exact checkPrim_sound h.1 (ihT _ _ h.2)
+        simp only [checkTy, Option.bind_eq_bind] at h
+        cases ht : checkTy S fuel t v with
+        | none => simp [ht] at h
+        | some b' => simp [ht] at h; subst h; exact .size (ihT _ _ _ ht)
       | cbor base inner seq =>
-        cases v <;> simp only [checkTy, Bool.and_eq_true, Bool.false_eq_true] at h
-        obtain ⟨h1, h2⟩ := h
-        split at h2
-        · exact .cbor (ihT _ _ h1) ‹_› (ihT _ _ h2)
-        · simp at h2
+        cases v with
+        | bytes bs =>
+          simp only [checkTy, Option.bind_eq_bind] at h
+          cases hb : checkTy S fuel base (.bytes bs) with
+          | none => simp [hb] at h
+          | some ok =>
+            cases ok with
+            | false => simp [hb] at h; subst h; exact .cborBase (ihT _ _ _ hb)
+            | true =>
+              simp only [hb, Option.bind_some, ite_true] at h
+              cases hd : CBOR.decodeContent seq bs with
+              | none => simp [hd] at h; subst h; exact .cborUndecodable (ihT _ _ _ hb) hd
+              | some w => simp [hd] at h; exact .cbor (ihT _ _ _ hb) hd (ihT _ _ _ h)
+        | _ => simp [checkTy] at h; subst h; exact .cborOther (by simp)
       | ref n args =>
         simp only [checkTy] at h
         split at h
-        · exact .ref ‹_› (ihT _ _ h)
-        · simp at h
-      | param i => simp [checkTy] at h
-      | alt a b =>
-        simp only [checkTy, Bool.or_eq_true] at h
-        rcases h with h | h
-        · exact .altL (ihT _ _ h)
-        · exact .altR (ihT _ _ h)
+        · exact .ref ‹_› (ihT _ _ _ h)
+        · simp at h; subst h; exact .refNone ‹_›
+      | param i => simp [checkTy] at h; subst h; exact .param
+      | alt a c =>
+        simp only [checkTy, Option.bind_eq_bind] at h
+        cases ha : checkTy S fuel a v with
+        | none => simp [ha] at h
+        | some ra =>
+          cases ra with
+          | true => simp [ha] at h; subst h; exact .altL (ihT _ _ _ ha)
+          | false => simp [ha] at h; exact .altR (ihT _ _ _ ha) (ihT _ _ _ h)
       | array g =>
-        cases v <;> simp [checkTy] at h
-        exact .array (ihA _ _ _ h)
+        cases v with
+        | array xs =>
+          simp only [checkTy] at h
+          cases hg : arrG S fuel g xs with
+          | none => simp [hg] at h
+          | some o => simp [hg] at h; subst h; exact .array (ihA _ _ _ hg)
+        | _ => simp [checkTy] at h; subst h; exact .arrayOther (by simp)
       | map g =>
-        cases v <;> simp [checkTy] at h
-        exact .map (ihM _ _ _ h)
+        cases v with
+        | map kvs =>
+          simp only [checkTy] at h
+          cases hg : mapG S fuel g kvs with
+          | none => simp [hg] at h
+          | some o => simp [hg] at h; subst h; exact .map (ihM _ _ _ hg)
+        | _ => simp [checkTy] at h; subst h; exact .mapOther (by simp)
       | tag n t =>
-        cases v <;> simp [checkTy] at h
-        obtain ⟨rfl, h⟩ := h
-        exact .tag (ihT _ _ h)
+        cases v with
+        | tag m w =>
+          simp only [checkTy] at h
+          split at h
+          · subst_vars; exact .tag (ihT _ _ _ h)
+          · simp at h; subst h; exact .tagOther ‹_›
+        | _ => simp [checkTy] at h; subst h; exact .tagNot (by simp)
+      | _ => simp [checkTy] at h; subst h; exact .prim rfl
     · intro g xs r h
       cases g with
       | empty => simp [arrG] at h; subst h; exact .empty
       | entry o l t =>
-        simp only [arrG, List.mem_filterMap, Option.ite_none_right_eq_some,
-          Option.some.injEq, Prod.exists] at h
-        obtain ⟨k, r', hm, ho, rfl⟩ := h
-        exact .entry (arrReps_sound (fun x hx => ihT _ _ hx) hm) ho
-      | kv o key t _ =>
-        simp only [arrG, List.mem_filterMap, Option.ite_none_right_eq_some,
-          Option.some.injEq, Prod.exists] at h
-        obtain ⟨k, r', hm, ho, rfl⟩ := h
-        exact .kv (arrReps_sound (fun x hx => ihT _ _ hx) hm) ho
+        simp only [arrG, Option.bind_eq_bind] at h
+        cases hr : arrReps (checkTy S fuel t) o.hi xs with
+        | none => simp [hr] at h
+        | some p =>
+          obtain ⟨k, rest⟩ := p
+          simp [hr] at h; subst h
+          exact .entry (arrReps_sound (fun x b hx => ihT _ _ _ hx) hr)
+      | kv o key t cut =>
+        simp only [arrG, Option.bind_eq_bind] at h
+        cases hr : arrReps (checkTy S fuel t) o.hi xs with
+        | none => simp [hr] at h
+        | some p =>
+          obtain ⟨k, rest⟩ := p
+          simp [hr] at h; subst h
+          exact .kv (arrReps_sound (fun x b hx => ihT _ _ _ hx) hr)
       | seq a b =>
-        simp only [arrG, List.mem_flatMap] at h
-        obtain ⟨ys, ha, hb⟩ := h
-        exact .seq (ihA _ _ _ ha) (ihA _ _ _ hb)
+        simp only [arrG, Option.bind_eq_bind] at h
+        cases ha : arrG S fuel a xs with
+        | none => simp [ha] at h
+        | some oa =>
+          cases oa with
+          | none => simp [ha] at h; subst h; exact .seqFail (ihA _ _ _ ha)
+          | some ys => simp [ha] at h; exact .seq (ihA _ _ _ ha) (ihA _ _ _ h)
       | alt a b =>
-        simp only [arrG, List.mem_append] at h
-        rcases h with h | h
-        · exact .altL (ihA _ _ _ h)
-        · exact .altR (ihA _ _ _ h)
+        simp only [arrG, Option.bind_eq_bind] at h
+        cases ha : arrG S fuel a xs with
+        | none => simp [ha] at h
+        | some oa =>
+          cases oa with
+          | none => simp [ha] at h; exact .altR (ihA _ _ _ ha) (ihA _ _ _ h)
+          | some ys => simp [ha] at h; subst h; exact .altL (ihA _ _ _ ha)
       | ref n args =>
         simp only [arrG] at h
         split at h
         · exact .ref ‹_› (ihA _ _ _ h)
-        · simp at h
+        · simp at h; subst h; exact .refNone ‹_›
     · intro g kvs r h
-      have hf : ∀ k v, ∀ p : CBOR × CBOR,
-          (checkTy S fuel k p.1 && checkTy S fuel v p.2) = true →
-          HasTy S k p.1 ∧ HasTy S v p.2 := by
-        intro k v p hp
-        simp only [Bool.and_eq_true] at hp
-        exact ⟨ihT _ _ hp.1, ihT _ _ hp.2⟩
+      have hf (t : Ty) : ∀ a b, checkTy S fuel t a = some b → Matches S t a b :=
+        fun a b h => ihT _ _ _ h
       cases g with
       | empty => simp [mapG] at h; subst h; exact .empty
       | entry o l t =>
         cases l with
-        | none => simp [mapG] at h
+        | none => simp [mapG] at h; subst h; exact .entryNoKey
         | some l =>
-          simp only [mapG, List.mem_filterMap, Option.ite_none_right_eq_some,
-            Option.some.injEq, Prod.exists] at h
-          obtain ⟨n, r', hm, ho, rfl⟩ := h
-          exact .entry (mapReps_sound (hf _ _) hm) ho
-      | kv o k v _ =>
-        simp only [mapG, List.mem_filterMap, Option.ite_none_right_eq_some,
-          Option.some.injEq, Prod.exists] at h
-        obtain ⟨n, r', hm, ho, rfl⟩ := h
-        exact .kv (mapReps_sound (hf _ _) hm) ho
+          simp only [mapG] at h
+          cases hr : mapReps (checkTy S fuel (.textLit l)) (checkTy S fuel t) true
+              (kvs.length + 1) o.hi kvs with
+          | none => simp [hr] at h
+          | some p => simp [hr] at h; subst h; exact .entry (mapReps_sound (hf _) (hf _) hr)
+      | kv o k v cut =>
+        simp only [mapG] at h
+        cases hr : mapReps (checkTy S fuel k) (checkTy S fuel v) cut (kvs.length + 1) o.hi kvs with
+        | none => simp [hr] at h
+        | some p => simp [hr] at h; subst h; exact .kv (mapReps_sound (hf _) (hf _) hr)
       | seq a b =>
-        simp only [mapG, List.mem_flatMap] at h
-        obtain ⟨ys, ha, hb⟩ := h
-        exact .seq (ihM _ _ _ ha) (ihM _ _ _ hb)
+        simp only [mapG, Option.bind_eq_bind] at h
+        cases ha : mapG S fuel a kvs with
+        | none => simp [ha] at h
+        | some ra =>
+          cases ra with
+          | ok kvs' => simp [ha] at h; exact .seq (ihM _ _ _ ha) (ihM _ _ _ h)
+          | fail => simp [ha] at h; subst h; exact .seqFail (ihM _ _ _ ha)
+          | cut => simp [ha] at h; subst h; exact .seqCut (ihM _ _ _ ha)
       | alt a b =>
-        simp only [mapG, List.mem_append] at h
-        rcases h with h | h
-        · exact .altL (ihM _ _ _ h)
-        · exact .altR (ihM _ _ _ h)
+        simp only [mapG, Option.bind_eq_bind] at h
+        cases ha : mapG S fuel a kvs with
+        | none => simp [ha] at h
+        | some ra =>
+          cases ra with
+          | ok kvs' => simp [ha] at h; subst h; exact .altL (ihM _ _ _ ha)
+          | fail => simp [ha] at h; exact .altR (ihM _ _ _ ha) (ihM _ _ _ h)
+          | cut => simp [ha] at h; subst h; exact .altCut (ihM _ _ _ ha)
       | ref n args =>
         simp only [mapG] at h
         split at h
         · exact .ref ‹_› (ihM _ _ _ h)
-        · simp at h
+        · simp at h; subst h; exact .refNone ‹_›
 
 theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fuel = true) :
-    Valid S v := (sound S fuel).1 _ _ h
+    Valid S v := by
+  simp only [validate, beq_iff_eq] at h
+  exact (sound S fuel).1 _ _ _ h
 
 end Cwytch

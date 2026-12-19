@@ -5,26 +5,39 @@ import Cwytch.Ast
 /-!
 # What a schema means
 
-`HasTy S t v` says the data item `v` matches type `t` under schema `S`. This is
-the specification; the validator in `Cwytch.Validator` is proved sound
-against it.
+Matching follows RFC 8610, whose Appendix A defines it as a parsing
+expression grammar (PEG); see ADR 0004.
 
-Groups are read in two ways:
+* A repetition is greedy: it takes as many items as match, up to its upper
+  bound, and only then checks its lower bound. `[* uint, uint]` matches
+  nothing.
+* A choice of groups is ordered: `a // b` tries `b` only if `a` fails, and a
+  sequence never goes back into an earlier part.
+* In a map (§3.5.3), each pick takes, out of the remaining members, the first
+  one in the map's order whose key and value match.
+* A cut (§3.5.4: `^ =>`, or a `:` key) locks in the first member whose key
+  matches; if its value then doesn't match, the whole map fails.
 
-* in an array, `ArrG S g xs ys` says `g` matches a prefix of `xs`, leaving `ys`;
-* in a map, `MapG S g kvs rest` says `g` matches some of the entries `kvs`,
-  in any order, leaving `rest`.
+Since a greedy repetition stops at an item that does *not* match, each
+judgement relates its input to an outcome, rather than holding only when
+matching succeeds:
 
-A container matches when nothing is left over.
+* `Matches S t v b`: matching `v` against type `t` gives `b`;
+* `ArrMatch S g xs o`: matching group `g` against the start of the array
+  items `xs` leaves `some rest`, or fails (`none`);
+* `MapMatch S g kvs r`: matching `g` against the members `kvs` of a map
+  leaves `.ok rest`, fails (`.fail`), or hits a cut (`.cut`).
+
+The rules follow the order in which a matcher looks at things (in `a / b`,
+`b` only if `a` gives `false`), so that `Cwytch.Validator` can compute each
+outcome. A rule set that refers to itself without end (`a = a`) gives no
+outcome at all.
 
 What a byte string under `.cbor` or `.cborseq` holds is defined by the decoder
-(`CBOR.decodeContent`): the semantics says "these bytes decode to an item
-matching the type". `Cwytch.CBOR.RoundTrip` proves the decoder reads back
+(`CBOR.decodeContent`). `Cwytch.CBOR.RoundTrip` proves the decoder reads back
 what the encoder writes.
 
-Simplifications against RFC 8610: map keys are not required to be distinct,
-and there are no cuts (`^`), so a map entry may be matched by any group entry
-whose key and value fit.
+Simplification against RFC 8610: map keys are not required to be distinct.
 -/
 
 namespace Cwytch
@@ -34,76 +47,167 @@ def byteLen (n : Nat) : Nat :=
   if n = 0 then 0 else byteLen (n / 256) + 1
 decreasing_by omega
 
-/-- `Pick x xs ys`: removing one occurrence of `x` from `xs` gives `ys`. -/
-inductive Pick {α : Type} : α → List α → List α → Prop
-  | head : Pick x (x :: xs) xs
-  | tail : Pick x xs ys → Pick x (y :: xs) (y :: ys)
+/-- The types that are matched without looking inside the item. -/
+def Ty.isPrim : Ty → Bool
+  | .any | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
+  | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ => true
+  | _ => false
+
+/-- Whether `v` matches a type for which `isPrim` holds. -/
+def primMatch : Ty → CBOR → Bool
+  | .any, _ => true
+  | .uint, .uint _ => true
+  | .nint, .nint _ => true
+  | .tstr, .text _ => true
+  | .bstr, .bytes _ => true
+  | .bool, .bool _ => true
+  | .null, .null => true
+  | .undefined, .undefined => true
+  | .intLit i, v => v.toInt? == some i
+  | .textLit s, .text s' => s == s'
+  | .bytesLit b, .bytes b' => b == b'
+  | .boolLit b, .bool b' => b == b'
+  | .range lo hi, v => match v.toInt? with
+    | some i => decide (lo ≤ i) && decide (i ≤ hi)
+    | none => false
+  | _, _ => false
+
+/-- The size condition of `.size lo hi`: for a string its length in bytes, and
+for a `uint` the number of bytes it fits in (at most `hi`). -/
+def checkPrim (lo hi : Nat) : CBOR → Bool
+  | .bytes b => lo ≤ b.length && b.length ≤ hi
+  | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
+  | .uint n => lo ≤ hi && byteLen n ≤ hi
+  | _ => false
+
+/-- What is left of a repetition's upper bound after one more item. -/
+def Occ.dec : Option Nat → Option Nat
+  | some n => some (n - 1)
+  | none => none
+
+/-- Whether an array group's outcome means the whole array matched. -/
+def arrDone : Option (List CBOR) → Bool
+  | some [] => true
+  | _ => false
+
+/-- The outcome of matching a group against the members of a map. -/
+inductive MapOut where
+  | ok (rest : List (CBOR × CBOR))
+  | fail
+  /-- A cut: the whole map fails, whatever choices are left. -/
+  | cut
+
+/-- Whether a map group's outcome means the whole map matched. -/
+def MapOut.done : MapOut → Bool
+  | .ok [] => true
+  | _ => false
+
+/-- The outcome of picking a member out of a map. -/
+inductive PickOut where
+  /-- A member was taken out, leaving `rest`. -/
+  | found (rest : List (CBOR × CBOR))
+  /-- No member to pick. -/
+  | none
+  /-- With a cut, the first member whose key matches has a value that doesn't. -/
+  | cut
+
+/-- Put back a member that was passed over. -/
+def PickOut.cons (p : CBOR × CBOR) : PickOut → PickOut
+  | .found rest => .found (p :: rest)
+  | r => r
+
+/-- A map group entry's outcome, from its repetition's: `none` for a cut, or
+how many members it took and what is left. -/
+def repsOut (o : Occ) : Option (Nat × List (CBOR × CBOR)) → MapOut
+  | none => .cut
+  | some (n, rest) => if o.lo ≤ n then .ok rest else .fail
 
 mutual
-inductive HasTy (S : Schema) : Ty → CBOR → Prop
-  | any : HasTy S .any v
-  | uint : HasTy S .uint (.uint n)
-  | nint : HasTy S .nint (.nint n)
-  | tstr : HasTy S .tstr (.text s)
-  | bstr : HasTy S .bstr (.bytes b)
-  | bool : HasTy S .bool (.bool b)
-  | null : HasTy S .null .null
-  | undefined : HasTy S .undefined .undefined
-  | intLit : v.toInt? = some i → HasTy S (.intLit i) v
-  | textLit : HasTy S (.textLit s) (.text s)
-  | bytesLit : HasTy S (.bytesLit b) (.bytes b)
-  | boolLit : HasTy S (.boolLit b) (.bool b)
-  | range : v.toInt? = some i → lo ≤ i → i ≤ hi → HasTy S (.range lo hi) v
-  | sizeBytes : HasTy S t (.bytes b) → lo ≤ b.length → b.length ≤ hi →
-      HasTy S (.size t lo hi) (.bytes b)
-  | sizeText : HasTy S t (.text s) → lo ≤ s.utf8ByteSize → s.utf8ByteSize ≤ hi →
-      HasTy S (.size t lo hi) (.text s)
-  /-- A `uint` that fits in `hi` bytes fits in any size from `lo` to `hi`. -/
-  | sizeUInt : HasTy S t (.uint n) → lo ≤ hi → byteLen n ≤ hi →
-      HasTy S (.size t lo hi) (.uint n)
+inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
+  | prim : t.isPrim = true → Matches S t v (primMatch t v)
+  | size : Matches S t v b → Matches S (.size t lo hi) v (b && checkPrim lo hi v)
   /-- What a `.cbor` byte string holds is what the decoder reads from it. -/
-  | cbor : HasTy S base (.bytes b) → CBOR.decodeContent seq b = some w → HasTy S inner w →
-      HasTy S (.cbor base inner seq) (.bytes b)
-  | ref : S.type? n args = some t → HasTy S t v → HasTy S (.ref n args) v
-  | altL : HasTy S a v → HasTy S (.alt a b) v
-  | altR : HasTy S b v → HasTy S (.alt a b) v
-  | array : ArrG S g xs [] → HasTy S (.array g) (.array xs)
-  | map : MapG S g kvs [] → HasTy S (.map g) (.map kvs)
-  | tag : HasTy S t v → HasTy S (.tag n t) (.tag n v)
+  | cbor : Matches S base (.bytes b) true → CBOR.decodeContent seq b = some w →
+      Matches S inner w r → Matches S (.cbor base inner seq) (.bytes b) r
+  | cborUndecodable : Matches S base (.bytes b) true → CBOR.decodeContent seq b = none →
+      Matches S (.cbor base inner seq) (.bytes b) false
+  | cborBase : Matches S base (.bytes b) false → Matches S (.cbor base inner seq) (.bytes b) false
+  | cborOther : (∀ b, v ≠ .bytes b) → Matches S (.cbor base inner seq) v false
+  | ref : S.type? n args = some t → Matches S t v r → Matches S (.ref n args) v r
+  | refNone : S.type? n args = none → Matches S (.ref n args) v false
+  | param : Matches S (.param i) v false
+  | altL : Matches S a v true → Matches S (.alt a b) v true
+  | altR : Matches S a v false → Matches S b v r → Matches S (.alt a b) v r
+  | array : ArrMatch S g xs o → Matches S (.array g) (.array xs) (arrDone o)
+  | arrayOther : (∀ xs, v ≠ .array xs) → Matches S (.array g) v false
+  | map : MapMatch S g kvs r → Matches S (.map g) (.map kvs) r.done
+  | mapOther : (∀ kvs, v ≠ .map kvs) → Matches S (.map g) v false
+  | tag : Matches S t v r → Matches S (.tag n t) (.tag n v) r
+  | tagOther : n ≠ m → Matches S (.tag n t) (.tag m v) false
+  | tagNot : (∀ m w, v ≠ .tag m w) → Matches S (.tag n t) v false
 
-/-- `ArrReps S t k xs ys`: exactly `k` items of type `t` start `xs`, then `ys`. -/
-inductive ArrReps (S : Schema) : Ty → Nat → List CBOR → List CBOR → Prop
-  | zero : ArrReps S t 0 xs xs
-  | succ : HasTy S t x → ArrReps S t k xs ys → ArrReps S t (k + 1) (x :: xs) ys
+/-- `ArrReps S t allow xs k rest`: greedily, the first `k` items of `xs` match
+`t` (at most `allow` of them), leaving `rest`. -/
+inductive ArrReps (S : Schema) : Ty → Option Nat → List CBOR → Nat → List CBOR → Prop
+  | full : ArrReps S t (some 0) xs 0 xs
+  | nil : allow ≠ some 0 → ArrReps S t allow [] 0 []
+  | stop : allow ≠ some 0 → Matches S t x false → ArrReps S t allow (x :: xs) 0 (x :: xs)
+  | step : allow ≠ some 0 → Matches S t x true → ArrReps S t (Occ.dec allow) xs k rest →
+      ArrReps S t allow (x :: xs) (k + 1) rest
 
-inductive ArrG (S : Schema) : Group → List CBOR → List CBOR → Prop
-  | empty : ArrG S .empty xs xs
-  | entry : ArrReps S t k xs ys → o.allows k → ArrG S (.entry o l t) xs ys
-  | kv : ArrReps S v k xs ys → o.allows k → ArrG S (.kv o key v cut) xs ys
-  | seq : ArrG S a xs ys → ArrG S b ys zs → ArrG S (.seq a b) xs zs
-  | altL : ArrG S a xs ys → ArrG S (.alt a b) xs ys
-  | altR : ArrG S b xs ys → ArrG S (.alt a b) xs ys
-  | ref : S.group? n args = some g → ArrG S g xs ys → ArrG S (.ref n args) xs ys
+inductive ArrMatch (S : Schema) : Group → List CBOR → Option (List CBOR) → Prop
+  | empty : ArrMatch S .empty xs (some xs)
+  | entry : ArrReps S t o.hi xs k rest →
+      ArrMatch S (.entry o l t) xs (if o.lo ≤ k then some rest else none)
+  | kv : ArrReps S v o.hi xs k rest →
+      ArrMatch S (.kv o key v cut) xs (if o.lo ≤ k then some rest else none)
+  | seq : ArrMatch S a xs (some ys) → ArrMatch S b ys r → ArrMatch S (.seq a b) xs r
+  | seqFail : ArrMatch S a xs none → ArrMatch S (.seq a b) xs none
+  | altL : ArrMatch S a xs (some ys) → ArrMatch S (.alt a b) xs (some ys)
+  | altR : ArrMatch S a xs none → ArrMatch S b xs r → ArrMatch S (.alt a b) xs r
+  | ref : S.group? n args = some g → ArrMatch S g xs r → ArrMatch S (.ref n args) xs r
+  | refNone : S.group? n args = none → ArrMatch S (.ref n args) xs none
 
-/-- `MapReps S k v n kvs rest`: `n` entries of `kvs` with a key of type `k`
-and a value of type `v` can be taken out, leaving `rest`. -/
-inductive MapReps (S : Schema) : Ty → Ty → Nat → List (CBOR × CBOR) → List (CBOR × CBOR) → Prop
-  | zero : MapReps S k v 0 kvs kvs
-  | succ : Pick (a, b) kvs kvs' → HasTy S k a → HasTy S v b →
-      MapReps S k v n kvs' rest → MapReps S k v (n + 1) kvs rest
+/-- `MapPick S k v cut kvs r`: picking a member for the entry `k => v` out of
+`kvs`. The key of each member is looked at first, and its value only if the
+key matches. -/
+inductive MapPick (S : Schema) : Ty → Ty → Bool → List (CBOR × CBOR) → PickOut → Prop
+  | nil : MapPick S k v cut [] .none
+  | hit : Matches S k a true → Matches S v b true → MapPick S k v cut ((a, b) :: kvs) (.found kvs)
+  | cut : Matches S k a true → Matches S v b false → MapPick S k v true ((a, b) :: kvs) .cut
+  | skipKey : Matches S k a false → MapPick S k v cut kvs r →
+      MapPick S k v cut ((a, b) :: kvs) (r.cons (a, b))
+  | skipValue : Matches S k a true → Matches S v b false → MapPick S k v false kvs r →
+      MapPick S k v false ((a, b) :: kvs) (r.cons (a, b))
 
-inductive MapG (S : Schema) : Group → List (CBOR × CBOR) → List (CBOR × CBOR) → Prop
-  | empty : MapG S .empty kvs kvs
-  | entry : MapReps S (.textLit l) t n kvs rest → o.allows n →
-      MapG S (.entry o (some l) t) kvs rest
-  | kv : MapReps S k v n kvs rest → o.allows n → MapG S (.kv o k v cut) kvs rest
-  | seq : MapG S a kvs kvs' → MapG S b kvs' rest → MapG S (.seq a b) kvs rest
-  | altL : MapG S a kvs rest → MapG S (.alt a b) kvs rest
-  | altR : MapG S b kvs rest → MapG S (.alt a b) kvs rest
-  | ref : S.group? n args = some g → MapG S g kvs rest → MapG S (.ref n args) kvs rest
+/-- `MapReps S k v cut allow kvs r`: greedily picking members for `k => v`, at
+most `allow` of them: `some (n, rest)` after `n` picks, or `none` on a cut. -/
+inductive MapReps (S : Schema) :
+    Ty → Ty → Bool → Option Nat → List (CBOR × CBOR) → Option (Nat × List (CBOR × CBOR)) → Prop
+  | full : MapReps S k v cut (some 0) kvs (some (0, kvs))
+  | stop : allow ≠ some 0 → MapPick S k v cut kvs .none → MapReps S k v cut allow kvs (some (0, kvs))
+  | cut : allow ≠ some 0 → MapPick S k v cut kvs .cut → MapReps S k v cut allow kvs none
+  | step : allow ≠ some 0 → MapPick S k v cut kvs (.found kvs') →
+      MapReps S k v cut (Occ.dec allow) kvs' r →
+      MapReps S k v cut allow kvs (r.map fun (n, rest) => (n + 1, rest))
+
+inductive MapMatch (S : Schema) : Group → List (CBOR × CBOR) → MapOut → Prop
+  | empty : MapMatch S .empty kvs (.ok kvs)
+  /-- `label: t` is the key `"label"`, with a cut. -/
+  | entry : MapReps S (.textLit l) t true o.hi kvs r → MapMatch S (.entry o (some l) t) kvs (repsOut o r)
+  | entryNoKey : MapMatch S (.entry o none t) kvs .fail
+  | kv : MapReps S k v cut o.hi kvs r → MapMatch S (.kv o k v cut) kvs (repsOut o r)
+  | seq : MapMatch S a kvs (.ok kvs') → MapMatch S b kvs' r → MapMatch S (.seq a b) kvs r
+  | seqFail : MapMatch S a kvs .fail → MapMatch S (.seq a b) kvs .fail
+  | seqCut : MapMatch S a kvs .cut → MapMatch S (.seq a b) kvs .cut
+  | altL : MapMatch S a kvs (.ok rest) → MapMatch S (.alt a b) kvs (.ok rest)
+  | altCut : MapMatch S a kvs .cut → MapMatch S (.alt a b) kvs .cut
+  | altR : MapMatch S a kvs .fail → MapMatch S b kvs r → MapMatch S (.alt a b) kvs r
+  | ref : S.group? n args = some g → MapMatch S g kvs r → MapMatch S (.ref n args) kvs r
+  | refNone : S.group? n args = none → MapMatch S (.ref n args) kvs .fail
 end
 
 /-- `v` is valid for the schema: it matches the root rule. -/
-def Valid (S : Schema) (v : CBOR) : Prop := HasTy S (.ref S.root []) v
+def Valid (S : Schema) (v : CBOR) : Prop := Matches S (.ref S.root []) v true
 
 end Cwytch

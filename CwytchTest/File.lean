@@ -22,9 +22,9 @@ def validateAt (S : Schema) (rule : String) (v : CBOR) : Bool :=
 #guard validate Example (.map [("kind", "ping")])
 #guard validate Example (.map [("kind", "pong"), ("sent-at", .tag 0 "2026-12-19T00:00:00Z")])
 #guard !validate Example (.map [("kind", "pang")])
--- RFC 8610 would reject a `sent-at` that is not a `tdate`, since a `:` key
--- implies a cut. The core has no cuts yet, so `* tstr => any` accepts it.
-#guard validate Example (.map [("kind", "ping"), ("sent-at", "2026-12-19T00:00:00Z")])
+-- A `:` key implies a cut (RFC 8610 §3.5.4): a `sent-at` that is not a `tdate`
+-- fails the whole map, rather than falling through to `* tstr => any`.
+#guard !validate Example (.map [("kind", "ping"), ("sent-at", "2026-12-19T00:00:00Z")])
 -- Unknown text keys are allowed by `* tstr => any`, other keys are not.
 #guard validate Example (.map [("kind", "ping"), ("extra", 1)])
 #guard !validate Example (.map [("kind", "ping"), (7, 1)])
