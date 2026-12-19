@@ -272,9 +272,24 @@ structure Ctx where
   /-- Rules whose groups are being spliced in (by `~` or `&`), to catch a rule
   that splices itself. -/
   splicing : List String := []
+  /-- Parameters bound to groups, when a generic rule is used with group
+  arguments (and so is inlined). -/
+  groupParams : List (String × Group) := []
 
 /-- The state is the names of the rules referred to so far. -/
 abbrev M := ReaderT Ctx (StateT (Array String) (Except Diag))
+
+/-- The type arguments, by position (a group argument's place is never used). -/
+def tyArgs (args : List (Ty ⊕ Group)) : List Ty :=
+  args.map fun | .inl t => t | .inr _ => .any
+
+/-- The context for lowering the body of rule `i`, from rule `n`, with its
+parameters bound to `args`. -/
+def bind (i : Info) (args : List (Ty ⊕ Group)) (n : String) (c : Ctx) : Ctx :=
+  let groupParams := (i.params.zip args).filterMap fun
+    | (p, .inr g) => some (p, g)
+    | _ => none
+  { c with params := i.params, rulePos := i.pos, splicing := n :: c.splicing, groupParams }
 
 def err {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg }
 def unsupported {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg, unsupported := true }
@@ -302,6 +317,7 @@ def occ : Option Surface.Occ → Cwytch.Occ
 
 def kindOf (n : String) : M (Option Kind) := do
   let ctx ← read
+  if (ctx.groupParams.lookup n).isSome then return some .group
   if ctx.params.contains n then return none
   return ctx.kinds[n]? <|> ctx.extern[n]?.map (·.kind)
 
@@ -356,8 +372,6 @@ def bound (t : Type2) : M Int := do
   | .value (.int i _) _ => return i
   | .value (.float _) pos => unsupported pos "floating-point range bounds"
   | .ref n [] =>
-    if (← read).params.contains n.str then
-      unsupported n.pos s!"a generic parameter ({n.str}) as a range bound"
     let ctx ← read
     match intRule? ctx.infos ctx.extern (ctx.infos.size + 1) n.str with
     | some i => return i
@@ -372,9 +386,21 @@ partial def ty0 : Type0 → M Ty
 partial def ty1 : Type1 → M Ty
   | .plain t => ty2 t
   | .range lo incl hi => do
-    let l ← bound lo
-    let h ← bound hi
-    return .range l (if incl then h else h - 1)
+    -- A bound that is a generic parameter is only known once it is replaced.
+    let paramOf : Type2 → M (Option Nat) := fun
+      | .ref n [] => return (← read).params.idxOf? n.str
+      | _ => return none
+    match ← paramOf lo, ← paramOf hi with
+    | none, none =>
+      let l ← bound lo
+      let h ← bound hi
+      return .range l (if incl then h else h - 1)
+    | pl, ph =>
+      let side (p : Option Nat) (t : Type2) : M Ty := do
+        match p with
+        | some i => return .param i
+        | none => return .intLit (← bound t)
+      return .rangeOf (← side pl lo) (← side ph hi) incl
   | .ctrl t op arg => do
     match op.str with
     | "size" =>
@@ -406,18 +432,32 @@ partial def arg (t : Type1) : M Ty := do
   if let .plain (.ref n _) := t then
     if (← kindOf n.str) == some .group then
       unsupported n.pos s!"a group ({n.str}) as a generic argument"
+  -- An integer rule is passed as its value, so that it can bound a range.
+  if let .plain (.ref n []) := t then
+    let ctx ← read
+    unless ctx.params.contains n.str do
+      if let some i := intRule? ctx.infos ctx.extern (ctx.infos.size + 1) n.str then
+        if ← isRule n.str then discard <| useRule n 0
+        return .intLit i
   ty1 t
 
 partial def ref (n : Name) (args : List Type1) : M Ty := do
   let ctx ← read
+  if (ctx.groupParams.lookup n.str).isSome then
+    err n.pos s!"{n.str} is bound to a group, so it can't be used as a type"
   if let some i := ctx.params.idxOf? n.str then
     unless args.isEmpty do err n.pos s!"{n.str} is a generic parameter, so it takes no arguments"
     return .param i
   if ← isRule n.str then
     if (← kindOf n.str) == some .group then
       err n.pos s!"{n.str} is a group, but a type is expected here; wrap it as [{n.str}] or \{{n.str}}"
-    let target ← useRule n args.length
-    return .ref target (← args.mapM arg)
+    let as ← args.mapM argOf
+    if as.all (·.isLeft) then
+      let target ← useRule n args.length
+      return .ref target (as.filterMap (·.getLeft?))
+    match ← instantiate n.str n.pos as with
+    | .inl t => return t
+    | .inr _ => err n.pos s!"{n.str} is a group, but a type is expected here"
   if let some t := primitive n.str <|> prelude n.str then
     unless args.isEmpty do err n.pos s!"{n.str} is not generic"
     return t
@@ -438,7 +478,7 @@ partial def ty2 : Type2 → M Ty
   | .enumRef n args => do
     unless (← kindOf n.str) == some .group do
       err n.pos s!"{n.str} is not a group, so & can't make a choice from it"
-    choiceOf n.pos (← ruleGroup n.str n.pos (← args.mapM arg) false)
+    choiceOf n.pos (← ruleGroup n.str n.pos (← args.mapM argOf) false)
   | .tag (some n) t _ => .tag n <$> ty0 t
   | .tag none _ pos => unsupported pos "a tag without a tag number, #6(...)"
   | .major 0 none _ => pure .uint
@@ -460,7 +500,7 @@ partial def grp : Group0 → M Group
 
 /-- The group of rule `n` of these files, with arguments `args`: with `unwrap`,
 the group inside its array or map; otherwise the group it defines. -/
-partial def ruleGroup (n : String) (pos : Pos) (args : List Ty) (unwrap : Bool) : M Group := do
+partial def ruleGroup (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) (unwrap : Bool) : M Group := do
   let ctx ← read
   let what := if unwrap then s!"~{n}" else s!"&{n}"
   let some i := ctx.infos[n]? |
@@ -470,7 +510,7 @@ partial def ruleGroup (n : String) (pos : Pos) (args : List Ty) (unwrap : Bool) 
   if ctx.splicing.contains n then err pos s!"{what} refers to itself"
   unless i.params.length == args.length do
     err pos s!"{n} takes {i.params.length} argument(s), but is given {args.length}"
-  let g ← withReader (fun c => { c with params := i.params, rulePos := i.pos, splicing := n :: c.splicing }) do
+  let g ← withReader (bind i args n) do
     if unwrap then
       let inner : Option Group0 := match i.bodies with
         | [.type t] => match t with
@@ -484,7 +524,38 @@ partial def ruleGroup (n : String) (pos : Pos) (args : List Ty) (unwrap : Bool) 
       return altGAll (← i.bodies.mapM fun
         | .type t => entry (.member none none t)
         | .group e => entry e)
-  return g.subst args
+  return g.subst (tyArgs args)
+
+/-- A generic argument: a type, or a group (a group rule, or a parameter bound
+to one). -/
+partial def argOf (t : Type1) : M (Ty ⊕ Group) := do
+  if let .plain (.ref n args) := t then
+    if let some g := (← read).groupParams.lookup n.str then return .inr g
+    if (← kindOf n.str) == some .group then
+      return .inr (← entry (.member none none (.ofType2 (.ref n args))))
+  return .inl (← arg t)
+
+/-- Rule `n` used with arguments some of which are groups: its body, lowered
+with its parameters bound to the arguments, as if there were rules
+`parameter = argument` (RFC 8610 §3.10). -/
+partial def instantiate (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) : M (Ty ⊕ Group) := do
+  let ctx ← read
+  let some i := ctx.infos[n]? |
+    if ctx.extern.contains n then
+      unsupported pos s!"group arguments to {n}, which is defined in another block or module"
+    else err pos s!"unknown rule {n}"
+  if ctx.splicing.contains n then err pos s!"{n} is used with group arguments inside itself"
+  unless i.params.length == args.length do
+    err pos s!"{n} takes {i.params.length} argument(s), but is given {args.length}"
+  withReader (bind i args n) do
+    if ctx.kinds[n]? == some .group then
+      return .inr ((altGAll (← i.bodies.mapM fun
+        | .type t => entry (.member none none t)
+        | .group e => entry e)).subst (tyArgs args))
+    else
+      return .inl ((altAll (← i.bodies.mapM fun
+        | .type t => ty0 t
+        | .group _ => err i.pos s!"{n} is a type, but this definition is a group")).subst (tyArgs args))
 
 /-- The type choice of the values of the entries of `g`, for `&`. -/
 partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
@@ -493,7 +564,7 @@ partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
     | .entry _ _ t => pure [t]
     | .kv _ _ v _ => pure [v]
     | .seq a b | .alt a b => return (← values a) ++ (← values b)
-    | .ref m as => do values (← ruleGroup m pos as false)
+    | .ref m as => do values (← ruleGroup m pos (as.map .inl) false)
     | .rep _ g => values g
   match ← values g with
   | [] => err pos "& of a group with no entries"
@@ -503,13 +574,22 @@ partial def entry : Entry → M Group
   | .member o none t => do
     -- `~name` splices in the group inside an array or map.
     if let .choice [.plain (.unwrap n args)] := t then
-      let g ← ruleGroup n.str n.pos (← args.mapM arg) true
+      let g ← ruleGroup n.str n.pos (← args.mapM argOf) true
       return if o.isSome then .rep (occ o) g else g
-    -- The name of a group rule splices that group in.
+    -- The name of a group rule (or of a parameter bound to a group) splices
+    -- that group in.
     if let some (n, args) := t.asRef? then
+      if let some g := (← read).groupParams.lookup n.str then
+        unless args.isEmpty do err n.pos s!"{n.str} is a generic parameter, so it takes no arguments"
+        return if o.isSome then .rep (occ o) g else g
       if (← kindOf n.str) == some .group then
-        let target ← useRule n args.length
-        let g := Group.ref target (← args.mapM arg)
+        let as ← args.mapM argOf
+        let g ← if as.all (·.isLeft) then do
+            let target ← useRule n args.length
+            pure (Group.ref target (as.filterMap (·.getLeft?)))
+          else match ← instantiate n.str n.pos as with
+            | .inr g => pure g
+            | .inl _ => err n.pos s!"{n.str} is a type, but a group is expected here"
         return if o.isSome then .rep (occ o) g else g
     return .entry (occ o) none (← ty0 t)
   | .member o (some (.bare n)) t => return .entry (occ o) (some n.str) (← ty0 t)

@@ -90,6 +90,7 @@ partial def Ty.describe : Ty → String
   | .bytesLit b => CBOR.toDiag (.bytes b)
   | .boolLit b => toString b
   | .range lo hi => s!"{lo}..{hi}"
+  | .rangeOf lo hi incl => s!"{lo.describe}{if incl then ".." else "..."}{hi.describe}"
   | .size t lo hi => s!"{t.describe} .size {if lo == hi then toString lo else s!"({lo}..{hi})"}"
   | .cbor b i seq => s!"{b.describe} .{if seq then "cborseq" else "cbor"} {i.describe}"
   | .ref n [] => n

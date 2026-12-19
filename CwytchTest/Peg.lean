@@ -140,3 +140,42 @@ namespace PegTest
 #guard check "m = {* (a: uint), * tstr => any}" (.map [("a", "x")]) matches .ok false
 
 end PegTest
+
+namespace PegTest
+
+/-! ## Generic parameters as range bounds (§3.10) -/
+
+#guard check "a = ui<10>  ui<d> = [0 .. d, d]" (.array [3, 10]) matches .ok true
+#guard check "a = ui<10>  ui<d> = [0 .. d, d]" (.array [11, 10]) matches .ok false
+#guard check "a = ui<10>  ui<d> = [0 .. d, d]" (.array [3, 9]) matches .ok false
+-- An integer rule as the argument.
+#guard check "a = ui<m>  m = 5  ui<d> = [0 .. d, d]" (.array [5, 5]) matches .ok true
+-- Exclusive, and with the parameter as the lower bound.
+#guard check "a = r<3>  r<d> = 0 ... d" 3 matches .ok false
+#guard check "a = r<3>  r<d> = d .. 9" 3 matches .ok true
+#guard check "a = r<3>  r<d> = d .. 9" 2 matches .ok false
+
+end PegTest
+
+namespace PegTest
+
+/-! ## Generic arguments that are groups (§3.10) -/
+
+-- RFC 8610's example.
+def messages : String :=
+  "messages = message<\"reboot\", \"now\"> / message<\"sleep\", 1..100>
+   message<t, v> = {type: t, value: v}"
+#guard check messages (.map [("type", "sleep"), ("value", 50)]) matches .ok true
+#guard check messages (.map [("type", "reboot"), ("value", "later")]) matches .ok false
+
+-- A group argument is spliced in where the parameter is a group entry.
+#guard check "a = wrap<pair>  wrap<g> = [g, uint]  pair = (tstr, tstr)" (.array ["x", "y", 1]) matches .ok true
+#guard check "a = wrap<pair>  wrap<g> = [g, uint]  pair = (tstr, tstr)" (.array ["x", 1]) matches .ok false
+#guard check "a = [opt<pair>]  opt<g> = (? g)  pair = (tstr, tstr)" (.array []) matches .ok true
+#guard check "m = {fields<core>}  fields<g> = (g, * tstr => any)  core = (a: uint)"
+  (.map [("a", 1), ("b", 2)]) matches .ok true
+-- Passed on to another generic rule.
+#guard check "a = [outer<pair>]  outer<g> = (inner<g>)  inner<h> = (h, uint)  pair = (tstr)"
+  (.array ["x", 1]) matches .ok true
+
+end PegTest

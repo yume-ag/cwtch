@@ -57,6 +57,9 @@ inductive Ty where
   | boolLit (b : Bool)
   /-- `lo .. hi`, inclusive, over integers. -/
   | range (lo hi : Int)
+  /-- A range whose bounds are generic parameters (`0 .. d`): it matches once
+  they are replaced by integer literals; `inclusive` is false for `...`. -/
+  | rangeOf (lo hi : Ty) (inclusive : Bool)
   /-- `t .size (lo .. hi)`, and `t .size n` as `size t n n` (RFC 8610
   §3.8.1). For a byte or text string, its length in bytes is between `lo`
   and `hi`, so `.size n` means exactly `n` bytes. For a `uint`, it fits in
@@ -110,6 +113,7 @@ def Ty.subst (σ : List Ty) : Ty → Ty
   | .ref n args => .ref n (Ty.substList σ args)
   | .alt a b => .alt (a.subst σ) (b.subst σ)
   | .size t lo hi => .size (t.subst σ) lo hi
+  | .rangeOf lo hi incl => .rangeOf (lo.subst σ) (hi.subst σ) incl
   | .cbor b i seq => .cbor (b.subst σ) (i.subst σ) seq
   | .array g => .array (g.subst σ)
   | .map g => .map (g.subst σ)

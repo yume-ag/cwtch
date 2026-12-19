@@ -50,7 +50,7 @@ decreasing_by omega
 /-- The types that are matched without looking inside the item. -/
 def Ty.isPrim : Ty → Bool
   | .any | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
-  | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ => true
+  | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _ => true
   | _ => false
 
 /-- Whether `v` matches a type for which `isPrim` holds. -/
@@ -69,6 +69,9 @@ def primMatch : Ty → CBOR → Bool
   | .boolLit b, .bool b' => b == b'
   | .range lo hi, v => match v.toInt? with
     | some i => decide (lo ≤ i) && decide (i ≤ hi)
+    | none => false
+  | .rangeOf (.intLit lo) (.intLit hi) incl, v => match v.toInt? with
+    | some i => decide (lo ≤ i) && (if incl then decide (i ≤ hi) else decide (i < hi))
     | none => false
   | _, _ => false
 

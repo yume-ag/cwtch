@@ -202,3 +202,8 @@ def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map
 #guard problems "a = &b  b = uint" == ["1:6: error: b is not a group, so & can't make a choice from it"]
 #guard problems "a = ~b  b = [uint]  c = [a]" == []
 #guard problems "x = [* ~b]  b = [uint]" == []
+
+/-! ## Group arguments: problems -/
+
+#guard problems "a = w<pair>  w<g> = g  pair = (uint, uint)" ==
+  ["1:21: error: g is bound to a group, so it can't be used as a type"]
