@@ -58,6 +58,145 @@ def mapReps (fk fv : CBOR → Option Bool) (cut : Bool) :
     | .found kvs' =>
       return (← mapReps fk fv cut budget (Occ.dec allow) kvs').map fun (n, rest) => (n + 1, rest)
 
+/-! ## Repeated map entries in one pass
+
+`mapReps` picks one member at a time, and each pick looks again at the members
+earlier picks passed over. They are passed over again (the checks give the
+same answers), so a single walk through the map, keeping the members passed
+over, gives the same outcome in linear time. Compiled code uses it, through
+`@[csimp]`, which requires the proof that the two are equal (ADR 0003). -/
+
+/-- `mapReps` in one walk: `n` members taken so far, `skipped` the members
+passed over (in reverse), `rest` those not looked at yet. -/
+def mapRepsGo (fk fv : CBOR → Option Bool) (cut : Bool) :
+    Nat → Option Nat → Nat → List (CBOR × CBOR) → List (CBOR × CBOR) →
+      Option (Option (Nat × List (CBOR × CBOR)))
+  | 0, _, _, _, _ => none
+  | budget + 1, allow, n, skipped, rest =>
+    if allow = some 0 then some (some (n, skipped.reverse ++ rest)) else
+    match rest with
+    | [] => some (some (n, skipped.reverse))
+    | (a, b) :: rest' => do
+      if ← fk a then
+        if ← fv b then mapRepsGo fk fv cut budget (Occ.dec allow) (n + 1) skipped rest'
+        else if cut then some none
+        else mapRepsGo fk fv cut (budget + 1) allow n ((a, b) :: skipped) rest'
+      else mapRepsGo fk fv cut (budget + 1) allow n ((a, b) :: skipped) rest'
+
+def mapRepsFast (fk fv : CBOR → Option Bool) (cut : Bool) (budget : Nat) (allow : Option Nat)
+    (kvs : List (CBOR × CBOR)) : Option (Option (Nat × List (CBOR × CBOR))) :=
+  mapRepsGo fk fv cut budget allow 0 [] kvs
+
+/-- Put back members that were passed over, in order. -/
+def PickOut.consAll : List (CBOR × CBOR) → PickOut → PickOut
+  | [], r => r
+  | p :: pre, r => (consAll pre r).cons p
+
+@[simp] theorem PickOut.consAll_none : ∀ pre, PickOut.consAll pre .none = .none
+  | [] => rfl
+  | _ :: pre => by simp [consAll, consAll_none pre, cons]
+
+@[simp] theorem PickOut.consAll_cut : ∀ pre, PickOut.consAll pre .cut = .cut
+  | [] => rfl
+  | _ :: pre => by simp [consAll, consAll_cut pre, cons]
+
+@[simp] theorem PickOut.consAll_found (rest : List (CBOR × CBOR)) :
+    ∀ pre, PickOut.consAll pre (.found rest) = .found (pre ++ rest)
+  | [] => rfl
+  | _ :: pre => by simp [consAll, consAll_found rest pre, cons]
+
+/-- A member that a pick passes over. -/
+def Skips (fk fv : CBOR → Option Bool) (cut : Bool) (p : CBOR × CBOR) : Prop :=
+  fk p.1 = some false ∨ (fk p.1 = some true ∧ fv p.2 = some false ∧ cut = false)
+
+/-- A pick passes over members it passed over before. -/
+theorem mapPick_skips {fk fv : CBOR → Option Bool} {cut : Bool} {rest : List (CBOR × CBOR)} :
+    ∀ pre : List (CBOR × CBOR), (∀ p ∈ pre, Skips fk fv cut p) →
+      mapPick fk fv cut (pre ++ rest) = (mapPick fk fv cut rest).map (PickOut.consAll pre)
+  | [], _ => by simp [PickOut.consAll]
+  | (a, b) :: pre, h => by
+    have hpre := mapPick_skips (rest := rest) pre (fun p hp => h p (List.mem_cons_of_mem _ hp))
+    have hab := h (a, b) (by simp)
+    simp only [List.cons_append, mapPick, Option.bind_eq_bind, hpre]
+    rcases hab with hk | ⟨hk, hv, hc⟩
+    · simp only at hk
+      cases mapPick fk fv cut rest <;> simp [hk, PickOut.consAll]
+    · simp only at hk hv; subst hc
+      cases mapPick fk fv false rest <;> simp [hk, hv, PickOut.consAll]
+
+/-- The walk computes `mapReps` on the members passed over and those left,
+with the count shifted by those already taken. -/
+theorem mapRepsGo_eq {fk fv : CBOR → Option Bool} {cut : Bool} :
+    ∀ (rest : List (CBOR × CBOR)) (budget : Nat) (allow : Option Nat) (n : Nat)
+      (skipped : List (CBOR × CBOR)), (∀ p ∈ skipped, Skips fk fv cut p) →
+      mapRepsGo fk fv cut budget allow n skipped rest =
+        (mapReps fk fv cut budget allow (skipped.reverse ++ rest)).map
+          (Option.map fun (k, r) => (k + n, r)) := by
+  intro rest
+  induction rest with
+  | nil =>
+    intro budget allow n skipped hs
+    cases budget with
+    | zero => simp [mapRepsGo, mapReps]
+    | succ budget =>
+      by_cases ha : allow = some 0
+      · simp [mapRepsGo, mapReps, ha]
+      · have hp := mapPick_skips (rest := []) (fk := fk) (fv := fv) (cut := cut) skipped.reverse
+          (fun p hp => hs p (List.mem_reverse.mp hp))
+        simp only [List.append_nil] at hp
+        simp [mapRepsGo, mapReps, ha, hp, mapPick]
+  | cons p rest ih =>
+    obtain ⟨a, b⟩ := p
+    intro budget allow n skipped hs
+    cases budget with
+    | zero => simp [mapRepsGo, mapReps]
+    | succ budget =>
+      by_cases ha : allow = some 0
+      · simp [mapRepsGo, mapReps, ha]
+      · have hp := mapPick_skips (rest := (a, b) :: rest) (fk := fk) (fv := fv) (cut := cut)
+          skipped.reverse (fun p hp => hs p (List.mem_reverse.mp hp))
+        have hp' := mapPick_skips (rest := rest) (fk := fk) (fv := fv) (cut := cut)
+          skipped.reverse (fun p hp => hs p (List.mem_reverse.mp hp))
+        -- Passing over `(a, b)` keeps the list the same, with `(a, b)` moved to `skipped`.
+        have hskip : Skips fk fv cut (a, b) →
+            mapRepsGo fk fv cut (budget + 1) allow n ((a, b) :: skipped) rest =
+              (mapReps fk fv cut (budget + 1) allow (skipped.reverse ++ (a, b) :: rest)).map
+                (Option.map fun (k, r) => (k + n, r)) := by
+          intro hab
+          rw [ih (budget + 1) allow n ((a, b) :: skipped) (by
+            intro q hq; rcases List.mem_cons.mp hq with rfl | hq
+            · exact hab
+            · exact hs q hq)]
+          simp
+        simp only [mapRepsGo, ha, ite_false, Option.bind_eq_bind]
+        cases hka : fk a with
+        | none => simp [mapReps, ha, hp, mapPick, hka]
+        | some kb =>
+          cases kb with
+          | false => simpa using hskip (Or.inl hka)
+          | true =>
+            simp only [Option.bind_some, ite_true]
+            cases hvb : fv b with
+            | none => simp [mapReps, ha, hp, mapPick, hka, hvb]
+            | some vb =>
+              cases vb with
+              | true =>
+                simp only [Option.bind_some, ite_true]
+                rw [ih budget (Occ.dec allow) (n + 1) skipped hs]
+                simp [mapReps, ha, hp, mapPick, hka, hvb]
+                cases mapReps fk fv cut budget (Occ.dec allow) (skipped.reverse ++ rest) with
+                | none => rfl
+                | some o => cases o <;> simp [Nat.add_assoc, Nat.add_comm 1]
+              | false =>
+                cases cut with
+                | true =>
+                  simp [mapReps, ha, hp, mapPick, hka, hvb]
+                | false => simpa using hskip (Or.inr ⟨hka, hvb, rfl⟩)
+
+@[csimp] theorem mapReps_eq_fast : @mapReps = @mapRepsFast := by
+  funext fk fv cut budget allow kvs
+  simp [mapRepsFast, mapRepsGo_eq kvs budget allow 0 [] (by simp)]
+
 mutual
 /-- The outcome of matching `v` against `t`, or `none` when out of fuel. -/
 def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
