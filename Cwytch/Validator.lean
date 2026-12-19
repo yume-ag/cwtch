@@ -184,7 +184,7 @@ def arrG (S : Schema) : Nat → Group → List CBOR → List (List CBOR)
   | fuel + 1, g, xs =>
     match g with
     | .empty => [xs]
-    | .entry o _ t | .kv o _ t =>
+    | .entry o _ t | .kv o _ t _ =>
       (arrReps (fun x => checkTy S fuel t x) (o.bound xs.length) xs).filterMap
         fun (k, r) => if o.allows k then some r else none
     | .seq a b => (arrG S fuel a xs).flatMap fun ys => arrG S fuel b ys
@@ -204,7 +204,7 @@ def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → List (List (CB
     | .empty => [kvs]
     | .entry o (some l) t => entries o (.textLit l) t
     | .entry _ none _ => []
-    | .kv o k v => entries o k v
+    | .kv o k v _ => entries o k v
     | .seq a b => (mapG S fuel a kvs).flatMap fun r => mapG S fuel b r
     | .alt a b => mapG S fuel a kvs ++ mapG S fuel b kvs
     | .ref n args => match S.group? n args with

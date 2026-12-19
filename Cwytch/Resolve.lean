@@ -441,7 +441,7 @@ partial def ty2 : Type2 → M Ty
   | .major 2 none _ => pure .bstr
   | .major 3 none _ => pure .tstr
   | .major 4 none _ => pure (.array (.entry .many none .any))
-  | .major 5 none _ => pure (.map (.kv .many .any .any))
+  | .major 5 none _ => pure (.map (.kv .many .any .any false))
   | .major 7 (some 20) _ => pure (.boolLit false)
   | .major 7 (some 21) _ => pure (.boolLit true)
   | .major 7 (some 22) _ => pure .null
@@ -463,8 +463,8 @@ partial def entry : Entry → M Group
         return .ref target (← args.mapM arg)
     return .entry (occ o) none (← ty0 t)
   | .member o (some (.bare n)) t => return .entry (occ o) (some n.str) (← ty0 t)
-  | .member o (some (.value v pos)) t => return .kv (occ o) (← valueTy pos v) (← ty0 t)
-  | .member o (some (.type k _)) t => return .kv (occ o) (← ty1 k) (← ty0 t)
+  | .member o (some (.value v pos)) t => return .kv (occ o) (← valueTy pos v) (← ty0 t) true
+  | .member o (some (.type k cut)) t => return .kv (occ o) (← ty1 k) (← ty0 t) cut
   | .group none g _ => grp g
   | .group (some _) _ pos => unsupported pos "an occurrence indicator on a parenthesised group"
 end

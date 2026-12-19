@@ -163,7 +163,7 @@ theorem sound (S : Schema) : ∀ fuel,
           Option.some.injEq, Prod.exists] at h
         obtain ⟨k, r', hm, ho, rfl⟩ := h
         exact .entry (arrReps_sound (fun x hx => ihT _ _ hx) hm) ho
-      | kv o key t =>
+      | kv o key t _ =>
         simp only [arrG, List.mem_filterMap, Option.ite_none_right_eq_some,
           Option.some.injEq, Prod.exists] at h
         obtain ⟨k, r', hm, ho, rfl⟩ := h
@@ -199,7 +199,7 @@ theorem sound (S : Schema) : ∀ fuel,
             Option.some.injEq, Prod.exists] at h
           obtain ⟨n, r', hm, ho, rfl⟩ := h
           exact .entry (mapReps_sound (hf _ _) hm) ho
-      | kv o k v =>
+      | kv o k v _ =>
         simp only [mapG, List.mem_filterMap, Option.ite_none_right_eq_some,
           Option.some.injEq, Prod.exists] at h
         obtain ⟨n, r', hm, ho, rfl⟩ := h

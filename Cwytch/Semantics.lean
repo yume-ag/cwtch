@@ -79,7 +79,7 @@ inductive ArrReps (S : Schema) : Ty → Nat → List CBOR → List CBOR → Prop
 inductive ArrG (S : Schema) : Group → List CBOR → List CBOR → Prop
   | empty : ArrG S .empty xs xs
   | entry : ArrReps S t k xs ys → o.allows k → ArrG S (.entry o l t) xs ys
-  | kv : ArrReps S v k xs ys → o.allows k → ArrG S (.kv o key v) xs ys
+  | kv : ArrReps S v k xs ys → o.allows k → ArrG S (.kv o key v cut) xs ys
   | seq : ArrG S a xs ys → ArrG S b ys zs → ArrG S (.seq a b) xs zs
   | altL : ArrG S a xs ys → ArrG S (.alt a b) xs ys
   | altR : ArrG S b xs ys → ArrG S (.alt a b) xs ys
@@ -96,7 +96,7 @@ inductive MapG (S : Schema) : Group → List (CBOR × CBOR) → List (CBOR × CB
   | empty : MapG S .empty kvs kvs
   | entry : MapReps S (.textLit l) t n kvs rest → o.allows n →
       MapG S (.entry o (some l) t) kvs rest
-  | kv : MapReps S k v n kvs rest → o.allows n → MapG S (.kv o k v) kvs rest
+  | kv : MapReps S k v n kvs rest → o.allows n → MapG S (.kv o k v cut) kvs rest
   | seq : MapG S a kvs kvs' → MapG S b kvs' rest → MapG S (.seq a b) kvs rest
   | altL : MapG S a kvs rest → MapG S (.alt a b) kvs rest
   | altR : MapG S b kvs rest → MapG S (.alt a b) kvs rest

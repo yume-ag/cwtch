@@ -85,8 +85,9 @@ inductive Group where
   /-- `o label: t`, or `o t` with no label. In an array the label is only a
   comment; in a map, `label: t` means the key is the text `label`. -/
   | entry (o : Occ) (label : Option String) (t : Ty)
-  /-- `o k => v`, or `o lit: v` for a literal key. -/
-  | kv (o : Occ) (k v : Ty)
+  /-- `o k => v`, `o k ^ => v` (with a cut), or `o lit: v` for a literal key
+  (which has a cut too, RFC 8610 §3.5.4). In an array, only `v` counts. -/
+  | kv (o : Occ) (k v : Ty) (cut : Bool)
   /-- Sequence, `a, b`. -/
   | seq (a b : Group)
   /-- Group choice, `a // b`. -/
@@ -119,7 +120,7 @@ def Ty.substList (σ : List Ty) : List Ty → List Ty
 
 def Group.subst (σ : List Ty) : Group → Group
   | .entry o l t => .entry o l (t.subst σ)
-  | .kv o k v => .kv o (k.subst σ) (v.subst σ)
+  | .kv o k v cut => .kv o (k.subst σ) (v.subst σ) cut
   | .seq a b => .seq (a.subst σ) (b.subst σ)
   | .alt a b => .alt (a.subst σ) (b.subst σ)
   | .ref n args => .ref n (Ty.substList σ args)
