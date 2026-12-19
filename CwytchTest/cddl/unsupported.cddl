@@ -1,0 +1,5 @@
+; Uses things the core can't express yet.
+top = [embedded, inner]
+embedded = bytes .cbor inner
+inner = uint
+weight = float32

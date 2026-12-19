@@ -1,0 +1,5 @@
+a = [b, c]
+b = uint
+a = tstr
+c = pair<uint>
+pair<x, y> = [x, y]
