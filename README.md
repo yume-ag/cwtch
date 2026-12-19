@@ -2,11 +2,13 @@
 
 CDDL ([RFC 8610](https://www.rfc-editor.org/rfc/rfc8610)) in Lean 4: a
 formal meaning for schemas, a validator proved sound against that meaning,
-and CDDL notation embedded in Lean source.
+CDDL notation embedded in Lean source, a reader for ordinary `.cddl` files,
+and a command-line tool.
 
 This is an early spike that explores what a Lean take on
-[cuddle](https://github.com/IntersectMBO/cuddle) could offer. It covers a core
-fragment of CDDL, not the whole language.
+[cuddle](https://github.com/IntersectMBO/cuddle) could offer. The reader
+accepts the whole RFC 8610 grammar, but the validator covers a core fragment
+of CDDL, not the whole language.
 
 ```lean
 import Cwytch
@@ -28,21 +30,32 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | File | Contents |
 | --- | --- |
 | `Cwytch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
+| `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding (not verified yet) |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `HasTy S t v`: what it means for `v` to match `t`, as inductive relations |
 | `Cwytch/Validator.lean` | An executable validator (list-of-successes matching, with fuel) |
 | `Cwytch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
+| `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
+| `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
+| `Cwytch/Format.lean` | A printer from that tree back to CDDL text |
+| `Cwytch/Resolve.lean` | Lowering from that tree to the core, reporting what the core can't express yet |
 | `Cwytch/Syntax.lean` | The `cddl name where ...` and `cddl_schema` commands |
+| `Cwytch/Syntax/File.lean` | The `cddl_file` command, which reads a `.cddl` file while Lean compiles |
 | `Cwytch/Syntax/Env.lean` | The record of rules defined so far, which lets blocks refer to each other |
+| `Cwytch/Cli.lean`, `Main.lean` | The `cwytch` command |
 | `CwytchTest/Crypto.lean` | Crypto rules and generic helpers (`set<a>`, ...), as a module of their own |
 | `CwytchTest/Conway.lean` | A slice of the Conway ledger CDDL that imports them, with positive and negative examples |
 | `CwytchTest/Errors.lean` | Schema mistakes that are reported as compile errors |
+| `CwytchTest/File.lean` | Schemas read from `CwytchTest/cddl/*.cddl` |
+| `CwytchTest/Parse.lean` | Parsing, formatting, resolving and decoding |
+
+See `docs/adr/` for the reasoning behind the larger decisions.
 
 ## Covered so far
 
 * Types: prelude types (`uint`, `nint`, `int`, `tstr`, `bstr`, `bool`, `null`, ...),
-  integer and text literals, ranges (bounds can name integer rules), `/`,
-  arrays, maps, `#6.n(t)` tags, and `.size`.
+  integer, text and byte string literals, ranges (bounds can name integer
+  rules), `/`, arrays, maps, `#6.n(t)` tags, and `.size`.
 * Groups: sequences, `//`, `?`, `*`, `+`, `n*m`, bareword and literal keys,
   `=>`, and references to group rules.
 * Generics: `set<a> = #6.258([* a]) / [* a]` and `set<transaction_input>`.
@@ -51,6 +64,55 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 * Names are checked when the file compiles: an unknown name, a group used as a
   type, a duplicate rule and the wrong number of generic arguments are errors
   at that name.
+
+In `.cddl` files, also:
+
+* sockets and other rules extended with `/=` and `//=`;
+* names with `-`, `.`, `$` and `@`;
+* the rest of the prelude that doesn't need floats (`tdate`, `biguint`,
+  `bigint`, `encoded-cbor`, ...);
+* `#0` to `#5`, `#7.20` to `#7.23` and `#`;
+* `.default` (dropped, as it doesn't change what matches), and `.le` and
+  `.lt` on `uint` (as ranges).
+
+## Reading `.cddl` files
+
+In Lean:
+
+```lean
+cddl_file conway "conway.cddl"          -- relative to this Lean file
+cddl_file conway "crypto.cddl" "conway.cddl"   -- several files, read as one
+```
+
+defines a constant per rule (`conway.transaction_body`, `conway.«$hash32»`)
+and a schema `conway` rooted at the first rule, just as a `cddl` block does.
+`cddl_schema` and later `cddl` blocks can use these rules. Errors in the
+file are compile errors. Rules that use what the core can't express yet are
+left out with a warning, along with the rules that depend on them, so the
+rest of a large schema stays usable.
+
+Lake doesn't know that a Lean file depends on the `.cddl` files it reads: after
+changing only a `.cddl` file, touch the Lean file.
+
+## The `cwytch` command
+
+```
+lake build cwytch          # builds .lake/build/bin/cwytch
+cwytch check    SCHEMA...   # report every problem in a schema
+cwytch format   SCHEMA...   # print a schema in a standard layout
+cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
+cwytch validate [--rule NAME] [--hex] --cbor DATA SCHEMA...
+```
+
+`validate` checks binary CBOR (or hex, with `--hex`; `-` reads standard
+input) against a rule, by default the first. It needs only the rules that
+rule uses, so it works even if other parts of the schema aren't supported.
+Exit status is 0 for success, 1 for errors in a schema or invalid data, and 2
+for input that couldn't be read. `cwytch --help` has the details.
+
+`format` keeps comments before and after each rule and each group entry, and
+moves comments from anywhere else (inside a type choice, say) to the nearest
+of those places.
 
 ## Modularity
 
@@ -79,27 +141,34 @@ name end up in one schema, that's an error.
 
 ## Not yet
 
-* Sockets (`$x /=`), unwrapping (`~`), cuts (`^`), and occurrence
-  indicators on parenthesised groups.
-* Control operators other than `.size`.
-* Floats and the CBOR binary encoding.
-* Names with `-`, `$` or `@`, which aren't Lean identifiers. A custom
-  identifier parser could lift this.
+* Unwrapping (`~`), choices from groups (`&`), and occurrence indicators on
+  parenthesised groups.
+* Cuts: `^`, and the cut that RFC 8610 implies for `:` keys in maps, are not
+  enforced, so `{? a: uint, * tstr => any}` accepts `{"a": "x"}`.
+* Control operators other than `.size`, `.default`, and `.le` and `.lt` on
+  `uint`. `.cbor` would need the decoder in the semantics.
+* Floats.
+* `t .size n` on a string means "at most `n` bytes", but RFC 8610 says
+  "exactly `n` bytes". This is the same in `cddl` blocks and in files.
+* In `cddl` blocks: sockets, and names with `-`, `$` or `@`, which aren't
+  Lean identifiers. Files have both.
 * Generic arguments that are groups, and generic parameters as range bounds.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
 * Completeness of the validator. In maps, a repeated entry takes the first
   matching key each time, so a wildcard entry listed before a specific one can
   cause a false rejection. Map keys aren't checked for uniqueness.
+* Explanations: `validate` says whether data is valid, not why not.
 
 ## Possible next steps
 
-* A CBOR decoder with a proved encode/decode round trip, so data can come in
-  as bytes.
+* A CBOR encoder, and a proved encode/decode round trip for the decoder.
+* `.cbor` and cuts in the core, which most of the Conway schema needs.
+* Moving the `cddl` command onto the same syntax tree and resolver, so blocks
+  and files accept the same language.
 * Differential testing against cuddle's validator on generated data.
 * A generator, with a proof that everything it produces is valid.
 * Schema inclusion ("is every Babbage value still valid under Conway?") for
   the fragment without control operators.
-* Reading `.cddl` files into a `Schema` while the file compiles.
 
 ## Building
 
@@ -107,6 +176,7 @@ name end up in one schema, that's an error.
 nix develop   # or `direnv allow`: elan, lean-tui and lean-prism
 lake build
 lake test
+lake build cwytch
 ```
 
 The Lean version is pinned in `lean-toolchain` (v4.35.0, the version
