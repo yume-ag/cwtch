@@ -52,7 +52,7 @@ def mapReps {α : Type} (f : α → Bool) (first : Bool) : Nat → List α → L
 def checkPrim (lo hi : Nat) : CBOR → Bool
   | .bytes b => lo ≤ b.length && b.length ≤ hi
   | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
-  | .uint n => lo ≤ byteLen n && byteLen n ≤ hi
+  | .uint n => lo ≤ hi && byteLen n ≤ hi
   | _ => false
 
 /-- The most repetitions worth trying for `o` against `len` items. -/

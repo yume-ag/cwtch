@@ -219,7 +219,7 @@ partial def ty (ctx : Ctx) (stx : TSyntax `cddl_type) : CommandElabM Term :=
   | `(cddl_type| #6.$n:num ( $t:cddl_type )) => do `(Cwytch.Ty.tag $n $(← ty ctx t))
   | `(cddl_type| $t:cddl_type .$op:ident $n:num) => do
     checkControl op
-    `(Cwytch.Ty.size $(← ty ctx t) 0 $n)
+    `(Cwytch.Ty.size $(← ty ctx t) $n $n)
   | `(cddl_type| $t:cddl_type .$op:ident ( $lo:num .. $hi:num )) => do
     checkControl op
     `(Cwytch.Ty.size $(← ty ctx t) $lo $hi)

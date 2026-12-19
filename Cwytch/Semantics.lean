@@ -52,7 +52,8 @@ inductive HasTy (S : Schema) : Ty → CBOR → Prop
       HasTy S (.size t lo hi) (.bytes b)
   | sizeText : HasTy S t (.text s) → lo ≤ s.utf8ByteSize → s.utf8ByteSize ≤ hi →
       HasTy S (.size t lo hi) (.text s)
-  | sizeUInt : HasTy S t (.uint n) → lo ≤ byteLen n → byteLen n ≤ hi →
+  /-- A `uint` that fits in `hi` bytes fits in any size from `lo` to `hi`. -/
+  | sizeUInt : HasTy S t (.uint n) → lo ≤ hi → byteLen n ≤ hi →
       HasTy S (.size t lo hi) (.uint n)
   | ref : S.type? n args = some t → HasTy S t v → HasTy S (.ref n args) v
   | altL : HasTy S a v → HasTy S (.alt a b) v

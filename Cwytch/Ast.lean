@@ -57,8 +57,11 @@ inductive Ty where
   | boolLit (b : Bool)
   /-- `lo .. hi`, inclusive, over integers. -/
   | range (lo hi : Int)
-  /-- `t .size (lo .. hi)`: byte or text length, or for `uint` the value
-  fits in that many bytes (`.size n` is `.size (0 .. n)` for `uint`). -/
+  /-- `t .size (lo .. hi)`, and `t .size n` as `size t n n` (RFC 8610
+  §3.8.1). For a byte or text string, its length in bytes is between `lo`
+  and `hi`, so `.size n` means exactly `n` bytes. For a `uint`, it fits in
+  some number of bytes between `lo` and `hi`, which means at most `hi`
+  bytes: `uint .size n` is `0 ... 256^n`. -/
   | size (t : Ty) (lo hi : Nat)
   /-- A reference to a type rule, with arguments if the rule is generic. -/
   | ref (name : String) (args : List Ty)

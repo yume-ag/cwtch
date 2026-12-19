@@ -85,6 +85,24 @@ b = 1
 #guard check "a = b64'aGk'" (.bytes [0x68, 0x69]) matches .ok true
 -- Major types.
 #guard check "a = [#0, #3, #7.22]" (.array [1, "x", .null]) matches .ok true
+-- `.size` (RFC 8610 §3.8.1): exactly `n` bytes for strings...
+#guard check "a = bstr .size 2" (.bytes [1, 2]) matches .ok true
+#guard check "a = bstr .size 2" (.bytes [1]) matches .ok false
+#guard check "a = bstr .size 2" (.bytes [1, 2, 3]) matches .ok false
+#guard check "a = tstr .size n  n = 3" "abc" matches .ok true
+#guard check "a = tstr .size n  n = 3" "ab" matches .ok false
+#guard check "a = bstr .size (1 .. 2)" (.bytes [1]) matches .ok true
+#guard check "a = bstr .size (1 .. 2)" (.bytes []) matches .ok false
+#guard check "a = bstr .size (1 ... 3)" (.bytes [1, 2, 3]) matches .ok false
+-- ...and at most `n` bytes for a `uint`: `uint .size 1` is `0 ... 256`.
+#guard check "a = uint .size 1" 0 matches .ok true
+#guard check "a = uint .size 1" 255 matches .ok true
+#guard check "a = uint .size 1" 256 matches .ok false
+#guard check "a = uint .size 0" 0 matches .ok true
+#guard check "a = uint .size 0" 1 matches .ok false
+-- With a range, a `uint` may fit in any size in it, so the upper bound counts.
+#guard check "a = uint .size (2 .. 3)" 1 matches .ok true
+#guard check "a = uint .size (2 .. 3)" 16777216 matches .ok false
 
 #guard problems "a = b" == ["1:5: error: unknown rule b"]
 #guard problems "a = [b]  b = $s" == ["1:14: error: unknown socket $s: nothing is defined for it with = or /="]

@@ -27,9 +27,7 @@ simplifications:
 
 * cuts (`^` and the implicit cut of `:` keys in maps) are not enforced, as
   in the core;
-* `.default` is dropped, since it doesn't change which values match;
-* `t .size n` means a size from 0 to `n`, as the `cddl` command does (RFC
-  8610 asks for exactly `n` for strings).
+* `.default` is dropped, since it doesn't change which values match.
 -/
 
 namespace Cwytch.Resolve
@@ -342,7 +340,9 @@ partial def ty1 : Type1 → M Ty
         let l ← nat (← bound lo)
         let h ← nat (← bound hi)
         return .size base l (if incl then h else h - 1)
-      | _ => return .size base 0 (← nat (← bound arg))
+      | _ =>
+        let n ← nat (← bound arg)
+        return .size base n n
     | "default" => ty2 t
     -- `uint .le n` and `uint .lt n` are ranges.
     | "le" | "lt" =>

@@ -105,8 +105,25 @@ def txBody : CBOR := .map
            , .array [bytesN 32, 7, 300, bytesN 64]
            , .array [11, 0] ]
   , bytesN 448 ])
--- A signature of the wrong length.
-#guard !validate conway (.array [.array [], bytesN 447])
+/-- `header` with a KES signature of `n` bytes. -/
+def headerWithSig (n : Nat) : CBOR := match header with
+  | .array [body, _] => .array [body, bytesN n]
+  | v => v
+
+-- `bytes .size 448` means exactly 448 bytes (RFC 8610 §3.8.1).
+#guard validate conway (headerWithSig 448)
+#guard !validate conway (headerWithSig 447)
+#guard !validate conway (headerWithSig 449)
+#guard !validate conway (headerWithSig 0)
+-- And `hash32` exactly 32.
+#guard validateAt conway "transaction_input" (.array [bytesN 32, 0])
+#guard !validateAt conway "transaction_input" (.array [bytesN 31, 0])
+#guard !validateAt conway "transaction_input" (.array [bytesN 33, 0])
+#guard !validateAt conway "transaction_input" (.array [bytesN 0, 0])
+-- `tstr .size (0..128)` is a range of lengths.
+#guard validateAt conway "url" ""
+#guard validateAt conway "url" (.text ("".pushn 'a' 128))
+#guard !validateAt conway "url" (.text ("".pushn 'a' 129))
 
 #guard validateAt conway "transaction_body" txBody
 -- Map entries may come in any order.

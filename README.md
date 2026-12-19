@@ -148,8 +148,6 @@ name end up in one schema, that's an error.
 * Control operators other than `.size`, `.default`, and `.le` and `.lt` on
   `uint`. `.cbor` would need the decoder in the semantics.
 * Floats.
-* `t .size n` on a string means "at most `n` bytes", but RFC 8610 says
-  "exactly `n` bytes". This is the same in `cddl` blocks and in files.
 * In `cddl` blocks: sockets, and names with `-`, `$` or `@`, which aren't
   Lean identifiers. Files have both.
 * Generic arguments that are groups, and generic parameters as range bounds.
