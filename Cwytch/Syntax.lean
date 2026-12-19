@@ -1,5 +1,6 @@
 import Lean
 import Cwytch.Ast
+import Cwytch.Syntax.Env
 
 /-!
 # CDDL notation inside Lean
@@ -11,9 +12,26 @@ cddl example_schema where
   protocol_version = (major, uint)
 ```
 
-elaborates to `def example_schema : Cwytch.Schema`. Every name is resolved
-while the file compiles: a misspelled reference is an error at that name, and
-using a group where a type is expected (or the reverse) is too.
+makes a Lean constant per rule (`example_schema.header`, ...) and a schema
+`example_schema : Cwytch.Schema`. Every name is resolved while the file
+compiles: a misspelled reference is an error at that name, and so is using a
+group where a type is expected, or giving a generic rule the wrong number of
+arguments.
+
+## Modularity
+
+Rules are Lean constants, so they are shared with Lean's own tools: a later
+`cddl` block can refer to `Crypto.hash32`, or to `hash32` after `open Crypto`,
+from the same file or any file that imports it. A schema collects the rules
+it needs by following references, much as Huddle's `collectFrom` does.
+References in the AST use the rule's CDDL name, so two different rules with
+the same CDDL name can't end up in one schema; that is reported as an error.
+
+## Generics
+
+`set<a> = #6.258([* a]) / [* a]` defines a generic rule; `set<uint>`
+instantiates it. Generic rules stay generic in the AST (see `Cwytch.Ast`), so
+they can be imported and instantiated elsewhere.
 
 Differences from RFC 8610, for now:
 
@@ -22,7 +40,9 @@ Differences from RFC 8610, for now:
 * entries in a group need commas;
 * `name = ( ... )` always defines a group, and parentheses are not available
   for grouping types;
-* the only control operator is `.size`, and there are no generics or sockets.
+* the only control operator is `.size`, and there are no sockets;
+* generic arguments are types, and a generic rule's parameters can't be used
+  as range bounds.
 -/
 
 namespace Cwytch.Syntax
@@ -48,6 +68,8 @@ syntax cddlSeq := sepBy(cddl_entry, ",", ", ", allowTrailingSep)
 syntax cddlGroup := sepBy1(cddlSeq, "//", " // ")
 
 syntax:max ident : cddl_type
+/-- An instance of a generic rule, `set<uint>`. -/
+syntax:max ident noWs "<" cddl_type,+ ">" : cddl_type
 syntax:max num : cddl_type
 syntax:max "-" noWs num : cddl_type
 syntax:max str : cddl_type
@@ -68,22 +90,34 @@ syntax (cddl_occ)? cddl_type " => " cddl_type : cddl_entry
 syntax (cddl_occ)? cddl_type : cddl_entry
 syntax "(" cddlGroup ")" : cddl_entry
 
-syntax ident " = " "(" cddlGroup ")" : cddl_rule
-syntax ident " = " cddl_type : cddl_rule
+-- `(noWs "<" ident,+ ">")?` holds generic parameters, as in `set<a> = [* a]`.
+syntax ident (noWs "<" ident,+ ">")? " = " "(" cddlGroup ")" : cddl_rule
+syntax ident (noWs "<" ident,+ ">")? " = " cddl_type : cddl_rule
 
-/-- Define a `Cwytch.Schema` in CDDL notation. The first rule is the root. -/
+/-- Define CDDL rules. `cddl N where r = ...` makes a constant `N.r` for each
+rule, and `N : Cwytch.Schema` holding these rules and everything they refer
+to, rooted at the first. -/
 syntax (name := cddlCmd) (docComment)? "cddl " ident " where" (ppLine cddl_rule)+ : command
+
+/-- `cddl_schema S := N.r` collects rule `N.r` and everything it refers to
+into a schema rooted at `r`. -/
+syntax (name := cddlSchemaCmd) (docComment)? "cddl_schema " ident " := " ident : command
 
 /-! ## Elaboration -/
 
-/-- What is known about the rules being defined. -/
+/-- What a name in a rule body refers to. -/
+inductive Target where
+  | param (i : Nat)
+  | rule (info : RuleInfo)
+  | prelude (t : Term)
+
 structure Ctx where
-  types : List String
-  groups : List String
-  /-- Rules whose body is an integer literal, usable as range bounds. -/
-  ints : List (String × Int)
-
-
+  /-- Rules of the block being elaborated, by CDDL name. -/
+  locals : List (String × RuleInfo)
+  /-- Parameters of the rule being elaborated. -/
+  params : List String := []
+  /-- Constants of the rules referred to so far. -/
+  deps : IO.Ref (Array Name)
 
 def preludeTy (n : String) : Option (MacroM Term) :=
   match n with
@@ -100,13 +134,43 @@ def preludeTy (n : String) : Option (MacroM Term) :=
   | "undefined" => some `(Cwytch.Ty.undefined)
   | _ => none
 
+/-- Find a rule defined by an earlier `cddl` block, through Lean's name
+resolution (so namespaces and `open` apply). -/
+def resolveImported (x : Ident) : CommandElabM (Option RuleInfo) := do
+  let env ← getEnv
+  let cands ← try liftCoreM (realizeGlobalConstWithInfos x) catch _ => pure []
+  return cands.findSome? (getRuleInfo? env)
+
+def resolve (ctx : Ctx) (x : Ident) : CommandElabM Target := do
+  let n := x.getId.toString
+  if let some i := ctx.params.idxOf? n then return .param i
+  if let some info := ctx.locals.lookup n then return .rule info
+  if let some info ← resolveImported x then return .rule info
+  if let some t := preludeTy n then return .prelude (← liftMacroM t)
+  throwErrorAt x "unknown rule {n}"
+
+/-- Resolve a reference to a rule, checking the number of arguments. -/
+def resolveRule (ctx : Ctx) (x : Ident) (nargs : Nat) : CommandElabM Target := do
+  let t ← resolve ctx x
+  match t with
+  | .rule info =>
+    unless info.arity == nargs do
+      if info.arity == 0 then
+        throwErrorAt x "{x.getId} is not generic, but is given {nargs} argument(s)"
+      else
+        throwErrorAt x "{x.getId} takes {info.arity} argument(s), but is given {nargs}"
+    ctx.deps.modify (·.push info.decl)
+  | .param _ | .prelude _ =>
+    unless nargs == 0 do throwErrorAt x "{x.getId} is not generic"
+  return t
+
 def bound (ctx : Ctx) : TSyntax `cddl_bound → CommandElabM Int
   | `(cddl_bound| $n:num) => pure n.getNat
   | `(cddl_bound| -$n:num) => pure (-(n.getNat : Int))
-  | `(cddl_bound| $x:ident) =>
-    match ctx.ints.lookup x.getId.toString with
-    | some i => pure i
-    | none => throwErrorAt x "{x.getId} is not a rule defined as an integer, so it can't bound a range"
+  | `(cddl_bound| $x:ident) => do
+    match ← resolve ctx x with
+    | .rule { int? := some i, .. } => pure i
+    | _ => throwErrorAt x "{x.getId} is not a rule defined as an integer, so it can't bound a range"
   | stx => throwErrorAt stx "unsupported range bound"
 
 def occ : Option (TSyntax `cddl_occ) → CommandElabM Term
@@ -129,16 +193,22 @@ def quoteInt (i : Int) : CommandElabM Term :=
   if 0 ≤ i then `(($(quote i.toNat) : Int)) else `((-$(quote (-i).toNat) : Int))
 
 mutual
+/-- A reference used as a type, with its arguments. -/
+partial def tyRef (ctx : Ctx) (x : Ident) (args : Array (TSyntax `cddl_type)) :
+    CommandElabM Term := do
+  match ← resolveRule ctx x args.size with
+  | .param i => `(Cwytch.Ty.param $(quote i))
+  | .prelude t => pure t
+  | .rule info =>
+    if info.kind == .group then
+      throwErrorAt x "{x.getId} is a group, but a type is expected here; wrap it as [{x.getId}] or \{{x.getId}}"
+    let args ← args.mapM (ty ctx)
+    `(Cwytch.Ty.ref $(quote info.cddlName) [$args,*])
+
 partial def ty (ctx : Ctx) (stx : TSyntax `cddl_type) : CommandElabM Term :=
   match stx with
-  | `(cddl_type| $x:ident) => do
-    let n := x.getId.toString
-    if ctx.types.contains n then `(Cwytch.Ty.ref $(quote n))
-    else if ctx.groups.contains n then
-      throwErrorAt x "{n} is a group, but a type is expected here; wrap it as [{n}] or \{{n}}"
-    else match preludeTy n with
-      | some t => liftMacroM t
-      | none => throwErrorAt x "unknown rule {n}"
+  | `(cddl_type| $x:ident) => tyRef ctx x #[]
+  | `(cddl_type| $x:ident< $args:cddl_type,* >) => tyRef ctx x args.getElems
   | `(cddl_type| $n:num) => `(Cwytch.Ty.intLit $n)
   | `(cddl_type| -$n:num) => `(Cwytch.Ty.intLit (-$n))
   | `(cddl_type| $s:str) => `(Cwytch.Ty.textLit $s)
@@ -157,6 +227,25 @@ partial def ty (ctx : Ctx) (stx : TSyntax `cddl_type) : CommandElabM Term :=
     `(Cwytch.Ty.alt $(← ty ctx a) $(← ty ctx b))
   | _ => throwErrorAt stx "unsupported CDDL type"
 
+/-- If `t` names a group rule, the reference to splice it in. -/
+partial def groupRef? (ctx : Ctx) (t : TSyntax `cddl_type) : CommandElabM (Option Term) := do
+  let (x, args) ← match t with
+    | `(cddl_type| $x:ident) => pure (x, #[])
+    | `(cddl_type| $x:ident< $args:cddl_type,* >) => pure (x, args.getElems)
+    | _ => return none
+  let n := x.getId.toString
+  let isGroup ← match ctx.locals.lookup n with
+    | some info => pure (info.kind == .group)
+    | none =>
+      if ctx.params.contains n then pure false
+      else pure <| match ← resolveImported x with
+        | some info => info.kind == .group
+        | none => false
+  unless isGroup do return none
+  let .rule info ← resolveRule ctx x args.size | return none
+  let args ← args.mapM (ty ctx)
+  some <$> `(Cwytch.Group.ref $(quote info.cddlName) [$args,*])
+
 partial def entry (ctx : Ctx) (stx : TSyntax `cddl_entry) : CommandElabM Term :=
   match stx with
   | `(cddl_entry| $[$o:cddl_occ]? $x:ident : $t:cddl_type) => do
@@ -169,11 +258,10 @@ partial def entry (ctx : Ctx) (stx : TSyntax `cddl_entry) : CommandElabM Term :=
     `(Cwytch.Group.kv $(← occ o) $(← ty ctx k) $(← ty ctx v))
   | `(cddl_entry| $[$o:cddl_occ]? $t:cddl_type) => do
     -- A bare name of a group rule splices that group in.
-    if let `(cddl_type| $x:ident) := t then
-      if ctx.groups.contains x.getId.toString then
-        if let some o := o then
-          throwErrorAt o "occurrence indicators on groups are not supported yet"
-        return ← `(Cwytch.Group.ref $(quote x.getId.toString))
+    if let some g ← groupRef? ctx t then
+      if let some o := o then
+        throwErrorAt o "occurrence indicators on groups are not supported yet"
+      return g
     `(Cwytch.Group.entry $(← occ o) none $(← ty ctx t))
   | `(cddl_entry| ( $g:cddlGroup )) => group ctx g
   | _ => throwErrorAt stx "unsupported group entry"
@@ -191,41 +279,91 @@ partial def group (ctx : Ctx) (stx : TSyntax `Cwytch.Syntax.cddlGroup) : Command
   | some last => seqs.pop.foldrM (fun g acc => `(Cwytch.Group.alt $g $acc)) last
 end
 
+/-- The parts of a rule declaration. -/
+structure RuleSyntax where
+  name : Ident
+  params : Array Ident
+  body : Sum (TSyntax `Cwytch.Syntax.cddlGroup) (TSyntax `cddl_type)
+
+def ruleSyntax (r : TSyntax `cddl_rule) : CommandElabM RuleSyntax := do
+  -- Children: name, optional `< params >`, "=", then the body.
+  let name : Ident := ⟨r.raw[0]⟩
+  let params : Array Ident :=
+    if r.raw[1].getNumArgs == 3 then r.raw[1][1].getSepArgs.map (⟨·⟩) else #[]
+  -- A group rule is `name params = ( group )`, a type rule `name params = type`.
+  if r.raw.getNumArgs == 6 then return { name, params, body := .inl ⟨r.raw[4]⟩ }
+  else if r.raw.getNumArgs == 4 then return { name, params, body := .inr ⟨r.raw[3]⟩ }
+  else throwErrorAt r "unsupported rule"
+
+/-- Every rule reachable from `roots`, each once, in the order found. -/
+def collect (roots : Array Name) : CommandElabM (Array RuleInfo) := do
+  let env ← getEnv
+  let mut seen : NameSet := {}
+  let mut out : Array RuleInfo := #[]
+  let mut todo := roots.toList
+  let mut byName : Std.HashMap String Name := {}
+  while true do
+    match todo with
+    | [] => break
+    | d :: rest =>
+      todo := rest
+      if seen.contains d then continue
+      seen := seen.insert d
+      let some info := getRuleInfo? env d | throwError "{d} is not a CDDL rule"
+      if let some other := byName[info.cddlName]? then
+        throwError "two different rules are both called {info.cddlName} in CDDL: {other} and {d}"
+      byName := byName.insert info.cddlName d
+      out := out.push info
+      todo := todo ++ info.deps.toList
+  return out
+
+def schemaDef (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (name : Ident)
+    (rules : Array RuleInfo) : CommandElabM Unit := do
+  let some root := rules[0]? | throwError "empty schema"
+  let entries ← rules.mapM fun i => `(($(mkIdent i.decl) : Cwytch.NamedRule).toPair)
+  elabCommand (← `($[$doc:docComment]? def $name : Cwytch.Schema :=
+    { rules := [$entries,*], root := $(quote root.cddlName) }))
+
 @[command_elab cddlCmd] def elabCddl : CommandElab := fun stx => do
   let doc : Option (TSyntax ``Lean.Parser.Command.docComment) := stx[0].getOptional?.map (⟨·⟩)
+  let blockName : Ident := ⟨stx[2]⟩
+  let rules ← (stx[4].getArgs.map (⟨·⟩) : Array (TSyntax `cddl_rule)).mapM ruleSyntax
+  let ns := (← getCurrNamespace) ++ blockName.getId
+  -- First pass: names, kinds and arities, so references can go forwards.
+  let mut locals : List (String × RuleInfo) := []
+  for r in rules do
+    let n := r.name.getId.toString
+    if (locals.lookup n).isSome then throwErrorAt r.name "rule {n} is defined twice"
+    let int? : Option Int := match r.body with
+      | .inr t => match t with
+        | `(cddl_type| $i:num) => some i.getNat
+        | `(cddl_type| -$i:num) => some (-(i.getNat : Int))
+        | _ => none
+      | .inl _ => none
+    let info : RuleInfo := {
+      decl := ns ++ r.name.getId, cddlName := n, arity := r.params.size, int?,
+      kind := if r.body matches .inl _ then .group else .type }
+    locals := locals ++ [(n, info)]
+  -- Second pass: elaborate each body to a constant, and record it.
+  for r in rules do
+    let some info := locals.lookup r.name.getId.toString | unreachable!
+    let deps ← IO.mkRef #[]
+    let ctx : Ctx := { locals, params := r.params.toList.map (·.getId.toString), deps }
+    let body ← match r.body with
+      | .inl g => do `(Cwytch.Rule.group $(quote info.arity) $(← group ctx g))
+      | .inr t => do `(Cwytch.Rule.type $(quote info.arity) $(← ty ctx t))
+    let declId := mkIdentFrom r.name info.decl
+    elabCommand (← `(def $declId : Cwytch.NamedRule :=
+      { name := $(quote info.cddlName), rule := $body }))
+    modifyEnv (cddlRuleExt.addEntry · { info with deps := ← deps.get })
+  schemaDef doc blockName (← collect (locals.toArray.map (·.2.decl)))
+
+@[command_elab cddlSchemaCmd] def elabCddlSchema : CommandElab := fun stx => do
+  let doc : Option (TSyntax ``Lean.Parser.Command.docComment) := stx[0].getOptional?.map (⟨·⟩)
   let name : Ident := ⟨stx[2]⟩
-  let rules : Array (TSyntax `cddl_rule) := stx[4].getArgs.map (⟨·⟩)
-  -- First pass: names and kinds of all rules, so references can go forwards.
-  let mut ctx : Ctx := { types := [], groups := [], ints := [] }
-  let mut seen : Array String := #[]
-  for r in rules do
-    let (x, isGroup) ← match r with
-      | `(cddl_rule| $x:ident = ( $_:cddlGroup )) => pure (x, true)
-      | `(cddl_rule| $x:ident = $_:cddl_type) => pure (x, false)
-      | _ => throwErrorAt r "unsupported rule"
-    let n := x.getId.toString
-    if seen.contains n then throwErrorAt x "rule {n} is defined twice"
-    seen := seen.push n
-    if isGroup then
-      ctx := { ctx with groups := n :: ctx.groups }
-    else
-      ctx := { ctx with types := n :: ctx.types }
-      match r with
-      | `(cddl_rule| $_:ident = $i:num) => ctx := { ctx with ints := (n, i.getNat) :: ctx.ints }
-      | `(cddl_rule| $_:ident = -$i:num) =>
-        ctx := { ctx with ints := (n, -(i.getNat : Int)) :: ctx.ints }
-      | _ => pure ()
-  -- Second pass: elaborate the bodies.
-  let mut entries : Array Term := #[]
-  for r in rules do
-    match r with
-    | `(cddl_rule| $x:ident = ( $g:cddlGroup )) =>
-      entries := entries.push (← `(($(quote x.getId.toString), Cwytch.Rule.group $(← group ctx g))))
-    | `(cddl_rule| $x:ident = $t:cddl_type) =>
-      entries := entries.push (← `(($(quote x.getId.toString), Cwytch.Rule.type $(← ty ctx t))))
-    | _ => throwErrorAt r "unsupported rule"
-  let root := seen[0]!
-  elabCommand (← `($[$doc:docComment]? def $name : Cwytch.Schema :=
-    { rules := [$entries,*], root := $(quote root) }))
+  let root : Ident := ⟨stx[4]⟩
+  let some info ← resolveImported root | throwErrorAt root "{root.getId} is not a CDDL rule"
+  unless info.arity == 0 do throwErrorAt root "the root of a schema can't be generic"
+  schemaDef doc name (← collect #[info.decl])
 
 end Cwytch.Syntax

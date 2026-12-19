@@ -6,7 +6,12 @@ A schema is a list of named rules; each rule is a type or a group. This is the
 `Cwytch.Syntax`) elaborates surface syntax to it and checks that every name
 points to a rule of the right kind.
 
-Left out for now: generics, sockets (`$name /=`), control operators other than
+Generic rules (`set<a> = [* a]`) keep their parameters: inside the body,
+parameter `i` is `Ty.param i`, and a reference carries its arguments, which
+are substituted when the reference is unfolded (`Ty.subst`). Arguments are
+types, as in RFC 8610.
+
+Left out for now: sockets (`$name /=`), control operators other than
 `.size`, floats, occurrence indicators on parenthesised groups, and unwrapping
 (`~`).
 -/
@@ -53,8 +58,10 @@ inductive Ty where
   /-- `t .size (lo .. hi)`: byte or text length, or for `uint` the value
   fits in that many bytes (`.size n` is `.size (0 .. n)` for `uint`). -/
   | size (t : Ty) (lo hi : Nat)
-  /-- A reference to a type rule. -/
-  | ref (name : String)
+  /-- A reference to a type rule, with arguments if the rule is generic. -/
+  | ref (name : String) (args : List Ty)
+  /-- The `i`th parameter of the generic rule this type appears in. -/
+  | param (i : Nat)
   /-- Type choice, `a / b`. -/
   | alt (a b : Ty)
   | array (g : Group)
@@ -75,16 +82,55 @@ inductive Group where
   | seq (a b : Group)
   /-- Group choice, `a // b`. -/
   | alt (a b : Group)
-  /-- A reference to a group rule. -/
-  | ref (name : String)
+  /-- A reference to a group rule, with arguments if the rule is generic. -/
+  | ref (name : String) (args : List Ty)
 end
 
 deriving instance Repr for Ty, Group
 
+/-! ## Substitution -/
+
+mutual
+/-- Replace each `param i` by the `i`th argument. A parameter with no
+argument stays as it is (and then matches nothing). -/
+def Ty.subst (σ : List Ty) : Ty → Ty
+  | .param i => σ.getD i (.param i)
+  | .ref n args => .ref n (Ty.substList σ args)
+  | .alt a b => .alt (a.subst σ) (b.subst σ)
+  | .size t lo hi => .size (t.subst σ) lo hi
+  | .array g => .array (g.subst σ)
+  | .map g => .map (g.subst σ)
+  | .tag n t => .tag n (t.subst σ)
+  | t => t
+
+def Ty.substList (σ : List Ty) : List Ty → List Ty
+  | [] => []
+  | t :: ts => t.subst σ :: Ty.substList σ ts
+
+def Group.subst (σ : List Ty) : Group → Group
+  | .entry o l t => .entry o l (t.subst σ)
+  | .kv o k v => .kv o (k.subst σ) (v.subst σ)
+  | .seq a b => .seq (a.subst σ) (b.subst σ)
+  | .alt a b => .alt (a.subst σ) (b.subst σ)
+  | .ref n args => .ref n (Ty.substList σ args)
+  | .empty => .empty
+end
+
+/-- A rule, with the number of parameters it takes (0 unless generic). -/
 inductive Rule where
-  | type (t : Ty)
-  | group (g : Group)
+  | type (arity : Nat) (t : Ty)
+  | group (arity : Nat) (g : Group)
   deriving Repr
+
+/-- A rule with its CDDL name. The `cddl` command makes one Lean constant of
+this type per rule, so rules can be shared through Lean's imports and
+namespaces. -/
+structure NamedRule where
+  name : String
+  rule : Rule
+  deriving Repr
+
+def NamedRule.toPair (r : NamedRule) : String × Rule := (r.name, r.rule)
 
 structure Schema where
   rules : List (String × Rule)
@@ -96,11 +142,13 @@ namespace Schema
 
 def lookup (S : Schema) (n : String) : Option Rule := S.rules.lookup n
 
-def type? (S : Schema) (n : String) : Option Ty :=
-  match S.lookup n with | some (.type t) => some t | _ => none
+/-- The body of type rule `n`, instantiated with `args`. -/
+def type? (S : Schema) (n : String) (args : List Ty) : Option Ty :=
+  match S.lookup n with | some (.type _ t) => some (t.subst args) | _ => none
 
-def group? (S : Schema) (n : String) : Option Group :=
-  match S.lookup n with | some (.group g) => some g | _ => none
+/-- The body of group rule `n`, instantiated with `args`. -/
+def group? (S : Schema) (n : String) (args : List Ty) : Option Group :=
+  match S.lookup n with | some (.group _ g) => some (g.subst args) | _ => none
 
 end Schema
 end Cwytch

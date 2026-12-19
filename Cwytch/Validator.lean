@@ -78,7 +78,7 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Bool
       | some i => decide (lo ≤ i) && decide (i ≤ hi)
       | none => false
     | .size t lo hi, v => checkPrim lo hi v && checkTy S fuel t v
-    | .ref n, v => match S.type? n with
+    | .ref n args, v => match S.type? n args with
       | some t => checkTy S fuel t v
       | none => false
     | .alt a b, v => checkTy S fuel a v || checkTy S fuel b v
@@ -97,7 +97,7 @@ def arrG (S : Schema) : Nat → Group → List CBOR → List (List CBOR)
         fun (k, r) => if o.allows k then some r else none
     | .seq a b => (arrG S fuel a xs).flatMap fun ys => arrG S fuel b ys
     | .alt a b => arrG S fuel a xs ++ arrG S fuel b xs
-    | .ref n => match S.group? n with
+    | .ref n args => match S.group? n args with
       | some g => arrG S fuel g xs
       | none => []
 
@@ -115,7 +115,7 @@ def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → List (List (CB
     | .kv o k v => entries o k v
     | .seq a b => (mapG S fuel a kvs).flatMap fun r => mapG S fuel b r
     | .alt a b => mapG S fuel a kvs ++ mapG S fuel b kvs
-    | .ref n => match S.group? n with
+    | .ref n args => match S.group? n args with
       | some g => mapG S fuel g kvs
       | none => []
 end
@@ -124,6 +124,6 @@ end
 def defaultFuel : Nat := 256
 
 def validate (S : Schema) (v : CBOR) (fuel := defaultFuel) : Bool :=
-  checkTy S fuel (.ref S.root) v
+  checkTy S fuel (.ref S.root []) v
 
 end Cwytch

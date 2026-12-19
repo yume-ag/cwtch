@@ -53,7 +53,7 @@ inductive HasTy (S : Schema) : Ty → CBOR → Prop
       HasTy S (.size t lo hi) (.text s)
   | sizeUInt : HasTy S t (.uint n) → lo ≤ byteLen n → byteLen n ≤ hi →
       HasTy S (.size t lo hi) (.uint n)
-  | ref : S.type? n = some t → HasTy S t v → HasTy S (.ref n) v
+  | ref : S.type? n args = some t → HasTy S t v → HasTy S (.ref n args) v
   | altL : HasTy S a v → HasTy S (.alt a b) v
   | altR : HasTy S b v → HasTy S (.alt a b) v
   | array : ArrG S g xs [] → HasTy S (.array g) (.array xs)
@@ -72,7 +72,7 @@ inductive ArrG (S : Schema) : Group → List CBOR → List CBOR → Prop
   | seq : ArrG S a xs ys → ArrG S b ys zs → ArrG S (.seq a b) xs zs
   | altL : ArrG S a xs ys → ArrG S (.alt a b) xs ys
   | altR : ArrG S b xs ys → ArrG S (.alt a b) xs ys
-  | ref : S.group? n = some g → ArrG S g xs ys → ArrG S (.ref n) xs ys
+  | ref : S.group? n args = some g → ArrG S g xs ys → ArrG S (.ref n args) xs ys
 
 /-- `MapReps S k v n kvs rest`: `n` entries of `kvs` with a key of type `k`
 and a value of type `v` can be taken out, leaving `rest`. -/
@@ -89,10 +89,10 @@ inductive MapG (S : Schema) : Group → List (CBOR × CBOR) → List (CBOR × CB
   | seq : MapG S a kvs kvs' → MapG S b kvs' rest → MapG S (.seq a b) kvs rest
   | altL : MapG S a kvs rest → MapG S (.alt a b) kvs rest
   | altR : MapG S b kvs rest → MapG S (.alt a b) kvs rest
-  | ref : S.group? n = some g → MapG S g kvs rest → MapG S (.ref n) kvs rest
+  | ref : S.group? n args = some g → MapG S g kvs rest → MapG S (.ref n args) kvs rest
 end
 
 /-- `v` is valid for the schema: it matches the root rule. -/
-def Valid (S : Schema) (v : CBOR) : Prop := HasTy S (.ref S.root) v
+def Valid (S : Schema) (v : CBOR) : Prop := HasTy S (.ref S.root []) v
 
 end Cwytch

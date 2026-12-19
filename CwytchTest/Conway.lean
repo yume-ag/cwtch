@@ -1,15 +1,17 @@
-import Cwytch
+import CwytchTest.Crypto
 
 /-!
 # A slice of the Conway ledger CDDL
 
-Taken from `cddl/conway.cddl` in cuddle, with three edits: `$hash32` and
-friends lose their `$`, generics such as `set<transaction_input>` are written
-out, and addresses are any byte string rather than a list of fixed values.
+Taken from `cddl/conway.cddl` in cuddle, with two edits: `$hash32` and
+friends lose their `$`, and addresses are any byte string rather than a list
+of fixed values. The crypto rules and the generic `set<a>` come from
+`CwytchTest.Crypto`, through an ordinary Lean import.
 -/
 
 open Cwytch
 
+open Crypto in
 /-- Part of the Conway block and transaction body. -/
 cddl conway where
   header = [header_body, body_signature : kes_signature]
@@ -36,35 +38,28 @@ cddl conway where
   major_protocol_version = 1..next_major_protocol_version
   protocol_version = (major_protocol_version, uint)
 
-  hash28 = bytes .size 28
-  hash32 = bytes .size 32
-  vkey = bytes .size 32
-  vrf_vkey = bytes .size 32
-  vrf_cert = [bytes, bytes .size 80]
-  kes_vkey = bytes .size 32
-  kes_signature = bytes .size 448
-  signature = bytes .size 64
-
   transaction_index = uint .size 2
   coin = uint
+  positive_coin = Extra.positive_int
   address = bytes
   url = tstr .size (0..128)
 
   transaction_input = [transaction_id : hash32, index : uint]
-  transaction_inputs = #6.258([* transaction_input]) / [* transaction_input]
 
   transaction_output = legacy_transaction_output / post_alonzo_transaction_output
   legacy_transaction_output = [address, amount : coin, ? datum_hash : hash32]
   post_alonzo_transaction_output = {0 : address, 1 : coin}
 
   transaction_body =
-    { 0 : transaction_inputs,
+    { 0 : Extra.set<transaction_input>,
       1 : [* transaction_output],
       2 : coin,
       ? 3 : uint,
       ? 8 : uint,
+      ? 18 : Extra.nonempty_set<transaction_input>,
       ? 19 : voting_procedures,
-      ? 21 : coin }
+      ? 21 : coin,
+      ? 22 : positive_coin }
 
   voting_procedures = { + voter => { + gov_action_id => voting_procedure } }
   voting_procedure = [vote, anchor / null]
@@ -72,6 +67,9 @@ cddl conway where
   vote = 0 .. 2
   anchor = [anchor_url : url, anchor_data_hash : hash32]
   gov_action_id = [transaction_id : hash32, gov_action_index : uint]
+
+/-- Just what a transaction body needs. -/
+cddl_schema txBodySchema := conway.transaction_body
 
 /-! ## Some data -/
 
@@ -120,6 +118,20 @@ def txBody : CBOR := .map
 -- `uint .size 2` is at most 65535.
 #guard validateAt conway "transaction_index" 65535
 #guard !validateAt conway "transaction_index" 65536
+-- `nonempty_set` needs at least one element, tagged or not.
+#guard validateAt conway "transaction_body"
+  (.map [(0, .array []), (1, .array []), (2, 1), (18, .tag 258 (.array [input]))])
+#guard !validateAt conway "transaction_body"
+  (.map [(0, .array []), (1, .array []), (2, 1), (18, .tag 258 (.array []))])
+#guard !validateAt conway "transaction_body"
+  (.map [(0, .array []), (1, .array []), (2, 1), (18, .array [])])
+-- `positive_coin` is an imported range.
+#guard !validateAt conway "transaction_body" (.map [(0, .array []), (1, .array []), (2, 1), (22, 0)])
+-- The collected schema has only the rules a transaction body needs.
+#guard validate txBodySchema txBody
+#guard (txBodySchema.rules.lookup "header").isNone
+#guard (txBodySchema.rules.lookup "hash32").isSome
+#guard (txBodySchema.rules.lookup "set").isSome
 -- Voter kinds 0 to 4 only.
 #guard validateAt conway "voter" (.array [4, bytesN 28])
 #guard !validateAt conway "voter" (.array [5, bytesN 28])
