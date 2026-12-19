@@ -80,3 +80,35 @@ example (S : Schema) (v : CBOR) : Valid S v ↔ ∃ fuel, validate S v fuel = tr
   valid_iff_validate
 
 end PegTest
+
+namespace PegTest
+
+/-! ## Unwrapping (§3.7) -/
+
+-- `~` splices the group inside an array or map into another group.
+#guard check "a = [~b, uint]  b = [tstr, tstr]" (.array ["x", "y", 1]) matches .ok true
+#guard check "a = [~b, uint]  b = [tstr, tstr]" (.array ["x", 1]) matches .ok false
+#guard check "a = {~base, c: uint}  base = {a: uint, b: tstr}"
+  (.map [("a", 1), ("b", "x"), ("c", 2)]) matches .ok true
+-- RFC 8610's example: a header shared by two messages.
+#guard check "basic-msg = [~basic-header, payload: bstr]  basic-header = [field1: int, field2: text]"
+  (.array [1, "x", .bytes []]) matches .ok true
+-- With generic arguments.
+#guard check "a = [~pair<uint, tstr>]  pair<x, y> = [x, y]" (.array [1, "x"]) matches .ok true
+#guard check "a = [~pair<uint, tstr>]  pair<x, y> = [x, y]" (.array ["x", 1]) matches .ok false
+-- A rule that is just `~b` is a group.
+#guard check "a = [c, uint]  c = ~b  b = [tstr]" (.array ["x", 1]) matches .ok true
+
+/-! ## Choices from groups (§3.10) -/
+
+-- RFC 8610's example.
+#guard check "terminal-color = &basecolors
+  basecolors = (black: 0, red: 1, green: 2, yellow: 3, blue: 4, magenta: 5, cyan: 6, white: 7)"
+  3 matches .ok true
+#guard check "terminal-color = &basecolors  basecolors = (black: 0, red: 1)" 2 matches .ok false
+#guard check "a = &(x: \"on\", y: \"off\")" "off" matches .ok true
+#guard check "a = &(x: \"on\", y: \"off\")" "dim" matches .ok false
+-- Through group references and choices.
+#guard check "a = &(b // c: 9)  b = (x: 1, y: 2)" 9 matches .ok true
+
+end PegTest

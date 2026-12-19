@@ -148,6 +148,8 @@ where
         match i.explicit, i.bodies with
         | some k, _ => k
         | none, [.type t] =>
+          -- `~x` is a group.
+          if t matches .choice [.plain (.unwrap ..)] then .group else
           match t.asRef? with
           | some (m, _) =>
             if i.params.contains m.str || seen.contains n then .type
@@ -267,6 +269,9 @@ structure Ctx where
   /-- Where the rule being lowered is, for problems without a position of
   their own. -/
   rulePos : Pos
+  /-- Rules whose groups are being spliced in (by `~` or `&`), to catch a rule
+  that splices itself. -/
+  splicing : List String := []
 
 /-- The state is the names of the rules referred to so far. -/
 abbrev M := ReaderT Ctx (StateT (Array String) (Except Diag))
@@ -428,9 +433,12 @@ partial def ty2 : Type2 → M Ty
   | .paren t => ty0 t
   | .map g => .map <$> grp g
   | .array g => .array <$> grp g
-  | .unwrap n _ => unsupported n.pos "unwrapping (~)"
-  | .enum _ pos => unsupported pos "choices made from groups (&)"
-  | .enumRef n _ => unsupported n.pos "choices made from groups (&)"
+  | .unwrap n _ => err n.pos s!"~{n.str} is a group, so it can only be an entry of a group"
+  | .enum g pos => do choiceOf pos (← grp g)
+  | .enumRef n args => do
+    unless (← kindOf n.str) == some .group do
+      err n.pos s!"{n.str} is not a group, so & can't make a choice from it"
+    choiceOf n.pos (← ruleGroup n.str n.pos (← args.mapM arg) false)
   | .tag (some n) t _ => .tag n <$> ty0 t
   | .tag none _ pos => unsupported pos "a tag without a tag number, #6(...)"
   | .major 0 none _ => pure .uint
@@ -450,8 +458,52 @@ partial def ty2 : Type2 → M Ty
 partial def grp : Group0 → M Group
   | .choice alts => return altGAll (← alts.mapM fun items => return seqAll (← items.mapM (entry ·.entry)))
 
+/-- The group of rule `n` of these files, with arguments `args`: with `unwrap`,
+the group inside its array or map; otherwise the group it defines. -/
+partial def ruleGroup (n : String) (pos : Pos) (args : List Ty) (unwrap : Bool) : M Group := do
+  let ctx ← read
+  let what := if unwrap then s!"~{n}" else s!"&{n}"
+  let some i := ctx.infos[n]? |
+    if ctx.extern.contains n then
+      unsupported pos s!"{what}: {n} is defined in another block or module, so its group isn't known here"
+    else err pos s!"unknown rule {n}"
+  if ctx.splicing.contains n then err pos s!"{what} refers to itself"
+  unless i.params.length == args.length do
+    err pos s!"{n} takes {i.params.length} argument(s), but is given {args.length}"
+  let g ← withReader (fun c => { c with params := i.params, rulePos := i.pos, splicing := n :: c.splicing }) do
+    if unwrap then
+      let inner : Option Group0 := match i.bodies with
+        | [.type t] => match t with
+          | .choice [.plain (.array g)] | .choice [.plain (.map g)] => some g
+          | _ => none
+        | _ => none
+      match inner with
+      | some g => grp g
+      | none => err pos s!"{n} is not an array or a map, so it can't be unwrapped"
+    else
+      return altGAll (← i.bodies.mapM fun
+        | .type t => entry (.member none none t)
+        | .group e => entry e)
+  return g.subst args
+
+/-- The type choice of the values of the entries of `g`, for `&`. -/
+partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
+  let rec values : Group → M (List Ty)
+    | .empty => pure []
+    | .entry _ _ t => pure [t]
+    | .kv _ _ v _ => pure [v]
+    | .seq a b | .alt a b => return (← values a) ++ (← values b)
+    | .ref m as => do values (← ruleGroup m pos as false)
+  match ← values g with
+  | [] => err pos "& of a group with no entries"
+  | ts => return altAll ts
+
 partial def entry : Entry → M Group
   | .member o none t => do
+    -- `~name` splices in the group inside an array or map.
+    if let .choice [.plain (.unwrap n args)] := t then
+      if o.isSome then unsupported n.pos s!"an occurrence indicator on ~{n.str}"
+      return ← ruleGroup n.str n.pos (← args.mapM arg) true
     -- The name of a group rule splices that group in.
     if let some (n, args) := t.asRef? then
       if (← kindOf n.str) == some .group then
