@@ -3,6 +3,7 @@ import Cwytch.Format
 import Cwytch.Resolve
 import Cwytch.Validator
 import Cwytch.CBOR.Decode
+import Cwytch.Explain
 
 /-!
 # The `cwytch` command
@@ -11,7 +12,7 @@ import Cwytch.CBOR.Decode
 cwytch check    SCHEMA...
 cwytch format   SCHEMA...
 cwytch rules    SCHEMA...
-cwytch validate [--rule NAME] [--hex] --cbor DATA SCHEMA...
+cwytch validate [--rule NAME] [--hex] [--annotate] --cbor DATA SCHEMA...
 ```
 
 A schema can be split over several files, which are read as one, in order.
@@ -29,9 +30,11 @@ Usage:
   cwytch format   SCHEMA...   Print a schema in a standard layout.
   cwytch rules    SCHEMA...   List the rules of a schema, and whether each can
                               be used for validation.
-  cwytch validate [--rule NAME] [--hex] --cbor DATA SCHEMA...
+  cwytch validate [--rule NAME] [--hex] [--annotate] --cbor DATA SCHEMA...
                               Check CBOR data against a rule (by default the
-                              first rule of the schema).
+                              first rule of the schema). If it doesn't match,
+                              show where and why, on the parts of the data
+                              that failed.
   cwytch help | --help        Show this message.
   cwytch --version            Show the version.
 
@@ -41,6 +44,8 @@ Options:
   -r, --rule NAME   The rule to check data against.
   -c, --cbor FILE   The CBOR data to check, or - for standard input.
       --hex         The data is written in hex (whitespace is ignored).
+  -a, --annotate    Show the whole data, each part with the rule and type it
+                    matched (✓), failed (✗) or wasn't checked against (·).
 
 Exit status: 0 for success, 1 if a schema has errors or data is not valid,
 2 if the input couldn't be read.
@@ -53,6 +58,7 @@ structure Opts where
   rule : Option String := none
   cbor : Option String := none
   hex : Bool := false
+  annotate : Bool := false
   files : Array String := #[]
 
 def parseOpts : List String → Opts → Except String Opts
@@ -60,6 +66,7 @@ def parseOpts : List String → Opts → Except String Opts
   | "-r" :: n :: rest, o | "--rule" :: n :: rest, o => parseOpts rest { o with rule := some n }
   | "-c" :: f :: rest, o | "--cbor" :: f :: rest, o => parseOpts rest { o with cbor := some f }
   | "--hex" :: rest, o => parseOpts rest { o with hex := true }
+  | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o with annotate := true }
   | "--" :: rest, o => .ok { o with files := o.files ++ rest.toArray }
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
@@ -155,10 +162,16 @@ def validate (o : Opts) : CliM Unit := do
   let v ← match CBOR.decode bytes with
     | .ok v => pure v
     | .error e => failWith s!"cwytch: {dataPath} is not CBOR the validator can read: {e}"
-  if Cwytch.validate schema v then
+  match explain schema v with
+  | none =>
     IO.println s!"valid: {dataPath} matches {root}"
-  else
-    failWith s!"invalid: {dataPath} does not match {root}" 1
+    if o.annotate then IO.println (annotate schema v).render
+  | some a =>
+    let first := match a.firstFailure with
+      | some (path, msg) => s!"\n  at {path}: {msg}"
+      | none => ""
+    let tree := if o.annotate then a.render else a.prune.render
+    failWith s!"invalid: {dataPath} does not match {root}{first}\n\n{tree}" 1
 
 def run (args : List String) : CliM Unit := do
   match args with

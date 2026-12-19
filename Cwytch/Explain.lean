@@ -104,7 +104,10 @@ partial def Group.describe : Group → String
   | .empty => ""
   | .entry o (some l) t => s!"{o.describe}{l}: {t.describe}"
   | .entry o none t => o.describe ++ t.describe
-  | .kv o k v cut => s!"{o.describe}{k.describe} {if cut then "^ " else ""}=> {v.describe}"
+  | .kv o k v cut =>
+    match k, cut with
+    | .intLit _, true | .textLit _, true | .bytesLit _, true => s!"{o.describe}{k.describe}: {v.describe}"
+    | _, _ => s!"{o.describe}{k.describe} {if cut then "^ " else ""}=> {v.describe}"
   | .seq a b => s!"{a.describe}, {b.describe}"
   | .alt a b => s!"{a.describe} // {b.describe}"
   | .ref n [] => n
