@@ -58,6 +58,8 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `CwytchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
 | `CwytchTest/Peg.lean` | Greedy repetition, ordered choice, map picks and cuts, with RFC 8610's examples |
 | `CwytchTest/Explain.lean` | Annotations and explanations for each kind of failure |
+| `CwytchTest/Examples.lean` | The verdicts on the files in `example/` |
+| `example/` | Example CDDL specs and CBOR files for trying the `cwytch` command |
 
 See `docs/adr/` for the reasoning behind the larger decisions.
 
@@ -121,8 +123,10 @@ file are compile errors. Rules that use what the core can't express yet are
 left out with a warning, along with the rules that depend on them, so the
 rest of a large schema stays usable.
 
-Lake doesn't know that a Lean file depends on the `.cddl` files it reads: after
-changing only a `.cddl` file, touch the Lean file.
+Lake doesn't know that a Lean file depends on the `.cddl` files it reads, and it
+rebuilds a module only when its source changes (touching it isn't enough). After
+changing only a `.cddl` file, check the Lean file directly with
+`lake env lean File.lean`, or change the Lean file.
 
 ## The `cwytch` command
 
@@ -133,6 +137,9 @@ cwytch format   SCHEMA...   # print a schema in a standard layout
 cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
 cwytch validate [--rule NAME] [--hex] [--annotate] --cbor DATA SCHEMA...
 ```
+
+`example/` has small specs and CBOR files, valid and not, to try these on;
+see `example/README.md`.
 
 `validate` checks binary CBOR (or hex, with `--hex`; `-` reads standard
 input) against a rule, by default the first. It needs only the rules that

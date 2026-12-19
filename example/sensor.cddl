@@ -1,0 +1,15 @@
+; A report from a temperature sensor, as an array.
+report = [
+  sensor-id: bytes .size 8,
+  taken-at: tdate, ; a prelude type: a tag 0 date string
+  readings: [* reading],
+  ? battery: 0 .. 100,
+]
+
+reading = [celsius: -40 .. 125, quality: quality]
+
+quality = "good" / "suspect" / "bad"
+
+; Not used by `report`, and not supported yet (`.regexp`): `cwytch check`
+; reports it, but data can still be validated against `report`.
+station-name = tstr .regexp "[A-Z][a-z]+"

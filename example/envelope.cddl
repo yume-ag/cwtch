@@ -1,0 +1,16 @@
+; A signed envelope. The message is CBOR inside a byte string (tag 24), and
+; the signatures are a set, which may be tagged 258.
+envelope = [
+  payload: #6.24(bytes .cbor message),
+  signatures: set<signature>,
+]
+
+message = {
+  1: uint, ; sequence number
+  2: tstr, ; body
+}
+
+signature = bytes .size 64
+
+; A generic rule.
+set<a> = #6.258([* a]) / [* a]

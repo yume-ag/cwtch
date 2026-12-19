@@ -1,0 +1,4 @@
+; A messy file for `cwytch format`.
+person={name:tstr,age:uint ; years
+,?email:tstr,* tstr=>any}
+phone=[kind:"home"/"work",number:tstr] point = [x: int, y: int]

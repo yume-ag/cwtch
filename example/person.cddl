@@ -1,0 +1,14 @@
+; A person, as a map with named fields.
+;
+; Bareword keys (`name:`) have a cut (RFC 8610 §3.5.4): if a member's key
+; matches but its value doesn't, the whole map fails, rather than the member
+; falling through to the wildcard at the end.
+person = {
+  name: tstr,
+  age: 0 .. 150,
+  ? email: tstr,
+  ? phones: [+ phone],
+  * tstr => any ; anything else is allowed
+}
+
+phone = [kind: "home" / "work" / "mobile", number: tstr]

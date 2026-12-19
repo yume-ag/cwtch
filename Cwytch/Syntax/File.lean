@@ -24,8 +24,10 @@ Errors in the file are errors here. Rules that use what the core can't
 express yet are left out with a warning, as are the rules that depend on
 them.
 
-Lake doesn't know that the Lean file depends on the `.cddl` file, so after
-changing only the `.cddl` file, touch the Lean file to have it read again.
+Lake doesn't know that the Lean file depends on the `.cddl` file, and it
+rebuilds a module only when its source changes (touching it isn't enough). After
+changing only the `.cddl` file, check the Lean file directly with
+`lake env lean File.lean`, or change the Lean file.
 -/
 
 namespace Cwytch.Syntax
