@@ -27,6 +27,11 @@ structure Pos where
 instance : ToString Pos where
   toString p := (if p.file.isEmpty then "" else p.file ++ ":") ++ s!"{p.line}:{p.col}"
 
+/-- The line of a position, and its file if known, for messages that point
+elsewhere: columns are counted differently by Lean and by this library. -/
+def Pos.atLine (p : Pos) : String :=
+  if p.file.isEmpty then s!"line {p.line}" else s!"{p.file}, line {p.line}"
+
 /-- A name as it occurs in the source. -/
 structure Name where
   str : String

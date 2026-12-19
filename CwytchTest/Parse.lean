@@ -109,7 +109,7 @@ b = 1
 #guard problems "a = tstr / b  b = (uint, tstr)" ==
   ["1:12: error: b is a group, but a type is expected here; wrap it as [b] or {b}"]
 #guard problems "a = uint  a /= tstr  a //= (x)" ==
-  ["1:22: error: a is defined as a type at 1:1, but extended here as a group"]
+  ["1:22: error: a is defined as a type at line 1, but extended here as a group"]
 #guard problems "a = b<uint>  b = uint" == ["1:5: error: b is not generic, but is given 1 argument(s)"]
 #guard problems "a = 1 .. b  b = tstr" == ["1:10: error: b is not defined as an integer, so it can't bound a range"]
 #guard problems "a = uint .regexp \"x\"" == ["1:11: not supported yet: the control operator .regexp"]

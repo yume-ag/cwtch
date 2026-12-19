@@ -115,7 +115,7 @@ def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info
           hasBase := r.assign == .eq }
     | some i =>
       if r.assign == .eq && i.hasBase then
-        diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined twice (first at {i.pos})" }
+        diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined twice (first at {i.pos.atLine})" }
         continue
       if r.assign != .eq && !r.params.isEmpty then
         let op := if r.assign == .typeAlt then "/=" else "//="
@@ -124,7 +124,7 @@ def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info
       let explicit ← match i.explicit, need with
         | some k, some k' =>
           if k != k' then
-            diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined as a {k} at {i.pos}, but extended here as a {k'}" }
+            diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined as a {k} at {i.pos.atLine}, but extended here as a {k'}" }
             continue
           pure (some k)
         | k, k' => pure (k <|> k')

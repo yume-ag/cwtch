@@ -98,7 +98,7 @@ cddl_schema innerSchema := Partial.inner
 /-! ## Errors in the file are errors -/
 
 /--
-error: cddl/broken.cddl:3:1: error: a is defined twice (first at cddl/broken.cddl:1:1)
+error: cddl/broken.cddl:3:1: error: a is defined twice (first at cddl/broken.cddl, line 1)
 ---
 error: cddl/broken.cddl:4:5: error: pair takes 2 argument(s), but is given 1
 ---

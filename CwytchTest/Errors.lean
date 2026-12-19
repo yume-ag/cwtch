@@ -14,18 +14,18 @@ cddl group_as_type where
   x = {1 : pair}
   pair = (uint, uint)
 
-/-- error: rule x is defined twice -/
+/-- error: x is defined twice (first at line 20) -/
 #guard_msgs in
 cddl dup where
   x = uint
   x = tstr
 
-/-- error: unsupported control operator .regexp -/
+/-- error: not supported yet: the control operator .regexp -/
 #guard_msgs in
 cddl ctl where
   x = tstr .regexp 3
 
-/-- error: top is not a rule defined as an integer, so it can't bound a range -/
+/-- error: top is not defined as an integer, so it can't bound a range -/
 #guard_msgs in
 cddl bad_bound where
   x = 0..top
@@ -48,7 +48,7 @@ open Helpers in
 cddl not_generic where
   x = hash32<uint>
 
-/-- error: a is not generic -/
+/-- error: a is a generic parameter, so it takes no arguments -/
 #guard_msgs in
 cddl param_args where
   f<a> = [a<uint>]
