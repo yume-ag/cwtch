@@ -63,6 +63,11 @@ cddl wrapped where
 
 #guard validate wrapped (.array [.array [1, 2, bytesN 0, 9], 3])
 
+/-! A file can also refer to rules Lean knows about, by their Lean names. -/
+cddl_file Uses "cddl/uses-lean.cddl"
+#guard validate Uses (.array [.array [1, 2, bytesN 0, 9], 3])
+#guard (Uses.rules.lookup "packet").isSome
+
 /-- `cddl_schema` collects just what a rule needs. -/
 cddl_schema packetSchema := Example.packet
 #guard (packetSchema.rules.lookup "message").isNone

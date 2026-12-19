@@ -1,6 +1,7 @@
 import Lean
 import Cwytch.Ast
 import Cwytch.Syntax.Env
+import Cwytch.Syntax.Elab
 
 /-!
 # CDDL notation inside Lean
@@ -133,13 +134,6 @@ def preludeTy (n : String) : Option (MacroM Term) :=
   | "null" | "nil" => some `(Cwytch.Ty.null)
   | "undefined" => some `(Cwytch.Ty.undefined)
   | _ => none
-
-/-- Find a rule defined by an earlier `cddl` block, through Lean's name
-resolution (so namespaces and `open` apply). -/
-def resolveImported (x : Ident) : CommandElabM (Option RuleInfo) := do
-  let env ← getEnv
-  let cands ← try liftCoreM (realizeGlobalConstWithInfos x) catch _ => pure []
-  return cands.findSome? (getRuleInfo? env)
 
 def resolve (ctx : Ctx) (x : Ident) : CommandElabM Target := do
   let n := x.getId.toString
@@ -294,35 +288,6 @@ def ruleSyntax (r : TSyntax `cddl_rule) : CommandElabM RuleSyntax := do
   if r.raw.getNumArgs == 6 then return { name, params, body := .inl ⟨r.raw[4]⟩ }
   else if r.raw.getNumArgs == 4 then return { name, params, body := .inr ⟨r.raw[3]⟩ }
   else throwErrorAt r "unsupported rule"
-
-/-- Every rule reachable from `roots`, each once, in the order found. -/
-def collect (roots : Array Name) : CommandElabM (Array RuleInfo) := do
-  let env ← getEnv
-  let mut seen : NameSet := {}
-  let mut out : Array RuleInfo := #[]
-  let mut todo := roots.toList
-  let mut byName : Std.HashMap String Name := {}
-  while true do
-    match todo with
-    | [] => break
-    | d :: rest =>
-      todo := rest
-      if seen.contains d then continue
-      seen := seen.insert d
-      let some info := getRuleInfo? env d | throwError "{d} is not a CDDL rule"
-      if let some other := byName[info.cddlName]? then
-        throwError "two different rules are both called {info.cddlName} in CDDL: {other} and {d}"
-      byName := byName.insert info.cddlName d
-      out := out.push info
-      todo := todo ++ info.deps.toList
-  return out
-
-def schemaDef (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (name : Ident)
-    (rules : Array RuleInfo) : CommandElabM Unit := do
-  let some root := rules[0]? | throwError "empty schema"
-  let entries ← rules.mapM fun i => `(($(mkIdent i.decl) : Cwytch.NamedRule).toPair)
-  elabCommand (← `($[$doc:docComment]? def $name : Cwytch.Schema :=
-    { rules := [$entries,*], root := $(quote root.cddlName) }))
 
 @[command_elab cddlCmd] def elabCddl : CommandElab := fun stx => do
   let doc : Option (TSyntax ``Lean.Parser.Command.docComment) := stx[0].getOptional?.map (⟨·⟩)

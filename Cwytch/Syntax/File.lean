@@ -1,7 +1,7 @@
 import Lean
 import Cwytch.Parse
 import Cwytch.Resolve
-import Cwytch.Syntax
+import Cwytch.Syntax.Elab
 
 /-!
 # Reading `.cddl` files while Lean compiles
@@ -32,11 +32,6 @@ namespace Cwytch.Syntax
 
 open Lean Elab Command
 
-deriving instance ToExpr for Occ
-deriving instance ToExpr for Ty, Group
-deriving instance ToExpr for Rule
-deriving instance ToExpr for NamedRule
-
 /-- Read CDDL files into a schema: a constant per rule, and a schema named
 after the block holding them all, rooted at the first rule. Paths are
 relative to this Lean file. -/
@@ -57,45 +52,9 @@ syntax (name := cddlFileCmd) (docComment)? "cddl_file " ident (ppSpace str)+ : c
     match Parse.parseFile contents p.getString with
     | .ok f => rules := rules ++ f.rules
     | .error e => throwErrorAt p "{e}"
-  let r := Resolve.resolve rules
-  -- Report problems at the command, each with its place in the file.
-  let at_ := paths[0]!
-  for d in r.problems do
-    if d.unsupported then logWarningAt at_ m!"{d}" else logErrorAt at_ m!"{d}"
-  let usable := r.usable
-  let skipped := r.order.filter fun n =>
-    !usable.contains n && (r.rule? n matches some (.ok _))
-  unless skipped.isEmpty do
-    logWarningAt at_ m!"left out, as they use rules that can't be used: {", ".intercalate skipped.toList}"
-  -- A constant for each usable rule.
-  let ns := (← getCurrNamespace) ++ blockName.getId
-  let declOf (n : String) : Name := ns ++ Name.mkSimple n
-  let mut decls : Array Name := #[]
-  for n in r.order do
-    unless usable.contains n do continue
-    let some (.ok (rule, deps)) := r.rule? n | continue
-    let decl := declOf n
-    let value : NamedRule := { name := n, rule }
-    liftTermElabM do
-      addAndCompile (.defnDecl {
-        name := decl, levelParams := [], type := mkConst ``NamedRule, value := toExpr value,
-        hints := .abbrev, safety := .safe })
-    if let some i := r.infos[n]? then
-      addDocStringCore decl s!"The CDDL rule `{n}`, from {i.pos}."
-    let (kind, arity, int?) := match rule with
-      | .type a (.intLit i) => (RuleKind.type, a, if a == 0 then some i else none)
-      | .type a _ => (.type, a, none)
-      | .group a _ => (.group, a, none)
-    modifyEnv (cddlRuleExt.addEntry · {
-      decl, cddlName := n, kind, arity, int?, deps := deps.map declOf })
-    decls := decls.push decl
-  -- The schema, if the first rule can be its root.
-  match r.firstRule? with
-  | some first =>
-    if decls[0]? == some (declOf first) then
-      schemaDef doc blockName (← collect decls)
-    else
-      logWarningAt blockName m!"no schema {blockName.getId} is defined, since its first rule {first} can't be used; use cddl_schema to make one from another rule"
-  | none => logWarningAt blockName "these files have no rules"
+  -- Problems are reported at the first path, each with its place in the file.
+  defineRules doc blockName rules {
+    ref := paths[0]!, strict := false, showPos := true
+    docOf := fun r => some s!"The CDDL rule `{r.name.str}`, from {r.name.pos}." }
 
 end Cwytch.Syntax

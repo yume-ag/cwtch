@@ -1,0 +1,2 @@
+; Refers to a rule defined in Lean, by its Lean name.
+envelope = [Example.packet, uint]
