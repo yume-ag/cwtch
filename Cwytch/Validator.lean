@@ -84,6 +84,58 @@ theorem arrRepsGo_eq (f : CBOR → Bool) : ∀ (n k : Nat) (xs : List CBOR) acc,
   funext f n xs
   simp [arrRepsFast, arrRepsGo_eq]
 
+theorem pickFirst_length {α : Type} (f : α → Bool) : ∀ l : List α, (pickFirst f l).length ≤ 1
+  | [] => by simp [pickFirst]
+  | x :: xs => by
+    by_cases h : f x <;> simp [pickFirst, h, pickFirst_length f xs]
+
+/-- `mapReps` with `first`, in one pass: `pickFirst` gives at most one way
+on at each step, so the counts form a chain. -/
+def mapRepsGo {α : Type} (f : α → Bool) (k : Nat) : Nat → List α → List (Nat × List α) →
+    List (Nat × List α)
+  | 0, kvs, acc => (k, kvs) :: acc
+  | n + 1, kvs, acc => match pickFirst f kvs with
+    | [(_, kvs')] => mapRepsGo f (k + 1) n kvs' ((k, kvs) :: acc)
+    | _ => (k, kvs) :: acc
+
+/-- `mapReps` without `first`, as it is. It is a copy rather than a call to
+`mapReps`, which compiled code would turn back into `mapRepsFast`. -/
+def mapRepsAll {α : Type} (f : α → Bool) : Nat → List α → List (Nat × List α)
+  | 0, kvs => [(0, kvs)]
+  | n + 1, kvs =>
+    (0, kvs) :: ((pickAll f kvs).flatMap fun (_, kvs') =>
+      (mapRepsAll f n kvs').map fun (k, r) => (k + 1, r))
+
+/-- `mapReps`, in linear time when `first` (the case of `*`, `+` and `n*m`). -/
+def mapRepsFast {α : Type} (f : α → Bool) (first : Bool) (n : Nat) (kvs : List α) :
+    List (Nat × List α) :=
+  if first then (mapRepsGo f 0 n kvs []).reverse else mapRepsAll f n kvs
+
+theorem mapRepsGo_eq {α : Type} (f : α → Bool) : ∀ (n k : Nat) (kvs : List α) acc,
+    mapRepsGo f k n kvs acc =
+      ((mapReps f true n kvs).map fun (j, r) => (k + j, r)).reverse ++ acc := by
+  intro n
+  induction n with
+  | zero => intro k kvs acc; simp [mapRepsGo, mapReps]
+  | succ n ih =>
+    intro k kvs acc
+    have hlen := pickFirst_length f kvs
+    rcases h : pickFirst f kvs with _ | ⟨⟨y, kvs'⟩, _ | ⟨q, r⟩⟩
+    · simp [mapRepsGo, mapReps, h]
+    · simp [mapRepsGo, mapReps, h, ih, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
+    · simp [h] at hlen
+
+theorem mapRepsAll_eq {α : Type} (f : α → Bool) : ∀ n (kvs : List α),
+    mapRepsAll f n kvs = mapReps f false n kvs := by
+  intro n
+  induction n with
+  | zero => intro kvs; simp [mapRepsAll, mapReps]
+  | succ n ih => intro kvs; simp [mapRepsAll, mapReps, ih]
+
+@[csimp] theorem mapReps_eq_fast : @mapReps = @mapRepsFast := by
+  funext α f first n kvs
+  cases first <;> simp [mapRepsFast, mapRepsGo_eq, mapRepsAll_eq]
+
 def checkPrim (lo hi : Nat) : CBOR → Bool
   | .bytes b => lo ≤ b.length && b.length ≤ hi
   | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
