@@ -39,5 +39,4 @@ runs, and nothing else.
   proofs don't need to change.
 * Kernel proofs still evaluate the reference definitions, so they don't get
   faster; they are run on small data.
-* Each optimisation costs an equality proof. For the list-of-successes
-  helpers, these are short inductions.
+* Each optimisation costs an equality proof.

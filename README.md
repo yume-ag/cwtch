@@ -1,7 +1,8 @@
 # cwytch
 
 CDDL ([RFC 8610](https://www.rfc-editor.org/rfc/rfc8610)) in Lean 4: a
-formal meaning for schemas, a validator proved sound against that meaning,
+formal meaning for schemas that follows RFC 8610's PEG semantics, a
+validator proved sound and complete against that meaning,
 CDDL notation embedded in Lean source, a reader for ordinary `.cddl` files,
 and a command-line tool.
 
@@ -34,9 +35,10 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding |
 | `Cwytch/CBOR/RoundTrip.lean` | `decode_encodeBytes : decode (encodeBytes v) = .ok v`, for items with arguments below 2^64 |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
-| `Cwytch/Semantics.lean` | `HasTy S t v`: what it means for `v` to match `t`, as inductive relations |
-| `Cwytch/Validator.lean` | An executable validator (list-of-successes matching, with fuel); faster versions of its helpers are swapped in by `@[csimp]`, proved equal (ADR 0003) |
+| `Cwytch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
+| `Cwytch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
 | `Cwytch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
+| `Cwytch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
 | `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
 | `Cwytch/Format.lean` | A printer from that tree back to CDDL text |
@@ -53,6 +55,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `CwytchTest/Parse.lean` | Parsing, formatting, resolving and decoding |
 | `CwytchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
 | `CwytchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
+| `CwytchTest/Peg.lean` | Greedy repetition, ordered choice, map picks and cuts, with RFC 8610's examples |
 
 See `docs/adr/` for the reasoning behind the larger decisions.
 
@@ -63,7 +66,8 @@ See `docs/adr/` for the reasoning behind the larger decisions.
   rules), `/`, arrays, maps, `#6.n(t)` tags, `.size`, and `.cbor` and
   `.cborseq` (byte strings holding encoded items).
 * Groups: sequences, `//`, `?`, `*`, `+`, `n*m`, bareword and literal keys,
-  `=>`, and references to group rules.
+  `=>`, cuts (`^ =>`, and the cut of `:` keys), and references to group
+  rules.
 * Generics: `set<a> = #6.258([* a]) / [* a]` and `set<transaction_input>`.
   Generic rules stay generic in the AST (`Ty.param`), and arguments are
   substituted when a reference is unfolded.
@@ -163,12 +167,28 @@ collects a schema rooted at any rule, following references across modules,
 much like Huddle's `collectFrom`. If two different rules with the same CDDL
 name end up in one schema, that's an error.
 
+## How matching works
+
+Matching follows RFC 8610, which defines it as a parsing expression grammar
+(Appendix A; see ADR 0004):
+
+* repetitions are greedy, so `[* uint, uint]` matches nothing, and
+  `[? uint, uint]` doesn't match `[1]`;
+* choices are ordered: `a // b` tries `b` only if `a` fails;
+* in a map, each pick takes the first member (in the map's order) whose key
+  and value match (§3.5.3), so a wildcard listed before a specific key takes
+  it first. List specific entries before wildcards, as the RFC recommends;
+* a cut (`^ =>`, or a `:` key) locks in the first member whose key matches:
+  `{? "a": uint, * tstr => any}` rejects `{"a": "x"}` (§3.5.4).
+
+There is no search, so matching is linear in the size of the data (times the
+size of the schema). The validator decides the semantics: data is valid if
+and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
+
 ## Not yet
 
 * Unwrapping (`~`), choices from groups (`&`), and occurrence indicators on
   parenthesised groups.
-* Cuts: `^`, and the cut that RFC 8610 implies for `:` keys in maps, are not
-  enforced, so `{? a: uint, * tstr => any}` accepts `{"a": "x"}`.
 * Control operators other than `.size`, `.cbor`, `.cborseq`, `.default`,
   and `.le` and `.lt` on `uint`.
 * Proofs by `decide +kernel` over schemas that reach `.cbor`: the kernel
@@ -177,20 +197,11 @@ name end up in one schema, that's an error.
 * Floats.
 * Generic arguments that are groups, and generic parameters as range bounds.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
-* Completeness of the validator. In maps, a repeated entry takes the first
-  matching key each time, so a wildcard entry listed before a specific one can
-  cause a false rejection. Map keys aren't checked for uniqueness.
+* Map keys aren't checked for uniqueness.
 * Explanations: `validate` says whether data is valid, not why not.
-* Performance on large data. A single repeated entry (`[* uint]`,
-  `{* uint => uint}`) is linear: 100,000 items take a few hundredths of a
-  second. But a map matched by several repeated entries with interleaved
-  keys (`{* tstr => uint, * uint => uint}`) is roughly cubic in time and
-  memory: 4,000 entries can take 20 GB. Don't validate untrusted maps of
-  that shape yet.
 
 ## Possible next steps
 
-* Cuts in the core.
 * Validating real Conway transactions: every rule of cuddle's conway.cddl
   can now be used.
 * Proving more about the decoder: that it accepts only well-formed CBOR,

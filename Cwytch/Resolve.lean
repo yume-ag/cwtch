@@ -22,12 +22,9 @@ others. Problems are either errors in the schema or valid CDDL that the core
 can't express yet (`Diag.unsupported`). A schema can still be built from any
 rule whose dependencies are all fine (`Resolved.schema`).
 
-The meaning given to CDDL here is the one of `Cwytch.Semantics`, with these
-simplifications:
-
-* cuts (`^` and the implicit cut of `:` keys in maps) are not enforced, as
-  in the core;
-* `.default` is dropped, since it doesn't change which values match.
+The meaning given to CDDL here is the one of `Cwytch.Semantics`. Cuts are
+kept (`^ =>`, and `:` keys); `.default` is dropped, since it doesn't change
+which values match.
 -/
 
 namespace Cwytch.Resolve
