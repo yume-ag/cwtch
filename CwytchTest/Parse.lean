@@ -83,6 +83,9 @@ b = 1
 #guard check "a = h'6869'" (.bytes [0x68, 0x69]) matches .ok true
 #guard check "a = 'hi'" (.bytes [0x68, 0x69]) matches .ok true
 #guard check "a = b64'aGk'" (.bytes [0x68, 0x69]) matches .ok true
+#guard check "a = b64'aGVsbG8'" (.bytes "hello".toUTF8.toList) matches .ok true
+#guard check "a = b64'aGVsbG8h'" (.bytes "hello!".toUTF8.toList) matches .ok true
+#guard check "a = b64'aGVs bG8_'" (.bytes [0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x3f]) matches .ok true
 -- Major types.
 #guard check "a = [#0, #3, #7.22]" (.array [1, "x", .null]) matches .ok true
 -- `.size` (RFC 8610 §3.8.1): exactly `n` bytes for strings...

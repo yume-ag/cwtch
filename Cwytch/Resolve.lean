@@ -218,8 +218,12 @@ def hexVal (c : Char) : Option Nat :=
 /-- Hex digits, ignoring whitespace. -/
 def decodeHex (s : String) : Option (List UInt8) := do
   let ds ← (s.toList.filter (!·.isWhitespace)).mapM hexVal
-  if ds.length % 2 != 0 then none
-  return (List.range (ds.length / 2)).map fun i => (ds[2 * i]! * 16 + ds[2 * i + 1]!).toUInt8
+  pairs ds
+where
+  pairs : List Nat → Option (List UInt8)
+    | [] => some []
+    | [_] => none
+    | hi :: lo :: ds => return (hi * 16 + lo).toUInt8 :: (← pairs ds)
 
 /-- Base64, in either the standard or the URL-safe alphabet, ignoring
 whitespace and padding. -/
@@ -233,10 +237,19 @@ def decodeBase64 (s : String) : Option (List UInt8) := do
     else none
   let ds ← (s.toList.filter fun c => !c.isWhitespace && c != '=').mapM val
   if ds.length % 4 == 1 then none
-  -- Each digit is 6 bits; whole bytes are kept.
-  let bits := ds.foldl (fun acc d => acc ++ (List.range 6).reverse.map fun i => d / 2 ^ i % 2) []
-  return (List.range (bits.length / 8)).map fun i =>
-    ((List.range 8).foldl (fun acc j => acc * 2 + bits[8 * i + j]!) 0).toUInt8
+  return quads ds
+where
+  /-- Four digits are 24 bits, three bytes; a final group of two or three
+  digits gives one or two bytes. -/
+  quads : List Nat → List UInt8
+    | a :: b :: c :: d :: ds =>
+      let n := ((a * 64 + b) * 64 + c) * 64 + d
+      (n / 65536).toUInt8 :: (n / 256 % 256).toUInt8 :: (n % 256).toUInt8 :: quads ds
+    | [a, b, c] =>
+      let n := (a * 64 + b) * 64 + c
+      [(n / 1024).toUInt8, (n / 4 % 256).toUInt8]
+    | [a, b] => [((a * 64 + b) / 16).toUInt8]
+    | _ => []
 
 /-- The bytes of `'text'`: its UTF-8, with `\'` and `\\` unescaped. -/
 def decodeQuoted (s : String) : List UInt8 :=
