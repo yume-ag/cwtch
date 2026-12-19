@@ -1,6 +1,7 @@
 import Cwytch.CBOR
 import Cwytch.CBOR.Decode
 import Cwytch.CBOR.Encode
+import Cwytch.CBOR.RoundTrip
 import Cwytch.Ast
 import Cwytch.Semantics
 import Cwytch.Validator

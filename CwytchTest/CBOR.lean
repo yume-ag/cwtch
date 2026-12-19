@@ -69,3 +69,13 @@ def enc (v : CBOR) (h : String) : Bool := hexOf (encode v) == h
   some "{\"a\": 1, \"b\": [2, 3(h'07')]}"
 
 end CBORTest
+
+/-! The round trip is a theorem, not just these examples. -/
+example (v : CBOR) (he : encodable v = true) (hd : depth v ≤ maxDepth) :
+    decode (encodeBytes v) = .ok v := decode_encodeBytes v he hd
+
+/--
+info: 'Cwytch.CBOR.decode_encodeBytes' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms decode_encodeBytes

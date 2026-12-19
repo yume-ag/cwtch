@@ -202,7 +202,7 @@ def decodeList (bs : List UInt8) : Except DecodeError CBOR :=
   | .error f => .error { pos := bs.length - f.rest.length, msg := f.msg }
 
 /-- Decode exactly one data item from `b`. -/
-def decode (b : ByteArray) : Except DecodeError CBOR := decodeList b.toList
+def decode (b : ByteArray) : Except DecodeError CBOR := decodeList b.data.toList
 
 /-! ## Diagnostic notation -/
 
