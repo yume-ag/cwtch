@@ -7,6 +7,7 @@ import Cwytch.Semantics
 import Cwytch.Validator
 import Cwytch.Soundness
 import Cwytch.Completeness
+import Cwytch.Explain
 import Cwytch.Surface
 import Cwytch.Parse
 import Cwytch.Format
