@@ -45,6 +45,7 @@ inductive HasTy (S : Schema) : Ty → CBOR → Prop
   | undefined : HasTy S .undefined .undefined
   | intLit : v.toInt? = some i → HasTy S (.intLit i) v
   | textLit : HasTy S (.textLit s) (.text s)
+  | bytesLit : HasTy S (.bytesLit b) (.bytes b)
   | boolLit : HasTy S (.boolLit b) (.bool b)
   | range : v.toInt? = some i → lo ≤ i → i ≤ hi → HasTy S (.range lo hi) v
   | sizeBytes : HasTy S t (.bytes b) → lo ≤ b.length → b.length ≤ hi →

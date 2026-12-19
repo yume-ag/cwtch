@@ -118,6 +118,7 @@ theorem sound (S : Schema) : ∀ fuel,
       | undefined => cases v <;> simp [checkTy] at h; exact .undefined
       | intLit i => simp [checkTy] at h; exact .intLit h
       | textLit s => cases v <;> simp [checkTy] at h; subst h; exact .textLit
+      | bytesLit b => cases v <;> simp [checkTy] at h; subst h; exact .bytesLit
       | boolLit b => cases v <;> simp [checkTy] at h; subst h; exact .boolLit
       | range lo hi =>
         simp only [checkTy] at h

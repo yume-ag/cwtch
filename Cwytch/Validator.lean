@@ -73,6 +73,7 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Bool
     | .undefined, .undefined => true
     | .intLit i, v => v.toInt? == some i
     | .textLit s, .text s' => s == s'
+    | .bytesLit b, .bytes b' => b == b'
     | .boolLit b, .bool b' => b == b'
     | .range lo hi, v => match v.toInt? with
       | some i => decide (lo ≤ i) && decide (i ≤ hi)

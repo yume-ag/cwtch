@@ -52,6 +52,8 @@ inductive Ty where
   /-- An integer literal, such as `10` or `-1`. -/
   | intLit (i : Int)
   | textLit (s : String)
+  /-- A byte string literal, such as `h'00ff'`. -/
+  | bytesLit (b : List UInt8)
   | boolLit (b : Bool)
   /-- `lo .. hi`, inclusive, over integers. -/
   | range (lo hi : Int)
