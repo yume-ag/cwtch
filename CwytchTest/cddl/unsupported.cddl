@@ -1,5 +1,5 @@
 ; Uses things the core can't express yet.
 top = [embedded, inner]
-embedded = bytes .cbor inner
+embedded = tstr .regexp "a+"
 inner = uint
 weight = float32

@@ -388,6 +388,8 @@ partial def ty1 : Type1 → M Ty
         let n ← nat (← bound arg)
         return .size base n n
     | "default" => ty2 t
+    | "cbor" => return .cbor (← ty2 t) (← ty2 arg) false
+    | "cborseq" => return .cbor (← ty2 t) (← ty2 arg) true
     -- `uint .le n` and `uint .lt n` are ranges.
     | "le" | "lt" =>
       let base ← ty2 t

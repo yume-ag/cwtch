@@ -80,7 +80,7 @@ theorem ping_valid : Valid Example (.map [("kind", "ping")]) :=
 /-! ## What isn't supported yet is left out, with a warning -/
 
 /--
-warning: cddl/unsupported.cddl:3:19: not supported yet: the control operator .cbor
+warning: cddl/unsupported.cddl:3:18: not supported yet: the control operator .regexp
 ---
 warning: cddl/unsupported.cddl:5:10: not supported yet: float32: floats aren't in the data model yet
 ---

@@ -76,10 +76,10 @@ cddl OneLine where a = tstr
 cddl Unclosed where
   a = [uint, tstr
 
-/-- error: not supported yet: the control operator .cbor -/
+/-- error: not supported yet: the control operator .regexp -/
 #guard_msgs in
 cddl Embedded where
-  a = bytes .cbor uint
+  a = tstr .regexp "a+"
 
 /-- error: unknown socket $missing: nothing is defined for it with = or /= -/
 #guard_msgs in

@@ -106,6 +106,21 @@ b = 1
 -- With a range, a `uint` may fit in any size in it, so the upper bound counts.
 #guard check "a = uint .size (2 .. 3)" 1 matches .ok true
 #guard check "a = uint .size (2 .. 3)" 16777216 matches .ok false
+-- `.cbor`: a byte string holding an encoded item (RFC 8610 §3.8.4).
+#guard check "a = bytes .cbor uint" (.bytes [0x18, 0x64]) matches .ok true
+#guard check "a = bytes .cbor uint" (.bytes [0x61, 0x61]) matches .ok false
+#guard check "a = bytes .cbor uint" (.bytes [0xff]) matches .ok false
+#guard check "a = bytes .cbor uint" (.bytes [0x01, 0x02]) matches .ok false
+#guard check "a = bytes .cbor uint" (.text "x") matches .ok false
+#guard check "a = #6.24(bytes .cbor [uint, tstr])"
+  (.tag 24 (.bytes (CBOR.encode (.array [1, "x"])))) matches .ok true
+-- The byte string must also match the type `.cbor` is applied to.
+#guard check "a = two .cbor uint  two = bytes .size 2" (.bytes [0x18, 0x64]) matches .ok true
+#guard check "a = two .cbor uint  two = bytes .size 2" (.bytes [0x01]) matches .ok false
+-- `.cborseq`: a sequence of items, matched as an array.
+#guard check "a = bytes .cborseq [uint, tstr]" (.bytes (CBOR.encode 1 ++ CBOR.encode "x")) matches .ok true
+#guard check "a = bytes .cborseq [uint, tstr]" (.bytes (CBOR.encode 1)) matches .ok false
+#guard check "a = bytes .cborseq [* uint]" (.bytes []) matches .ok true
 
 #guard problems "a = b" == ["1:5: error: unknown rule b"]
 #guard problems "a = [b]  b = $s" == ["1:14: error: unknown socket $s: nothing is defined for it with = or /="]
