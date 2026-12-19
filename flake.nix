@@ -36,7 +36,8 @@
       # so Lake stays in charge of the toolchain.
       devShells = forAllSystems (system: pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.elan ]
+          # nodejs provides npx, which runs the Bismuth MCP server.
+          packages = [ pkgs.elan pkgs.nodejs ]
             ++ optionalPkg lean-tui "lean-tui" system
             ++ optionalPkg lean-prism "lean-prism" system;
         };
