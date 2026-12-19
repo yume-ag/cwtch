@@ -59,8 +59,8 @@ def plural (n : Nat) (one : String) (many : String := one ++ "s") : String :=
 /-- A data item, briefly. -/
 def CBOR.short (v : CBOR) : String :=
   match v with
-  | .bytes b => s!"{shorten (CBOR.toDiag v) 40} ({b.length} bytes)"
-  | .text s => s!"{shorten (CBOR.toDiag v) 40} ({s.utf8ByteSize} bytes)"
+  | .bytes b => s!"{shorten (CBOR.toDiag v) 40} ({plural b.length "byte"})"
+  | .text s => s!"{shorten (CBOR.toDiag v) 40} ({plural s.utf8ByteSize "byte"})"
   | .array xs => s!"[…] ({plural xs.length "item"})"
   | .map kvs => s!"\{…} ({plural kvs.length "entry" "entries"})"
   | .tag n _ => s!"{n}(…)"
@@ -260,7 +260,10 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
           match (if i == k then r.stops.find? (·.2 == k) else none) with
           | some (t', _) =>
             let a := annotateTy S (fuel - 1) s!"[{i}]" [] t' x
-            { a with status := .fail s!"left over: a repetition of {t'.brief} stopped here, as this doesn't match it" }
+            let why := match a.status with
+              | .fail m => if m.isEmpty || a.children.any (·.failed) then "" else s!": {m}"
+              | _ => ""
+            { a with status := .fail s!"left over: a repetition of {t'.brief} stopped here, as this doesn't match it{why}" }
           | none => { unchecked s!"[{i}]" x with status := .fail "left over: the array should end before it" }
         let msg := if extra.isEmpty then "" else s!"{plural extra.length "item"} left over, from item {k}"
         node t rules msg (r.items ++ extra)
