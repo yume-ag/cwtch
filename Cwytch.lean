@@ -6,4 +6,5 @@ import Cwytch.Soundness
 import Cwytch.Surface
 import Cwytch.Parse
 import Cwytch.Format
+import Cwytch.Resolve
 import Cwytch.Syntax

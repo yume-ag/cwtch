@@ -1,0 +1,519 @@
+import Std.Data.HashMap
+import Cwytch.Ast
+import Cwytch.Surface
+
+/-!
+# From CDDL as written to the core
+
+Lowers the syntax tree of `Cwytch.Surface` to the core fragment of
+`Cwytch.Ast`:
+
+* rules extended with `/=` and `//=` (sockets, for instance) are merged
+  into one rule, as a choice;
+* each rule is classified as a type or a group. `name = (a, b)` is a group,
+  and `name = other` is whatever `other` is;
+* names are resolved: to a rule, a generic parameter or the prelude
+  (RFC 8610 Appendix D), whose definitions are inlined. A name used with the
+  wrong number of arguments, or a group used as a type, is an error;
+* range bounds that name integer rules are replaced by their values.
+
+Each rule is lowered on its own, so a problem in one rule doesn't stop the
+others. Problems are either errors in the schema or valid CDDL that the core
+can't express yet (`Diag.unsupported`). A schema can still be built from any
+rule whose dependencies are all fine (`Resolved.schema`).
+
+The meaning given to CDDL here is the one of `Cwytch.Semantics`, with these
+simplifications:
+
+* cuts (`^` and the implicit cut of `:` keys in maps) are not enforced, as
+  in the core;
+* `.default` is dropped, since it doesn't change which values match;
+* `t .size n` means a size from 0 to `n`, as the `cddl` command does (RFC
+  8610 asks for exactly `n` for strings).
+-/
+
+namespace Cwytch.Resolve
+open Surface
+
+/-- A problem found while resolving. -/
+structure Diag where
+  pos : Pos
+  msg : String
+  /-- Valid CDDL that the core fragment can't express yet. -/
+  unsupported : Bool := false
+  deriving Repr, Inhabited
+
+instance : ToString Diag where
+  toString d := s!"{d.pos}: {if d.unsupported then "not supported yet" else "error"}: {d.msg}"
+
+inductive Kind where
+  | type
+  | group
+  deriving Repr, Inhabited, BEq
+
+instance : ToString Kind := ⟨fun | .type => "type" | .group => "group"⟩
+
+/-- A rule with all its definitions (`=`, `/=` and `//=`) gathered. -/
+structure Info where
+  name : String
+  pos : Pos
+  params : List String
+  /-- The definition with `=` first, if there is one, then the extensions. -/
+  bodies : List Body
+  /-- The kind its definitions require, if any: a group body or `//=` makes a
+  group, `/=` makes a type. -/
+  explicit : Option Kind := none
+  /-- Whether it has a definition with `=`. -/
+  hasBase : Bool := false
+  deriving Inhabited
+
+/-- The result of resolving a file. -/
+structure Resolved where
+  /-- Rule names, in the order they first appear. -/
+  order : Array String
+  infos : Std.HashMap String Info
+  kinds : Std.HashMap String Kind
+  /-- Each rule in the core, with the rules it refers to, or the first
+  problem found in it. -/
+  rules : Std.HashMap String (Except Diag (Cwytch.Rule × Array String))
+  /-- Problems with the definitions themselves, such as a rule defined twice. -/
+  diags : Array Diag
+
+/-! ## Gathering definitions -/
+
+def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info × Array Diag :=
+  Id.run do
+  let mut order : Array String := #[]
+  let mut infos : Std.HashMap String Info := {}
+  let mut diags : Array Diag := #[]
+  for r in rules do
+    let n := r.name.str
+    let need : Option Kind := match r.assign, r.body with
+      | .typeAlt, _ => some .type
+      | .groupAlt, _ => some .group
+      | .eq, .group _ => some .group
+      | .eq, .type _ => none
+    let params := r.params.map (·.str)
+    match infos[n]? with
+    | none =>
+      order := order.push n
+      infos := infos.insert n
+        { name := n, pos := r.name.pos, params, bodies := [r.body], explicit := need,
+          hasBase := r.assign == .eq }
+    | some i =>
+      if r.assign == .eq && i.hasBase then
+        diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined twice (first at {i.pos})" }
+        continue
+      if r.assign != .eq && !r.params.isEmpty then
+        let op := if r.assign == .typeAlt then "/=" else "//="
+        diags := diags.push { pos := r.name.pos, msg := s!"{n}: generic parameters go on the definition with =, not on {op}" }
+        continue
+      let explicit ← match i.explicit, need with
+        | some k, some k' =>
+          if k != k' then
+            diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined as a {k} at {i.pos}, but extended here as a {k'}" }
+            continue
+          pure (some k)
+        | k, k' => pure (k <|> k')
+      let i := if r.assign == .eq then
+          { i with bodies := r.body :: i.bodies, hasBase := true, params, pos := r.name.pos }
+        else { i with bodies := i.bodies ++ [r.body] }
+      infos := infos.insert n { i with explicit }
+  return (order, infos, diags)
+
+/-- Whether each rule is a type or a group. A rule that is just another
+name is whatever that name is. -/
+def kinds (infos : Std.HashMap String Info) : Std.HashMap String Kind :=
+  infos.fold (fun m n _ => m.insert n (go infos.size [] n)) {}
+where
+  go : Nat → List String → String → Kind
+    | 0, _, _ => .type
+    | fuel + 1, seen, n =>
+      match infos[n]? with
+      | none => .type
+      | some i =>
+        match i.explicit, i.bodies with
+        | some k, _ => k
+        | none, [.type t] =>
+          match t.asRef? with
+          | some (m, _) =>
+            if i.params.contains m.str || seen.contains n then .type
+            else go fuel (n :: seen) m.str
+          | none => .type
+        | none, _ => .type
+
+/-! ## The prelude (RFC 8610 Appendix D) -/
+
+/-- Prelude names that are core types. -/
+def primitive : String → Option Ty
+  | "any" => some .any
+  | "uint" => some .uint
+  | "nint" => some .nint
+  | "int" => some (.alt .uint .nint)
+  | "tstr" | "text" => some .tstr
+  | "bstr" | "bytes" => some .bstr
+  | "bool" => some .bool
+  | "true" => some (.boolLit true)
+  | "false" => some (.boolLit false)
+  | "null" | "nil" => some .null
+  | "undefined" => some .undefined
+  | _ => none
+
+/-- The rest of the prelude, with each definition inlined. -/
+def prelude (n : String) : Option Ty :=
+  let biguint := Ty.tag 2 .bstr
+  let bignint := Ty.tag 3 .bstr
+  let int := Ty.alt .uint .nint
+  let integer := Ty.alt int (.alt biguint bignint)
+  let pair (a b : String) := Ty.array (.seq (.entry .one (some a) int) (.entry .one (some b) integer))
+  match n with
+  | "tdate" => some (.tag 0 .tstr)
+  | "biguint" => some biguint
+  | "bignint" => some bignint
+  | "bigint" => some (.alt biguint bignint)
+  | "integer" => some integer
+  | "unsigned" => some (.alt .uint biguint)
+  | "decfrac" => some (.tag 4 (pair "e10" "m"))
+  | "bigfloat" => some (.tag 5 (pair "e2" "m"))
+  | "eb64url" => some (.tag 21 .any)
+  | "eb64legacy" => some (.tag 22 .any)
+  | "eb16" => some (.tag 23 .any)
+  | "encoded-cbor" => some (.tag 24 .bstr)
+  | "uri" => some (.tag 32 .tstr)
+  | "b64url" => some (.tag 33 .tstr)
+  | "b64legacy" => some (.tag 34 .tstr)
+  | "regexp" => some (.tag 35 .tstr)
+  | "mime-message" => some (.tag 36 .tstr)
+  | "cbor-any" => some (.tag 55799 .any)
+  | _ => none
+
+/-- Prelude names that involve floats, which the data model lacks. -/
+def floatPrelude : List String :=
+  ["float16", "float32", "float64", "float16-32", "float32-64", "float", "number", "time"]
+
+/-! ## Byte string literals -/
+
+def hexVal (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+  else none
+
+/-- Hex digits, ignoring whitespace. -/
+def decodeHex (s : String) : Option (List UInt8) := do
+  let ds ← (s.toList.filter (!·.isWhitespace)).mapM hexVal
+  if ds.length % 2 != 0 then none
+  return (List.range (ds.length / 2)).map fun i => (ds[2 * i]! * 16 + ds[2 * i + 1]!).toUInt8
+
+/-- Base64, in either the standard or the URL-safe alphabet, ignoring
+whitespace and padding. -/
+def decodeBase64 (s : String) : Option (List UInt8) := do
+  let val (c : Char) : Option Nat :=
+    if 'A' ≤ c && c ≤ 'Z' then some (c.toNat - 'A'.toNat)
+    else if 'a' ≤ c && c ≤ 'z' then some (c.toNat - 'a'.toNat + 26)
+    else if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat + 52)
+    else if c == '+' || c == '-' then some 62
+    else if c == '/' || c == '_' then some 63
+    else none
+  let ds ← (s.toList.filter fun c => !c.isWhitespace && c != '=').mapM val
+  if ds.length % 4 == 1 then none
+  -- Each digit is 6 bits; whole bytes are kept.
+  let bits := ds.foldl (fun acc d => acc ++ (List.range 6).reverse.map fun i => d / 2 ^ i % 2) []
+  return (List.range (bits.length / 8)).map fun i =>
+    ((List.range 8).foldl (fun acc j => acc * 2 + bits[8 * i + j]!) 0).toUInt8
+
+/-- The bytes of `'text'`: its UTF-8, with `\'` and `\\` unescaped. -/
+def decodeQuoted (s : String) : List UInt8 :=
+  let rec go : List Char → List Char
+    | '\\' :: c :: cs => c :: go cs
+    | c :: cs => c :: go cs
+    | [] => []
+  (String.ofList (go s.toList)).toUTF8.toList
+
+/-! ## Lowering -/
+
+structure Ctx where
+  infos : Std.HashMap String Info
+  kinds : Std.HashMap String Kind
+  /-- Parameters of the rule being lowered. -/
+  params : List String
+  /-- Where the rule being lowered is, for problems without a position of
+  their own. -/
+  rulePos : Pos
+
+/-- The state is the names of the rules referred to so far. -/
+abbrev M := ReaderT Ctx (StateT (Array String) (Except Diag))
+
+def err {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg }
+def unsupported {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg, unsupported := true }
+
+def altAll : List Ty → Ty
+  | [] => .any  -- not reached: a choice has at least one alternative
+  | [t] => t
+  | t :: ts => .alt t (altAll ts)
+
+def seqAll : List Group → Group
+  | [] => .empty
+  | [g] => g
+  | g :: gs => .seq g (seqAll gs)
+
+def altGAll : List Group → Group
+  | [] => .empty
+  | [g] => g
+  | g :: gs => .alt g (altGAll gs)
+
+def occ : Option Surface.Occ → Cwytch.Occ
+  | none => .one
+  | some .opt => .opt
+  | some .plus => .some1
+  | some (.star lo hi) => ⟨lo.getD 0, hi⟩
+
+def kindOf (n : String) : M (Option Kind) := do
+  let ctx ← read
+  if ctx.params.contains n then return none
+  return ctx.kinds[n]?
+
+/-- Check the number of arguments of a reference to rule `n`, and note the
+reference. -/
+def useRule (n : Name) (nargs : Nat) : M Unit := do
+  let some i := (← read).infos[n.str]? | err n.pos s!"unknown rule {n.str}"
+  unless i.params.length == nargs do
+    if i.params.isEmpty then err n.pos s!"{n.str} is not generic, but is given {nargs} argument(s)"
+    else err n.pos s!"{n.str} takes {i.params.length} argument(s), but is given {nargs}"
+  modify fun deps => if deps.contains n.str then deps else deps.push n.str
+
+/-- The value of an integer rule, following names (`a = b`, `b = 10`). -/
+def intRule? (infos : Std.HashMap String Info) : Nat → String → Option Int
+  | 0, _ => none
+  | fuel + 1, n => do
+    let i ← infos[n]?
+    let [.type t] := i.bodies | none
+    unless i.params.isEmpty do none
+    match t.asInt? with
+    | some v => some v
+    | none => do
+      let (m, []) ← t.asRef? | none
+      intRule? infos fuel m.str
+
+def valueTy (pos : Pos) : Value → M Ty
+  | .int i _ => pure (.intLit i)
+  | .text s _ => pure (.textLit s)
+  | .float src => unsupported pos s!"floating-point values such as {src}"
+  | .bytes .utf8 src => pure (.bytesLit (decodeQuoted src))
+  | .bytes .hex src => match decodeHex src with
+    | some b => pure (.bytesLit b)
+    | none => err pos "a hex byte string needs an even number of hex digits"
+  | .bytes .base64 src => match decodeBase64 src with
+    | some b => pure (.bytesLit b)
+    | none => err pos "this is not valid base64"
+
+/-- A range bound: an integer, or the name of an integer rule. -/
+def bound (t : Type2) : M Int := do
+  match t with
+  | .value (.int i _) _ => return i
+  | .value (.float _) pos => unsupported pos "floating-point range bounds"
+  | .ref n [] =>
+    if (← read).params.contains n.str then
+      unsupported n.pos s!"a generic parameter ({n.str}) as a range bound"
+    match intRule? (← read).infos (← read).infos.size n.str with
+    | some i => return i
+    | none => err n.pos s!"{n.str} is not defined as an integer, so it can't bound a range"
+  | .value _ pos => err pos "a range bound must be an integer"
+  | _ => err (← read).rulePos "a range bound must be an integer or the name of one"
+
+mutual
+partial def ty0 : Type0 → M Ty
+  | .choice alts => return altAll (← alts.mapM ty1)
+
+partial def ty1 : Type1 → M Ty
+  | .plain t => ty2 t
+  | .range lo incl hi => do
+    let l ← bound lo
+    let h ← bound hi
+    return .range l (if incl then h else h - 1)
+  | .ctrl t op arg => do
+    match op.str with
+    | "size" =>
+      let base ← ty2 t
+      let nat (i : Int) : M Nat := do
+        if i < 0 then err op.pos ".size can't be negative" else pure i.toNat
+      match arg with
+      | .paren (.choice [.range lo incl hi]) =>
+        let l ← nat (← bound lo)
+        let h ← nat (← bound hi)
+        return .size base l (if incl then h else h - 1)
+      | _ => return .size base 0 (← nat (← bound arg))
+    | "default" => ty2 t
+    -- `uint .le n` and `uint .lt n` are ranges.
+    | "le" | "lt" =>
+      let base ← ty2 t
+      let n ← bound arg
+      match base with
+      | .uint => return .range 0 (if op.str == "le" then n else n - 1)
+      | _ => unsupported op.pos s!"the control operator .{op.str}, except on uint"
+    | o => unsupported op.pos s!"the control operator .{o}"
+
+/-- A generic argument, which must be a type. -/
+partial def arg (t : Type1) : M Ty := do
+  if let .plain (.ref n _) := t then
+    if (← kindOf n.str) == some .group then
+      unsupported n.pos s!"a group ({n.str}) as a generic argument"
+  ty1 t
+
+partial def ref (n : Name) (args : List Type1) : M Ty := do
+  let ctx ← read
+  if let some i := ctx.params.idxOf? n.str then
+    unless args.isEmpty do err n.pos s!"{n.str} is a generic parameter, so it takes no arguments"
+    return .param i
+  if ctx.infos.contains n.str then
+    if ctx.kinds[n.str]? == some .group then
+      err n.pos s!"{n.str} is a group, but a type is expected here; wrap it as [{n.str}] or \{{n.str}}"
+    useRule n args.length
+    return .ref n.str (← args.mapM arg)
+  if let some t := primitive n.str <|> prelude n.str then
+    unless args.isEmpty do err n.pos s!"{n.str} is not generic"
+    return t
+  if floatPrelude.contains n.str then
+    unsupported n.pos s!"{n.str}: floats aren't in the data model yet"
+  if n.str.startsWith "$" then
+    err n.pos s!"unknown socket {n.str}: nothing is defined for it with = or /="
+  err n.pos s!"unknown rule {n.str}"
+
+partial def ty2 : Type2 → M Ty
+  | .value v pos => valueTy pos v
+  | .ref n args => ref n args
+  | .paren t => ty0 t
+  | .map g => .map <$> grp g
+  | .array g => .array <$> grp g
+  | .unwrap n _ => unsupported n.pos "unwrapping (~)"
+  | .enum _ pos => unsupported pos "choices made from groups (&)"
+  | .enumRef n _ => unsupported n.pos "choices made from groups (&)"
+  | .tag (some n) t _ => .tag n <$> ty0 t
+  | .tag none _ pos => unsupported pos "a tag without a tag number, #6(...)"
+  | .major 0 none _ => pure .uint
+  | .major 1 none _ => pure .nint
+  | .major 2 none _ => pure .bstr
+  | .major 3 none _ => pure .tstr
+  | .major 4 none _ => pure (.array (.entry .many none .any))
+  | .major 5 none _ => pure (.map (.kv .many .any .any))
+  | .major 7 (some 20) _ => pure (.boolLit false)
+  | .major 7 (some 21) _ => pure (.boolLit true)
+  | .major 7 (some 22) _ => pure .null
+  | .major 7 (some 23) _ => pure .undefined
+  | .major mt ai pos =>
+    unsupported pos s!"the major type #{mt}{(ai.map (s!".{·}")).getD ""}"
+  | .any _ => pure .any
+
+partial def grp : Group0 → M Group
+  | .choice alts => return altGAll (← alts.mapM fun items => return seqAll (← items.mapM (entry ·.entry)))
+
+partial def entry : Entry → M Group
+  | .member o none t => do
+    -- The name of a group rule splices that group in.
+    if let some (n, args) := t.asRef? then
+      if (← kindOf n.str) == some .group then
+        if o.isSome then unsupported n.pos s!"an occurrence indicator on a group ({n.str})"
+        useRule n args.length
+        return .ref n.str (← args.mapM arg)
+    return .entry (occ o) none (← ty0 t)
+  | .member o (some (.bare n)) t => return .entry (occ o) (some n.str) (← ty0 t)
+  | .member o (some (.value v pos)) t => return .kv (occ o) (← valueTy pos v) (← ty0 t)
+  | .member o (some (.type k _)) t => return .kv (occ o) (← ty1 k) (← ty0 t)
+  | .group none g _ => grp g
+  | .group (some _) _ pos => unsupported pos "an occurrence indicator on a parenthesised group"
+end
+
+def lowerRule (i : Info) (k : Kind) : M Cwytch.Rule := do
+  let arity := i.params.length
+  match k with
+  | .type =>
+    let ts ← i.bodies.mapM fun
+      | .type t => ty0 t
+      | .group _ => err i.pos s!"{i.name} is a type, but this definition is a group"
+    return .type arity (altAll ts)
+  | .group =>
+    let gs ← i.bodies.mapM fun
+      | .type t => entry (.member none none t)
+      | .group e => entry e
+    return .group arity (altGAll gs)
+
+/-- Resolve the rules of one or more files, taken together. -/
+def resolve (rules : List Surface.Rule) : Resolved := Id.run do
+  let (order, infos, diags) := gather rules
+  let kinds := kinds infos
+  let mut out : Std.HashMap String (Except Diag (Cwytch.Rule × Array String)) := {}
+  for n in order do
+    let some i := infos[n]? | continue
+    let k := kinds[n]?.getD .type
+    let ctx : Ctx := { infos, kinds, params := i.params, rulePos := i.pos }
+    out := out.insert n (((lowerRule i k).run ctx).run #[])
+  return { order, infos, kinds, rules := out, diags }
+
+/-! ## Using the result -/
+
+namespace Resolved
+
+/-- Rule `n` in the core, with the rules it refers to, or its first problem. -/
+def rule? (r : Resolved) (n : String) : Option (Except Diag (Cwytch.Rule × Array String)) :=
+  r.rules[n]?
+
+/-- Every problem found, in the order of the rules. -/
+def problems (r : Resolved) : Array Diag :=
+  r.diags ++ r.order.filterMap fun n => match r.rule? n with
+    | some (.error d) => some d
+    | _ => none
+
+/-- The first rule, which RFC 8610 takes as the root. -/
+def firstRule? (r : Resolved) : Option String := r.order[0]?
+
+/-- The schema made of `root` and every rule it uses, or the problems in
+those rules. -/
+def schema (r : Resolved) (root : String) : Except (Array Diag) Schema := Id.run do
+  let some i := r.infos[root]? | return .error #[{ pos := {}, msg := s!"there is no rule {root}" }]
+  if r.kinds[root]? == some .group then
+    return .error #[{ pos := i.pos, msg := s!"{root} is a group, so data can't be checked against it; use a type" }]
+  unless i.params.isEmpty do
+    return .error #[{ pos := i.pos, msg := s!"{root} is generic, so data can't be checked against it" }]
+  let mut seen : Std.HashSet String := {}
+  let mut todo := [root]
+  let mut out : Array (String × Cwytch.Rule) := #[]
+  let mut errs : Array Diag := #[]
+  while true do
+    match todo with
+    | [] => break
+    | n :: rest =>
+      todo := rest
+      if seen.contains n then continue
+      seen := seen.insert n
+      match r.rule? n with
+      | some (.ok (rule, deps)) =>
+        out := out.push (n, rule)
+        todo := todo ++ deps.toList
+      | some (.error d) => errs := errs.push d
+      | none => pure ()
+  if errs.isEmpty then return .ok { rules := out.toList, root }
+  return .error errs
+
+/-- Each rule, with every rule it depends on, directly or not. Rules that
+can't be lowered, or that depend on one that can't, are left out. -/
+def usable (r : Resolved) : Std.HashSet String := Id.run do
+  -- Start from the rules that lowered, and drop any that use a dropped one,
+  -- until nothing changes.
+  let mut ok : Std.HashSet String := r.order.foldl (init := {}) fun s n =>
+    match r.rule? n with | some (.ok _) => s.insert n | _ => s
+  let mut changed := true
+  let mut fuel := r.order.size + 1
+  while changed && fuel > 0 do
+    changed := false
+    fuel := fuel - 1
+    for n in r.order do
+      if ok.contains n then
+        if let some (.ok (_, deps)) := r.rules[n]? then
+          if deps.any (!ok.contains ·) then
+            ok := ok.erase n
+            changed := true
+  return ok
+
+end Resolved
+
+end Cwytch.Resolve
