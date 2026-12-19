@@ -35,7 +35,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/CBOR/RoundTrip.lean` | `decode_encodeBytes : decode (encodeBytes v) = .ok v`, for items with arguments below 2^64 |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `HasTy S t v`: what it means for `v` to match `t`, as inductive relations |
-| `Cwytch/Validator.lean` | An executable validator (list-of-successes matching, with fuel) |
+| `Cwytch/Validator.lean` | An executable validator (list-of-successes matching, with fuel); faster versions of its helpers are swapped in by `@[csimp]`, proved equal (ADR 0003) |
 | `Cwytch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
@@ -181,6 +181,12 @@ name end up in one schema, that's an error.
   matching key each time, so a wildcard entry listed before a specific one can
   cause a false rejection. Map keys aren't checked for uniqueness.
 * Explanations: `validate` says whether data is valid, not why not.
+* Performance on large data. A single repeated entry (`[* uint]`,
+  `{* uint => uint}`) is linear: 100,000 items take a few hundredths of a
+  second. But a map matched by several repeated entries with interleaved
+  keys (`{* tstr => uint, * uint => uint}`) is roughly cubic in time and
+  memory: 4,000 entries can take 20 GB. Don't validate untrusted maps of
+  that shape yet.
 
 ## Possible next steps
 
