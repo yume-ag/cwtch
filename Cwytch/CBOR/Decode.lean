@@ -8,8 +8,15 @@ Definite and indefinite lengths are both accepted. Floats and simple values
 other than `false`, `true`, `null` and `undefined` are rejected, since the
 data model doesn't have them yet.
 
-This decoder isn't verified: there is no encoder yet to prove a round trip
-against.
+The decoder works on a list of bytes, with plain recursion, so that it can
+be reasoned about: `Cwytch.CBOR.RoundTrip` proves that it reads back what
+`Cwytch.CBOR.Encode` writes. Each function returns the item and the rest of
+the input, or a failure with the rest of the input where it happened (from
+which `decode` works out the offset).
+
+Recursion is bounded by `depth`, the nesting allowed, and the loops over
+indefinite-length items by `budget`, which `decode` sets to the input's
+length: each item takes at least one byte.
 -/
 
 namespace Cwytch.CBOR
@@ -22,142 +29,180 @@ structure DecodeError where
 
 instance : ToString DecodeError := ⟨fun e => s!"byte {e.pos}: {e.msg}"⟩
 
-abbrev D := StateT Nat (ReaderT ByteArray (Except DecodeError))
-
 namespace Decode
 
-def fail {α : Type} (msg : String) : D α := do throw { pos := (← get), msg }
+/-- Why decoding failed, and the rest of the input where it did. -/
+structure Failure where
+  rest : List UInt8
+  msg : String
 
-def failAt {α : Type} (pos : Nat) (msg : String) : D α := throw { pos, msg }
+def fail {α : Type} (rest : List UInt8) (msg : String) : Except Failure α := .error ⟨rest, msg⟩
 
-def remaining : D Nat := return (← read).size - (← get)
+/-- `k` bytes, most significant first, after `acc`. -/
+def readBE : Nat → Nat → List UInt8 → Option (Nat × List UInt8)
+  | 0, acc, bs => some (acc, bs)
+  | _ + 1, _, [] => none
+  | k + 1, acc, b :: bs => readBE k (acc * 256 + b.toNat) bs
 
-def byte : D UInt8 := do
-  let pos ← get
-  let some b := (← read)[pos]? | fail "the input ends in the middle of an item"
-  set (pos + 1)
-  return b
+/-- The number of bytes after the initial byte that hold the argument, for
+additional information `ai` from 24 to 27. -/
+def argWidth : Nat → Option Nat
+  | 24 => some 1
+  | 25 => some 2
+  | 26 => some 4
+  | 27 => some 8
+  | _ => none
 
-def peekByte : D (Option UInt8) := return (← read)[← get]?
+/-- The argument given by additional information `ai`, read from `bs`, or
+`none` for an indefinite length. `start` is where the item began. -/
+def argument (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (Option Nat × List UInt8) :=
+  if ai < 24 then .ok (some ai, bs)
+  else if ai = 31 then .ok (none, bs)
+  else match argWidth ai with
+    | none => fail start s!"additional information {ai} is reserved"
+    | some k => match readBE k 0 bs with
+      | some (n, rest) => .ok (some n, rest)
+      | none => fail [] "the input ends in the middle of an item"
 
-/-- `n` bytes, big-endian. -/
-def bigEndian (n : Nat) : D Nat := do
-  let mut v := 0
-  for _ in [0:n] do v := v * 256 + (← byte).toNat
-  return v
+/-- The first `n` bytes of `bs`. -/
+def take (n : Nat) (bs : List UInt8) : Except Failure (List UInt8 × List UInt8) :=
+  let c := bs.take n
+  if c.length = n then .ok (c, bs.drop n)
+  else fail bs s!"a string of {n} bytes runs past the end of the input"
 
-/-- The argument of an item, from its additional information; `none` for
-an indefinite length. -/
-def argument (ai : Nat) : D (Option Nat) := do
-  if ai < 24 then return some ai
+/-- The chunks of an indefinite-length string of major type `mt`, up to the
+break, after `acc`. -/
+def chunks (mt : Nat) : Nat → List UInt8 → List UInt8 → Except Failure (List UInt8 × List UInt8)
+  | 0, _, bs => fail bs "an indefinite-length string has no break"
+  | _ + 1, _, [] => fail [] "an indefinite-length string has no break"
+  | budget + 1, acc, b :: bs =>
+    if b = 0xff then .ok (acc, bs)
+    else if (b >>> 5).toNat ≠ mt || (b &&& 31) = 31 then
+      fail (b :: bs) "a chunk of an indefinite-length string must be a definite-length string of the same type"
+    else do
+      let (n, bs) ← argument (b :: bs) (b &&& 31).toNat bs
+      let (c, bs) ← take (n.getD 0) bs
+      chunks mt budget (acc ++ c) bs
+
+/-- An item of major type 7: `false`, `true`, `null` or `undefined`. -/
+def simple (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (CBOR × List UInt8) :=
   match ai with
-  | 24 => return some (← bigEndian 1)
-  | 25 => return some (← bigEndian 2)
-  | 26 => return some (← bigEndian 4)
-  | 27 => return some (← bigEndian 8)
-  | 31 => return none
-  | _ => fail s!"additional information {ai} is reserved"
+  | 20 => .ok (.bool false, bs)
+  | 21 => .ok (.bool true, bs)
+  | 22 => .ok (.null, bs)
+  | 23 => .ok (.undefined, bs)
+  | 25 | 26 | 27 => fail start "floats aren't supported yet"
+  | 31 => fail start "a break with no indefinite-length item to end"
+  | _ => fail start "simple values other than false, true, null and undefined aren't supported yet"
 
-def take (n : Nat) : D ByteArray := do
-  unless n ≤ (← remaining) do fail s!"a string of {n} bytes runs past the end of the input"
-  let pos ← get
-  set (pos + n)
-  return (← read).extract pos (pos + n)
+def text (start : List UInt8) (b : List UInt8) (bs : List UInt8) : Except Failure (CBOR × List UInt8) :=
+  match String.fromUTF8? ⟨b.toArray⟩ with
+  | some s => .ok (.text s, bs)
+  | none => fail start "a text string must be valid UTF-8"
 
-/-- Is the next byte the "break" that ends an indefinite-length item? -/
-def atBreak : D Bool := do
-  if (← peekByte) == some 0xff then
-    discard byte
-    return true
-  return false
-
-/-- The bytes of a byte or text string of major type `mt`. An
-indefinite-length string is a sequence of definite-length chunks. -/
-def stringBytes (mt : Nat) (arg : Option Nat) : D ByteArray := do
-  match arg with
-  | some n => take n
-  | none =>
-    let mut out := ByteArray.empty
-    -- Each chunk takes at least one byte, so this many steps are enough.
-    for _ in [0:(← remaining) + 1] do
-      if ← atBreak then return out
-      let ib ← byte
-      unless (ib >>> 5).toNat == mt && (ib &&& 31) != 31 do
-        fail "a chunk of an indefinite-length string must be a definite-length string of the same type"
-      let some n ← argument (ib &&& 31).toNat | fail "unreachable"
-      out := out ++ (← take n)
-    fail "an indefinite-length string has no break"
-
-def item : Nat → D CBOR
-  | 0 => fail "items are nested too deeply"
-  | depth + 1 => do
-    let start ← get
-    let ib ← byte
+mutual
+/-- One data item, nested at most `depth` deep. -/
+def item (budget : Nat) : Nat → List UInt8 → Except Failure (CBOR × List UInt8)
+  | 0, bs => fail bs "items are nested too deeply"
+  | _ + 1, [] => fail [] "the input ends in the middle of an item"
+  | depth + 1, ib :: bs =>
     let mt := (ib >>> 5).toNat
     let ai := (ib &&& 31).toNat
-    if mt == 7 then
-      match ai with
-      | 20 => return .bool false
-      | 21 => return .bool true
-      | 22 => return .null
-      | 23 => return .undefined
-      | 25 | 26 | 27 => failAt start "floats aren't supported yet"
-      | 31 => failAt start "a break with no indefinite-length item to end"
-      | _ => failAt start s!"simple values other than false, true, null and undefined aren't supported yet"
-    let arg ← argument ai
-    let need : D Nat := match arg with
-      | some n => pure n
-      | none => fail s!"major type {mt} can't have an indefinite length"
-    match mt with
-    | 0 => return .uint (← need)
-    | 1 => return .nint (← need)
-    | 2 => return .bytes (← stringBytes 2 arg).toList
-    | 3 =>
-      match String.fromUTF8? (← stringBytes 3 arg) with
-      | some s => return .text s
-      | none => fail "a text string must be valid UTF-8"
-    | 4 =>
-      let mut xs := #[]
-      match arg with
-      | some n =>
-        unless n ≤ (← remaining) do fail s!"an array of {n} items runs past the end of the input"
-        for _ in [0:n] do xs := xs.push (← item depth)
-        return .array xs.toList
-      | none =>
-        for _ in [0:(← remaining) + 1] do
-          if ← atBreak then return .array xs.toList
-          xs := xs.push (← item depth)
-        fail "an indefinite-length array has no break"
-    | 5 =>
-      let mut kvs := #[]
-      match arg with
-      | some n =>
-        unless 2 * n ≤ (← remaining) do fail s!"a map of {n} entries runs past the end of the input"
-        for _ in [0:n] do
-          let k ← item depth
-          kvs := kvs.push (k, ← item depth)
-        return .map kvs.toList
-      | none =>
-        for _ in [0:(← remaining) + 1] do
-          if ← atBreak then return .map kvs.toList
-          let k ← item depth
-          kvs := kvs.push (k, ← item depth)
-        fail "an indefinite-length map has no break"
-    | _ => return .tag (← need) (← item depth)
+    if mt = 7 then simple (ib :: bs) ai bs
+    else do
+      let (arg, bs) ← argument (ib :: bs) ai bs
+      match mt, arg with
+      | 0, some n => .ok (.uint n, bs)
+      | 1, some n => .ok (.nint n, bs)
+      | 2, some n => do
+        let (b, bs) ← take n bs
+        .ok (.bytes b, bs)
+      | 2, none => do
+        let (b, bs) ← chunks 2 budget [] bs
+        .ok (.bytes b, bs)
+      | 3, some n => do
+        let (b, bs) ← take n bs
+        text (ib :: bs) b bs
+      | 3, none => do
+        let (b, bs) ← chunks 3 budget [] bs
+        text (ib :: bs) b bs
+      | 4, some n => do
+        let (xs, bs) ← items budget depth n bs
+        .ok (.array xs, bs)
+      | 4, none => do
+        let (xs, bs) ← itemsUntilBreak budget depth budget bs
+        .ok (.array xs, bs)
+      | 5, some n => do
+        let (kvs, bs) ← pairs budget depth n bs
+        .ok (.map kvs, bs)
+      | 5, none => do
+        let (kvs, bs) ← pairsUntilBreak budget depth budget bs
+        .ok (.map kvs, bs)
+      | _, some n => do
+        let (v, bs) ← item budget depth bs
+        .ok (.tag n v, bs)
+      | _, none => fail (ib :: bs) s!"major type {mt} can't have an indefinite length"
+  termination_by depth => (depth, 0)
+
+/-- `n` data items. -/
+def items (budget depth : Nat) : Nat → List UInt8 → Except Failure (List CBOR × List UInt8)
+  | 0, bs => .ok ([], bs)
+  | n + 1, bs => do
+    let (x, bs) ← item budget depth bs
+    let (xs, bs) ← items budget depth n bs
+    .ok (x :: xs, bs)
+  termination_by n => (depth, n + 1)
+
+/-- `n` pairs of data items. -/
+def pairs (budget depth : Nat) : Nat → List UInt8 → Except Failure (List (CBOR × CBOR) × List UInt8)
+  | 0, bs => .ok ([], bs)
+  | n + 1, bs => do
+    let (k, bs) ← item budget depth bs
+    let (v, bs) ← item budget depth bs
+    let (kvs, bs) ← pairs budget depth n bs
+    .ok ((k, v) :: kvs, bs)
+  termination_by n => (depth, n + 1)
+
+/-- Data items up to a break. -/
+def itemsUntilBreak (budget depth : Nat) : Nat → List UInt8 → Except Failure (List CBOR × List UInt8)
+  | 0, bs => fail bs "an indefinite-length array has no break"
+  | _ + 1, [] => fail [] "an indefinite-length array has no break"
+  | k + 1, b :: bs =>
+    if b = 0xff then .ok ([], bs)
+    else do
+      let (x, bs) ← item budget depth (b :: bs)
+      let (xs, bs) ← itemsUntilBreak budget depth k bs
+      .ok (x :: xs, bs)
+  termination_by k => (depth, k + 1)
+
+/-- Pairs of data items up to a break. -/
+def pairsUntilBreak (budget depth : Nat) : Nat → List UInt8 → Except Failure (List (CBOR × CBOR) × List UInt8)
+  | 0, bs => fail bs "an indefinite-length map has no break"
+  | _ + 1, [] => fail [] "an indefinite-length map has no break"
+  | k + 1, b :: bs =>
+    if b = 0xff then .ok ([], bs)
+    else do
+      let (key, bs) ← item budget depth (b :: bs)
+      let (v, bs) ← item budget depth bs
+      let (kvs, bs) ← pairsUntilBreak budget depth k bs
+      .ok ((key, v) :: kvs, bs)
+  termination_by k => (depth, k + 1)
+end
 
 end Decode
 
 /-- How deeply items may nest. -/
 def maxDepth : Nat := 1000
 
+/-- Decode exactly one data item from `bs`. -/
+def decodeList (bs : List UInt8) : Except DecodeError CBOR :=
+  match Decode.item bs.length maxDepth bs with
+  | .ok (v, []) => .ok v
+  | .ok (_, rest) => .error { pos := bs.length - rest.length, msg := "there are bytes after the data item" }
+  | .error f => .error { pos := bs.length - f.rest.length, msg := f.msg }
+
 /-- Decode exactly one data item from `b`. -/
-def decode (b : ByteArray) : Except DecodeError CBOR :=
-  match ((do
-      let v ← Decode.item maxDepth
-      unless (← Decode.remaining) == 0 do Decode.fail "there are bytes after the data item"
-      return v : D CBOR).run 0).run b with
-  | .ok (v, _) => .ok v
-  | .error e => .error e
+def decode (b : ByteArray) : Except DecodeError CBOR := decodeList b.toList
 
 /-! ## Diagnostic notation -/
 
