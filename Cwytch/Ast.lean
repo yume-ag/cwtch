@@ -11,8 +11,8 @@ parameter `i` is `Ty.param i`, and a reference carries its arguments, which
 are substituted when the reference is unfolded (`Ty.subst`). Arguments are
 types, as in RFC 8610.
 
-Left out for now: sockets (`$name /=`), control operators other than
-`.size`, floats, occurrence indicators on parenthesised groups, and unwrapping
+Left out for now: control operators other than `.size`, `.cbor` and
+`.cborseq`, floats, occurrence indicators on parenthesised groups, and unwrapping
 (`~`).
 -/
 

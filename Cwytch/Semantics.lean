@@ -17,6 +17,11 @@ Groups are read in two ways:
 
 A container matches when nothing is left over.
 
+What a byte string under `.cbor` or `.cborseq` holds is defined by the decoder
+(`CBOR.decodeContent`): the semantics says "these bytes decode to an item
+matching the type". `Cwytch.CBOR.RoundTrip` proves the decoder reads back
+what the encoder writes.
+
 Simplifications against RFC 8610: map keys are not required to be distinct,
 and there are no cuts (`^`), so a map entry may be matched by any group entry
 whose key and value fit.

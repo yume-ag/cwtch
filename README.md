@@ -60,7 +60,8 @@ See `docs/adr/` for the reasoning behind the larger decisions.
 
 * Types: prelude types (`uint`, `nint`, `int`, `tstr`, `bstr`, `bool`, `null`, ...),
   integer, text and byte string literals, ranges (bounds can name integer
-  rules), `/`, arrays, maps, `#6.n(t)` tags, and `.size`.
+  rules), `/`, arrays, maps, `#6.n(t)` tags, `.size`, and `.cbor` and
+  `.cborseq` (byte strings holding encoded items).
 * Groups: sequences, `//`, `?`, `*`, `+`, `n*m`, bareword and literal keys,
   `=>`, and references to group rules.
 * Generics: `set<a> = #6.258([* a]) / [* a]` and `set<transaction_input>`.
@@ -168,8 +169,11 @@ name end up in one schema, that's an error.
   parenthesised groups.
 * Cuts: `^`, and the cut that RFC 8610 implies for `:` keys in maps, are not
   enforced, so `{? a: uint, * tstr => any}` accepts `{"a": "x"}`.
-* Control operators other than `.size`, `.default`, and `.le` and `.lt` on
-  `uint`. `.cbor` would need the decoder in the semantics.
+* Control operators other than `.size`, `.cbor`, `.cborseq`, `.default`,
+  and `.le` and `.lt` on `uint`.
+* Proofs by `decide +kernel` over schemas that reach `.cbor`: the kernel
+  can't unfold the decoder, which uses well-founded recursion. Validation
+  at run time, and `validate_sound`, are unaffected.
 * Floats.
 * Generic arguments that are groups, and generic parameters as range bounds.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
@@ -180,7 +184,9 @@ name end up in one schema, that's an error.
 
 ## Possible next steps
 
-* `.cbor` and cuts in the core, which most of the Conway schema needs.
+* Cuts in the core.
+* Validating real Conway transactions: every rule of cuddle's conway.cddl
+  can now be used.
 * Proving more about the decoder: that it accepts only well-formed CBOR,
   and what it does with encodings other than the encoder's (indefinite
   lengths, longer arguments).
