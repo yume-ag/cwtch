@@ -79,6 +79,10 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Bool
       | some i => decide (lo ≤ i) && decide (i ≤ hi)
       | none => false
     | .size t lo hi, v => checkPrim lo hi v && checkTy S fuel t v
+    | .cbor base inner seq, .bytes b =>
+      checkTy S fuel base (.bytes b) && match CBOR.decodeContent seq b with
+        | some w => checkTy S fuel inner w
+        | none => false
     | .ref n args, v => match S.type? n args with
       | some t => checkTy S fuel t v
       | none => false

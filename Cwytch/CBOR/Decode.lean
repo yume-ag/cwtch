@@ -204,6 +204,12 @@ def decodeList (bs : List UInt8) : Except DecodeError CBOR :=
 /-- Decode exactly one data item from `b`. -/
 def decode (b : ByteArray) : Except DecodeError CBOR := decodeList b.data.toList
 
+/-- The content of a byte string under `.cbor` (one data item) or `.cborseq`
+(a sequence of items, taken as an array). As RFC 8610 §3.8.4 suggests, a
+sequence is read by wrapping it as an indefinite-length array. -/
+def decodeContent (seq : Bool) (b : List UInt8) : Option CBOR :=
+  (decodeList (if seq then 0x9f :: (b ++ [0xff]) else b)).toOption
+
 /-! ## Diagnostic notation -/
 
 def hexByte (b : UInt8) : String :=

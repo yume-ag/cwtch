@@ -63,6 +63,10 @@ inductive Ty where
   some number of bytes between `lo` and `hi`, which means at most `hi`
   bytes: `uint .size n` is `0 ... 256^n`. -/
   | size (t : Ty) (lo hi : Nat)
+  /-- `base .cbor inner`: a byte string matching `base` that holds a CBOR-encoded
+  item matching `inner`. With `seq`, `base .cborseq inner`: it holds a
+  sequence of items, which as an array match `inner`. -/
+  | cbor (base inner : Ty) (seq : Bool)
   /-- A reference to a type rule, with arguments if the rule is generic. -/
   | ref (name : String) (args : List Ty)
   /-- The `i`th parameter of the generic rule this type appears in. -/
@@ -103,6 +107,7 @@ def Ty.subst (σ : List Ty) : Ty → Ty
   | .ref n args => .ref n (Ty.substList σ args)
   | .alt a b => .alt (a.subst σ) (b.subst σ)
   | .size t lo hi => .size (t.subst σ) lo hi
+  | .cbor b i seq => .cbor (b.subst σ) (i.subst σ) seq
   | .array g => .array (g.subst σ)
   | .map g => .map (g.subst σ)
   | .tag n t => .tag n (t.subst σ)

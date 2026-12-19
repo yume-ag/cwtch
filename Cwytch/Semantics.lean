@@ -1,4 +1,5 @@
 import Cwytch.CBOR
+import Cwytch.CBOR.Decode
 import Cwytch.Ast
 
 /-!
@@ -55,6 +56,9 @@ inductive HasTy (S : Schema) : Ty → CBOR → Prop
   /-- A `uint` that fits in `hi` bytes fits in any size from `lo` to `hi`. -/
   | sizeUInt : HasTy S t (.uint n) → lo ≤ hi → byteLen n ≤ hi →
       HasTy S (.size t lo hi) (.uint n)
+  /-- What a `.cbor` byte string holds is what the decoder reads from it. -/
+  | cbor : HasTy S base (.bytes b) → CBOR.decodeContent seq b = some w → HasTy S inner w →
+      HasTy S (.cbor base inner seq) (.bytes b)
   | ref : S.type? n args = some t → HasTy S t v → HasTy S (.ref n args) v
   | altL : HasTy S a v → HasTy S (.alt a b) v
   | altR : HasTy S b v → HasTy S (.alt a b) v

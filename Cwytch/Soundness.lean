@@ -128,6 +128,12 @@ theorem sound (S : Schema) : ∀ fuel,
       | size t lo hi =>
         simp only [checkTy, Bool.and_eq_true] at h
         exact checkPrim_sound h.1 (ihT _ _ h.2)
+      | cbor base inner seq =>
+        cases v <;> simp only [checkTy, Bool.and_eq_true, Bool.false_eq_true] at h
+        obtain ⟨h1, h2⟩ := h
+        split at h2
+        · exact .cbor (ihT _ _ h1) ‹_› (ihT _ _ h2)
+        · simp at h2
       | ref n args =>
         simp only [checkTy] at h
         split at h
