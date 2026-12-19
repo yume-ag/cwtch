@@ -110,6 +110,51 @@ theorem mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cu
             simp [hr] at h'; subst h'
             exact .step hne hpick (ih hr)
 
+theorem arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Option (Option (List CBOR))}
+    (hf : ∀ xs r, f xs = some r → ArrMatch S g xs r) :
+    ∀ {budget lo allow xs r}, arrGReps f budget lo allow xs = some r → ArrGReps S g lo allow xs r := by
+  intro budget
+  induction budget with
+  | zero => intro lo allow xs r h; simp [arrGReps] at h
+  | succ budget ih =>
+    intro lo allow xs r h
+    by_cases hne : allow = some 0
+    · subst hne; simp [arrGReps] at h; subst h; exact .full
+    · simp only [arrGReps, hne, ite_false, Option.bind_eq_bind] at h
+      cases hx : f xs with
+      | none => simp [hx] at h
+      | some o =>
+        cases o with
+        | none => simp [hx] at h; subst h; exact .stop hne (hf _ _ hx)
+        | some ys =>
+          simp only [hx, Option.bind_some] at h
+          by_cases hl : ys.length < xs.length
+          · simp only [hl, ite_true] at h; exact .step hne (hf _ _ hx) hl (ih h)
+          · simp [hl] at h; subst h; exact .empty hne (hf _ _ hx) (by omega)
+
+theorem mapGReps_sound {S : Schema} {g : Group} {f : List (CBOR × CBOR) → Option MapOut}
+    (hf : ∀ kvs r, f kvs = some r → MapMatch S g kvs r) :
+    ∀ {budget lo allow kvs r}, mapGReps f budget lo allow kvs = some r → MapGReps S g lo allow kvs r := by
+  intro budget
+  induction budget with
+  | zero => intro lo allow kvs r h; simp [mapGReps] at h
+  | succ budget ih =>
+    intro lo allow kvs r h
+    by_cases hne : allow = some 0
+    · subst hne; simp [mapGReps] at h; subst h; exact .full
+    · simp only [mapGReps, hne, ite_false, Option.bind_eq_bind] at h
+      cases hx : f kvs with
+      | none => simp [hx] at h
+      | some o =>
+        cases o with
+        | fail => simp [hx] at h; subst h; exact .stop hne (hf _ _ hx)
+        | cut => simp [hx] at h; subst h; exact .cut hne (hf _ _ hx)
+        | ok kvs' =>
+          simp only [hx, Option.bind_some] at h
+          by_cases hl : kvs'.length < kvs.length
+          · simp only [hl, ite_true] at h; exact .step hne (hf _ _ hx) hl (ih h)
+          · simp [hl] at h; subst h; exact .empty hne (hf _ _ hx) (by omega)
+
 theorem sound (S : Schema) : ∀ fuel,
     (∀ t v b, checkTy S fuel t v = some b → Matches S t v b) ∧
     (∀ g xs r, arrG S fuel g xs = some r → ArrMatch S g xs r) ∧
@@ -223,6 +268,9 @@ theorem sound (S : Schema) : ∀ fuel,
         split at h
         · exact .ref ‹_› (ihA _ _ _ h)
         · simp at h; subst h; exact .refNone ‹_›
+      | rep o g =>
+        simp only [arrG] at h
+        exact .rep (arrGReps_sound (fun _ _ hx => ihA _ _ _ hx) h)
     · intro g kvs r h
       have hf (t : Ty) : ∀ a b, checkTy S fuel t a = some b → Matches S t a b :=
         fun a b h => ihT _ _ _ h
@@ -265,6 +313,9 @@ theorem sound (S : Schema) : ∀ fuel,
         split at h
         · exact .ref ‹_› (ihM _ _ _ h)
         · simp at h; subst h; exact .refNone ‹_›
+      | rep o g =>
+        simp only [mapG] at h
+        exact .rep (mapGReps_sound (fun _ _ hx => ihM _ _ _ hx) h)
 
 theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fuel = true) :
     Valid S v := by

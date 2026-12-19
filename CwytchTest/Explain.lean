@@ -20,6 +20,7 @@ cddl Tx where
   sealed = #6.24(bytes .cbor input)
   either = [uint, uint] / {* uint => uint}
   loop = loop
+  pairs = [+ (uint, tstr)]
 
 def h (n : Nat) : CBOR := .bytes (List.replicate n 0)
 def input (n : Nat := 32) (i : Nat := 0) : CBOR := .array [h n, .uint i]
@@ -65,6 +66,9 @@ def first (rule : String) (v : CBOR) : String :=
 #guard first "either" (.array [1, "x"]) ==
   "$[1]: expected uint"
 #guard first "either" "x" == "$: expected [uint, uint] / {* uint => uint}"
+-- A repeated group that comes up short.
+#guard first "pairs" (.array [1, 2]) == "$[1]: expected tstr"
+
 -- A rule that refers to itself without end.
 #guard (first "loop" 1).startsWith "$: out of fuel"
 

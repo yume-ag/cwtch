@@ -94,6 +94,8 @@ inductive Group where
   | alt (a b : Group)
   /-- A reference to a group rule, with arguments if the rule is generic. -/
   | ref (name : String) (args : List Ty)
+  /-- `o (g)`: the group `g`, repeated (RFC 8610 §3.2, on a group). -/
+  | rep (o : Occ) (g : Group)
 end
 
 deriving instance Repr for Ty, Group
@@ -124,6 +126,7 @@ def Group.subst (σ : List Ty) : Group → Group
   | .seq a b => .seq (a.subst σ) (b.subst σ)
   | .alt a b => .alt (a.subst σ) (b.subst σ)
   | .ref n args => .ref n (Ty.substList σ args)
+  | .rep o g => .rep o (g.subst σ)
   | .empty => .empty
 end
 

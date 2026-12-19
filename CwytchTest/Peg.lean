@@ -112,3 +112,31 @@ namespace PegTest
 #guard check "a = &(b // c: 9)  b = (x: 1, y: 2)" 9 matches .ok true
 
 end PegTest
+
+namespace PegTest
+
+/-! ## Occurrence indicators on groups -/
+
+-- Greedy, as for single entries.
+#guard check "a = [* (uint, tstr)]" (.array [1, "a", 2, "b"]) matches .ok true
+#guard check "a = [* (uint, tstr)]" (.array [1, "a", 2]) matches .ok false
+#guard check "a = [+ (uint, tstr)]" (.array []) matches .ok false
+#guard check "a = [2*2 pair]  pair = (uint, tstr)" (.array [1, "a", 2, "b"]) matches .ok true
+#guard check "a = [2*2 pair]  pair = (uint, tstr)" (.array [1, "a"]) matches .ok false
+-- A group that fails part way consumes nothing.
+#guard check "a = [? (uint, tstr), uint]" (.array [5]) matches .ok true
+-- A group that matches nothing ends the repetition.
+#guard check "a = [* (? uint)]" (.array [1, 2, 3]) matches .ok true
+#guard check "a = [* (? uint)]" (.array []) matches .ok true
+#guard check "a = [+ (? uint), tstr]" (.array ["x"]) matches .ok true
+-- On unwrapped arrays.
+#guard check "a = [* ~p]  p = [uint, tstr]" (.array [1, "a", 2, "b"]) matches .ok true
+-- In maps.
+#guard check "m = {+ e}  e = (tstr => uint)" (.map [("a", 1), ("b", 2)]) matches .ok true
+#guard check "m = {? (a: uint, b: uint)}" (.map [("a", 1), ("b", 2)]) matches .ok true
+#guard check "m = {? (a: uint, b: uint)}" (.map [("a", 1)]) matches .ok false
+#guard check "m = {? (a: uint, b: uint)}" (.map []) matches .ok true
+-- A cut inside a repeated group fails the whole map.
+#guard check "m = {* (a: uint), * tstr => any}" (.map [("a", "x")]) matches .ok false
+
+end PegTest

@@ -99,6 +99,53 @@ theorem mapReps_mono {fk fv gk gv : CBOR → Option Bool} {cut : Bool}
           | none => simp [hr] at h
           | some r' => simp [hr] at h; simp [ih hr, h]
 
+theorem arrGReps_mono {f g : List CBOR → Option (Option (List CBOR))}
+    (hfg : ∀ xs r, f xs = some r → g xs = some r) :
+    ∀ {budget lo allow xs r}, arrGReps f budget lo allow xs = some r → arrGReps g budget lo allow xs = some r := by
+  intro budget
+  induction budget with
+  | zero => intro lo allow xs r h; simp [arrGReps] at h
+  | succ budget ih =>
+    intro lo allow xs r h
+    by_cases hne : allow = some 0
+    · subst hne; simpa [arrGReps] using h
+    · simp only [arrGReps, hne, ite_false, Option.bind_eq_bind] at h ⊢
+      cases hx : f xs with
+      | none => simp [hx] at h
+      | some o =>
+        rw [hfg _ _ hx]
+        cases o with
+        | none => simpa [hx] using h
+        | some ys =>
+          simp only [hx, Option.bind_some] at h ⊢
+          by_cases hl : ys.length < xs.length
+          · simp only [hl, ite_true] at h ⊢; exact ih h
+          · simpa [hl] using h
+
+theorem mapGReps_mono {f g : List (CBOR × CBOR) → Option MapOut}
+    (hfg : ∀ kvs r, f kvs = some r → g kvs = some r) :
+    ∀ {budget lo allow kvs r}, mapGReps f budget lo allow kvs = some r →
+      mapGReps g budget lo allow kvs = some r := by
+  intro budget
+  induction budget with
+  | zero => intro lo allow kvs r h; simp [mapGReps] at h
+  | succ budget ih =>
+    intro lo allow kvs r h
+    by_cases hne : allow = some 0
+    · subst hne; simpa [mapGReps] using h
+    · simp only [mapGReps, hne, ite_false, Option.bind_eq_bind] at h ⊢
+      cases hx : f kvs with
+      | none => simp [hx] at h
+      | some o =>
+        rw [hfg _ _ hx]
+        cases o with
+        | fail | cut => simpa [hx] using h
+        | ok kvs' =>
+          simp only [hx, Option.bind_some] at h ⊢
+          by_cases hl : kvs'.length < kvs.length
+          · simp only [hl, ite_true] at h ⊢; exact ih h
+          · simpa [hl] using h
+
 theorem mono (S : Schema) : ∀ fuel,
     (∀ m, fuel ≤ m → ∀ t v b, checkTy S fuel t v = some b → checkTy S m t v = some b) ∧
     (∀ m, fuel ≤ m → ∀ g xs r, arrG S fuel g xs = some r → arrG S m g xs = some r) ∧
@@ -209,6 +256,9 @@ theorem mono (S : Schema) : ∀ fuel,
         cases hgr : S.group? n args with
         | none => simpa [hgr] using h
         | some g => simp only [hgr] at h ⊢; exact ihA m hle _ _ _ h
+      | rep o g =>
+        simp only [arrG] at h ⊢
+        exact arrGReps_mono (fun _ _ hx => ihA m hle _ _ _ hx) h
     · intro g kvs r h
       cases g with
       | empty => simpa [mapG] using h
@@ -249,6 +299,9 @@ theorem mono (S : Schema) : ∀ fuel,
         cases hgr : S.group? n args with
         | none => simpa [hgr] using h
         | some g => simp only [hgr] at h ⊢; exact ihM m hle _ _ _ h
+      | rep o g =>
+        simp only [mapG] at h ⊢
+        exact mapGReps_mono (fun _ _ hx => ihM m hle _ _ _ hx) h
 
 theorem checkTy_le {S : Schema} {n m : Nat} {t : Ty} {v : CBOR} {b : Bool}
     (h : checkTy S n t v = some b) (hle : n ≤ m) : checkTy S m t v = some b :=
@@ -395,6 +448,32 @@ theorem arrMatch_complete {S : Schema} : ∀ {g xs r}, ArrMatch S g xs r → ∃
     obtain ⟨n, hn⟩ := arrMatch_complete d
     exact ⟨n + 1, by simp [arrG, hg, hn]⟩
   | _, _, _, .refNone hg => ⟨1, by simp [arrG, hg]⟩
+  | _, xs, _, .rep d => by
+    obtain ⟨n, hn⟩ := arrGReps_complete d
+    exact ⟨n + 1, by simp [arrG, hn (xs.length + 1) (by omega)]⟩
+
+theorem arrGReps_complete {S : Schema} : ∀ {g lo allow xs r}, ArrGReps S g lo allow xs r →
+    ∃ n, ∀ budget, xs.length < budget → arrGReps (arrG S n g) budget lo allow xs = some r
+  | _, _, _, _, _, .full => ⟨0, fun budget hb => by
+      obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+      simp [arrGReps]⟩
+  | _, _, _, _, _, .stop hne d => by
+    obtain ⟨n, hn⟩ := arrMatch_complete d
+    refine ⟨n, fun budget hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    simp [arrGReps, hne, hn]
+  | _, _, _, _, _, .empty hne d hl => by
+    obtain ⟨n, hn⟩ := arrMatch_complete d
+    refine ⟨n, fun budget hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    simp [arrGReps, hne, hn, show ¬ _ < _ from Nat.not_lt.mpr hl]
+  | _, _, _, _, _, .step hne d hl dr => by
+    obtain ⟨n1, h1⟩ := arrMatch_complete d
+    obtain ⟨n2, h2⟩ := arrGReps_complete dr
+    refine ⟨n1 + n2, fun budget hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    have hr := arrGReps_mono (fun _ _ hx => arrG_le hx (by omega : n2 ≤ n1 + n2)) (h2 b (by omega))
+    simp [arrGReps, hne, arrG_le h1 (by omega : n1 ≤ n1 + n2), hl, hr]
 
 theorem mapPick_complete {S : Schema} : ∀ {k v cut kvs r}, MapPick S k v cut kvs r →
     ∃ n, mapPick (checkTy S n k) (checkTy S n v) cut kvs = some r
@@ -486,6 +565,37 @@ theorem mapMatch_complete {S : Schema} : ∀ {g kvs r}, MapMatch S g kvs r → �
     obtain ⟨n, hn⟩ := mapMatch_complete d
     exact ⟨n + 1, by simp [mapG, hg, hn]⟩
   | _, _, _, .refNone hg => ⟨1, by simp [mapG, hg]⟩
+  | _, kvs, _, .rep d => by
+    obtain ⟨n, hn⟩ := mapGReps_complete d
+    exact ⟨n + 1, by simp [mapG, hn (kvs.length + 1) (by omega)]⟩
+
+theorem mapGReps_complete {S : Schema} : ∀ {g lo allow kvs r}, MapGReps S g lo allow kvs r →
+    ∃ n, ∀ budget, kvs.length < budget → mapGReps (mapG S n g) budget lo allow kvs = some r
+  | _, _, _, _, _, .full => ⟨0, fun budget hb => by
+      obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+      simp [mapGReps]⟩
+  | _, _, _, _, _, .stop hne d => by
+    obtain ⟨n, hn⟩ := mapMatch_complete d
+    refine ⟨n, fun budget hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    simp [mapGReps, hne, hn]
+  | _, _, _, _, _, .cut hne d => by
+    obtain ⟨n, hn⟩ := mapMatch_complete d
+    refine ⟨n, fun budget hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    simp [mapGReps, hne, hn]
+  | _, _, _, _, _, .empty hne d hl => by
+    obtain ⟨n, hn⟩ := mapMatch_complete d
+    refine ⟨n, fun budget hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    simp [mapGReps, hne, hn, show ¬ _ < _ from Nat.not_lt.mpr hl]
+  | _, _, _, _, _, .step hne d hl dr => by
+    obtain ⟨n1, h1⟩ := mapMatch_complete d
+    obtain ⟨n2, h2⟩ := mapGReps_complete dr
+    refine ⟨n1 + n2, fun budget hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    have hr := mapGReps_mono (fun _ _ hx => mapG_le hx (by omega : n2 ≤ n1 + n2)) (h2 b (by omega))
+    simp [mapGReps, hne, mapG_le h1 (by omega : n1 ≤ n1 + n2), hl, hr]
 end
 
 /-! ## Consequences -/

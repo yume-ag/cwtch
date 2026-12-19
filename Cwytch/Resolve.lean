@@ -494,6 +494,7 @@ partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
     | .kv _ _ v _ => pure [v]
     | .seq a b | .alt a b => return (← values a) ++ (← values b)
     | .ref m as => do values (← ruleGroup m pos as false)
+    | .rep _ g => values g
   match ← values g with
   | [] => err pos "& of a group with no entries"
   | ts => return altAll ts
@@ -502,20 +503,20 @@ partial def entry : Entry → M Group
   | .member o none t => do
     -- `~name` splices in the group inside an array or map.
     if let .choice [.plain (.unwrap n args)] := t then
-      if o.isSome then unsupported n.pos s!"an occurrence indicator on ~{n.str}"
-      return ← ruleGroup n.str n.pos (← args.mapM arg) true
+      let g ← ruleGroup n.str n.pos (← args.mapM arg) true
+      return if o.isSome then .rep (occ o) g else g
     -- The name of a group rule splices that group in.
     if let some (n, args) := t.asRef? then
       if (← kindOf n.str) == some .group then
-        if o.isSome then unsupported n.pos s!"an occurrence indicator on a group ({n.str})"
         let target ← useRule n args.length
-        return .ref target (← args.mapM arg)
+        let g := Group.ref target (← args.mapM arg)
+        return if o.isSome then .rep (occ o) g else g
     return .entry (occ o) none (← ty0 t)
   | .member o (some (.bare n)) t => return .entry (occ o) (some n.str) (← ty0 t)
   | .member o (some (.value v pos)) t => return .kv (occ o) (← valueTy pos v) (← ty0 t) true
   | .member o (some (.type k cut)) t => return .kv (occ o) (← ty1 k) (← ty0 t) cut
   | .group none g _ => grp g
-  | .group (some _) _ pos => unsupported pos "an occurrence indicator on a parenthesised group"
+  | .group (some o) g _ => return .rep (occ (some o)) (← grp g)
 end
 
 def lowerRule (i : Info) (k : Kind) : M Cwytch.Rule := do

@@ -58,6 +58,35 @@ def mapReps (fk fv : CBOR → Option Bool) (cut : Bool) :
     | .found kvs' =>
       return (← mapReps fk fv cut budget (Occ.dec allow) kvs').map fun (n, rest) => (n + 1, rest)
 
+/-- A group repeated greedily over the start of an array, needing `lo` more, at
+most `allow` times; `f` matches the group once. A match that consumes nothing
+ends the repetition (and meets `lo`: it would match again the same way).
+`budget` bounds the steps: each consumes an item, so one more than the
+array's length is enough. -/
+def arrGReps (f : List CBOR → Option (Option (List CBOR))) :
+    Nat → Nat → Option Nat → List CBOR → Option (Option (List CBOR))
+  | 0, _, _, _ => none
+  | budget + 1, lo, allow, xs =>
+    if allow = some 0 then some (if lo = 0 then some xs else none) else do
+    match ← f xs with
+    | none => return (if lo = 0 then some xs else none)
+    | some ys =>
+      if ys.length < xs.length then arrGReps f budget (lo - 1) (Occ.dec allow) ys
+      else return some xs
+
+/-- As `arrGReps`, for the members of a map. -/
+def mapGReps (f : List (CBOR × CBOR) → Option MapOut) :
+    Nat → Nat → Option Nat → List (CBOR × CBOR) → Option MapOut
+  | 0, _, _, _ => none
+  | budget + 1, lo, allow, kvs =>
+    if allow = some 0 then some (if lo = 0 then .ok kvs else .fail) else do
+    match ← f kvs with
+    | .fail => return (if lo = 0 then .ok kvs else .fail)
+    | .cut => return .cut
+    | .ok kvs' =>
+      if kvs'.length < kvs.length then mapGReps f budget (lo - 1) (Occ.dec allow) kvs'
+      else return .ok kvs
+
 /-! ## Repeated map entries in one pass
 
 `mapReps` picks one member at a time, and each pick looks again at the members
@@ -254,6 +283,7 @@ def arrG (S : Schema) : Nat → Group → List CBOR → Option (Option (List CBO
       match S.group? n args with
       | some g => arrG S fuel g xs
       | none => some none
+    | .rep o g => arrGReps (arrG S fuel g) (xs.length + 1) o.lo o.hi xs
 
 /-- The outcome of matching `g` against the members `kvs` of a map. -/
 def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → Option MapOut
@@ -279,6 +309,7 @@ def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → Option MapOut
       match S.group? n args with
       | some g => mapG S fuel g kvs
       | none => some .fail
+    | .rep o g => mapGReps (mapG S fuel g) (kvs.length + 1) o.lo o.hi kvs
 end
 
 /-- Fuel used by `validate`. -/

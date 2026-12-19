@@ -110,6 +110,7 @@ partial def Group.describe : Group → String
     | _, _ => s!"{o.describe}{k.describe} {if cut then "^ " else ""}=> {v.describe}"
   | .seq a b => s!"{a.describe}, {b.describe}"
   | .alt a b => s!"{a.describe} // {b.describe}"
+  | .rep o g => s!"{o.describe}({g.describe})"
   | .ref n [] => n
   | .ref n args => n ++ "<" ++ ", ".intercalate (args.map Ty.describe) ++ ">"
 end
@@ -326,6 +327,23 @@ partial def annotArr (S : Schema) (fuel : Nat) (g : Group) (xs : List CBOR) (off
       match S.group? n args with
       | some g' => annotArr S fuel g' xs offset
       | none => { items := [], consumed := 0, err := some s!"there is no group rule {n}" }
+    | .rep o g =>
+      -- Apply `g` again and again, as the validator does.
+      let rec go (k : Nat) (allow : Option Nat) (xs : List CBOR) (off : Nat) (acc : ArrNote) : ArrNote :=
+        if allow = some 0 then acc else
+        let r := annotArr S fuel g xs off
+        match r.err with
+        | some e =>
+          if o.lo ≤ k then acc
+          else
+            let msg := s!"expected at least {plural o.lo "repetition"} of ({g.describe}), found {k}; {e}"
+            { acc with items := acc.items ++ r.items, consumed := acc.consumed + r.consumed, err := some msg }
+        | none =>
+          let acc : ArrNote :=
+            { acc with items := acc.items ++ r.items, consumed := acc.consumed + r.consumed, stops := acc.stops ++ r.stops }
+          if r.consumed == 0 then acc
+          else go (k + 1) (Occ.dec allow) (xs.drop r.consumed) (off + r.consumed) acc
+      go 0 o.hi xs offset { items := [], consumed := 0 }
 
 /-- Annotate the members of a map that `g` picks. Gives the annotations,
 the members left, and why `g` failed, if it did. -/
@@ -375,6 +393,20 @@ partial def annotMap (S : Schema) (fuel : Nat) (g : Group)
       match S.group? n args with
       | some g' => annotMap S fuel g' kvs
       | none => ([], kvs, some s!"there is no group rule {n}")
+    | .rep o g =>
+      let rec go (k : Nat) (allow : Option Nat) (kvs : List (CBOR × CBOR)) (acc : List Annot) :
+          List Annot × List (CBOR × CBOR) × Option String :=
+        if allow = some 0 then (acc, kvs, none) else
+        let (ms, rest, err) := annotMap S fuel g kvs
+        match err, mapG S fuel g kvs with
+        | some e, some .cut => (acc ++ ms, rest, some e)
+        | some e, _ =>
+          if o.lo ≤ k then (acc, kvs, none)
+          else (acc ++ ms, rest, some s!"expected at least {plural o.lo "repetition"} of ({g.describe}), found {k}; {e}")
+        | none, _ =>
+          if rest.length < kvs.length then go (k + 1) (Occ.dec allow) rest (acc ++ ms)
+          else (acc ++ ms, rest, none)
+      go 0 o.hi kvs []
 end
 
 /-- `v`, annotated against the root of `S`. -/

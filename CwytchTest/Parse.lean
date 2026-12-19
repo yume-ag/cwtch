@@ -131,7 +131,7 @@ b = 1
 #guard problems "a = b<uint>  b = uint" == ["1:5: error: b is not generic, but is given 1 argument(s)"]
 #guard problems "a = 1 .. b  b = tstr" == ["1:10: error: b is not defined as an integer, so it can't bound a range"]
 #guard problems "a = uint .regexp \"x\"" == ["1:11: not supported yet: the control operator .regexp"]
-#guard problems "a = [* (b, c)]" == ["1:8: not supported yet: an occurrence indicator on a parenthesised group"]
+#guard problems "a = [* (uint, tstr)]" == []
 #guard problems "a = h'abc'" == ["1:5: error: a hex byte string needs an even number of hex digits"]
 
 /-! ## CBOR -/
@@ -201,4 +201,4 @@ def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map
 #guard problems "a = [~a]" == ["1:7: error: ~a refers to itself"]
 #guard problems "a = &b  b = uint" == ["1:6: error: b is not a group, so & can't make a choice from it"]
 #guard problems "a = ~b  b = [uint]  c = [a]" == []
-#guard problems "x = [* ~b]  b = [uint]" == ["1:9: not supported yet: an occurrence indicator on ~b"]
+#guard problems "x = [* ~b]  b = [uint]" == []

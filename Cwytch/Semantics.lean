@@ -167,6 +167,19 @@ inductive ArrMatch (S : Schema) : Group → List CBOR → Option (List CBOR) →
   | altR : ArrMatch S a xs none → ArrMatch S b xs r → ArrMatch S (.alt a b) xs r
   | ref : S.group? n args = some g → ArrMatch S g xs r → ArrMatch S (.ref n args) xs r
   | refNone : S.group? n args = none → ArrMatch S (.ref n args) xs none
+  | rep : ArrGReps S g o.lo o.hi xs r → ArrMatch S (.rep o g) xs r
+
+/-- `ArrGReps S g lo allow xs r`: greedily, `g` repeated at most `allow` times
+from the start of `xs`, needing `lo` more. A match that consumes nothing ends
+the repetition: matching again would give the same, so `lo` can be met. -/
+inductive ArrGReps (S : Schema) : Group → Nat → Option Nat → List CBOR → Option (List CBOR) → Prop
+  | full : ArrGReps S g lo (some 0) xs (if lo = 0 then some xs else none)
+  | stop : allow ≠ some 0 → ArrMatch S g xs none →
+      ArrGReps S g lo allow xs (if lo = 0 then some xs else none)
+  | empty : allow ≠ some 0 → ArrMatch S g xs (some ys) → xs.length ≤ ys.length →
+      ArrGReps S g lo allow xs (some xs)
+  | step : allow ≠ some 0 → ArrMatch S g xs (some ys) → ys.length < xs.length →
+      ArrGReps S g (lo - 1) (Occ.dec allow) ys r → ArrGReps S g lo allow xs r
 
 /-- `MapPick S k v cut kvs r`: picking a member for the entry `k => v` out of
 `kvs`. The key of each member is looked at first, and its value only if the
@@ -205,6 +218,19 @@ inductive MapMatch (S : Schema) : Group → List (CBOR × CBOR) → MapOut → P
   | altR : MapMatch S a kvs .fail → MapMatch S b kvs r → MapMatch S (.alt a b) kvs r
   | ref : S.group? n args = some g → MapMatch S g kvs r → MapMatch S (.ref n args) kvs r
   | refNone : S.group? n args = none → MapMatch S (.ref n args) kvs .fail
+  | rep : MapGReps S g o.lo o.hi kvs r → MapMatch S (.rep o g) kvs r
+
+/-- `MapGReps S g lo allow kvs r`: as `ArrGReps`, for the members of a map; a
+cut inside `g` fails the whole map. -/
+inductive MapGReps (S : Schema) : Group → Nat → Option Nat → List (CBOR × CBOR) → MapOut → Prop
+  | full : MapGReps S g lo (some 0) kvs (if lo = 0 then .ok kvs else .fail)
+  | stop : allow ≠ some 0 → MapMatch S g kvs .fail →
+      MapGReps S g lo allow kvs (if lo = 0 then .ok kvs else .fail)
+  | cut : allow ≠ some 0 → MapMatch S g kvs .cut → MapGReps S g lo allow kvs .cut
+  | empty : allow ≠ some 0 → MapMatch S g kvs (.ok kvs') → kvs.length ≤ kvs'.length →
+      MapGReps S g lo allow kvs (.ok kvs)
+  | step : allow ≠ some 0 → MapMatch S g kvs (.ok kvs') → kvs'.length < kvs.length →
+      MapGReps S g (lo - 1) (Occ.dec allow) kvs' r → MapGReps S g lo allow kvs r
 end
 
 /-- `v` is valid for the schema: it matches the root rule. -/
