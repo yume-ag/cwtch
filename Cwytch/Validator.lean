@@ -49,6 +49,41 @@ def mapReps {α : Type} (f : α → Bool) (first : Bool) : Nat → List α → L
     (0, kvs) :: ((if first then pickFirst f kvs else pickAll f kvs).flatMap fun (_, kvs') =>
       (mapReps f first n kvs').map fun (k, r) => (k + 1, r))
 
+/-! ## Faster versions, proved equal
+
+The definitions above are the reference: proofs, and `decide +kernel`, use
+them. Compiled code uses the versions below instead, through `@[csimp]`,
+which Lean accepts only with a proof that the two are equal (ADR 0003). -/
+
+/-- `arrReps` in one pass: the counts in reverse, after `acc`. -/
+def arrRepsGo (f : CBOR → Bool) (k : Nat) : Nat → List CBOR → List (Nat × List CBOR) →
+    List (Nat × List CBOR)
+  | 0, xs, acc => (k, xs) :: acc
+  | n + 1, xs, acc => match xs with
+    | x :: xs' => if f x then arrRepsGo f (k + 1) n xs' ((k, xs) :: acc) else (k, xs) :: acc
+    | [] => (k, xs) :: acc
+
+/-- `arrReps`, in linear time. -/
+def arrRepsFast (f : CBOR → Bool) (n : Nat) (xs : List CBOR) : List (Nat × List CBOR) :=
+  (arrRepsGo f 0 n xs []).reverse
+
+theorem arrRepsGo_eq (f : CBOR → Bool) : ∀ (n k : Nat) (xs : List CBOR) acc,
+    arrRepsGo f k n xs acc = ((arrReps f n xs).map fun (j, r) => (k + j, r)).reverse ++ acc := by
+  intro n
+  induction n with
+  | zero => intro k xs acc; simp [arrRepsGo, arrReps]
+  | succ n ih =>
+    intro k xs acc
+    cases xs with
+    | nil => simp [arrRepsGo, arrReps]
+    | cons x xs =>
+      by_cases h : f x <;>
+        simp [arrRepsGo, arrReps, h, ih, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
+
+@[csimp] theorem arrReps_eq_fast : @arrReps = @arrRepsFast := by
+  funext f n xs
+  simp [arrRepsFast, arrRepsGo_eq]
+
 def checkPrim (lo hi : Nat) : CBOR → Bool
   | .bytes b => lo ≤ b.length && b.length ≤ hi
   | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
