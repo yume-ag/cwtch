@@ -65,6 +65,18 @@ structure Info where
   hasBase : Bool := false
   deriving Inhabited
 
+/-- A rule defined elsewhere, such as in another `cddl` block, that the rules
+being resolved may refer to. Rules being resolved take precedence over
+external ones of the same name, and external rules over the prelude. -/
+structure Extern where
+  /-- Its name in CDDL, which references to it in the core use. -/
+  cddlName : String
+  kind : Kind
+  arity : Nat
+  /-- Its value, if it is an integer, for range bounds. -/
+  int? : Option Int := none
+  deriving Repr, Inhabited
+
 /-- The result of resolving a file. -/
 structure Resolved where
   /-- Rule names, in the order they first appear. -/
@@ -76,6 +88,9 @@ structure Resolved where
   rules : Std.HashMap String (Except Diag (Cwytch.Rule × Array String))
   /-- Problems with the definitions themselves, such as a rule defined twice. -/
   diags : Array Diag
+  /-- The external rules, by the name they are referred to with. Rules
+  refer to them by that name too (in the deps of `rules`). -/
+  extern : Std.HashMap String Extern := {}
 
 /-! ## Gathering definitions -/
 
@@ -121,14 +136,17 @@ def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info
 
 /-- Whether each rule is a type or a group. A rule that is just another
 name is whatever that name is. -/
-def kinds (infos : Std.HashMap String Info) : Std.HashMap String Kind :=
-  infos.fold (fun m n _ => m.insert n (go infos.size [] n)) {}
+def kinds (infos : Std.HashMap String Info) (extern : Std.HashMap String Extern := {}) :
+    Std.HashMap String Kind :=
+  -- A chain of names visits each local rule at most once, then maybe an
+  -- external one.
+  infos.fold (fun m n _ => m.insert n (go (infos.size + 1) [] n)) {}
 where
   go : Nat → List String → String → Kind
     | 0, _, _ => .type
     | fuel + 1, seen, n =>
       match infos[n]? with
-      | none => .type
+      | none => (extern[n]?.map (·.kind)).getD .type
       | some i =>
         match i.explicit, i.bodies with
         | some k, _ => k
@@ -233,6 +251,7 @@ def decodeQuoted (s : String) : List UInt8 :=
 structure Ctx where
   infos : Std.HashMap String Info
   kinds : Std.HashMap String Kind
+  extern : Std.HashMap String Extern := {}
   /-- Parameters of the rule being lowered. -/
   params : List String
   /-- Where the rule being lowered is, for problems without a position of
@@ -269,29 +288,40 @@ def occ : Option Surface.Occ → Cwytch.Occ
 def kindOf (n : String) : M (Option Kind) := do
   let ctx ← read
   if ctx.params.contains n then return none
-  return ctx.kinds[n]?
+  return ctx.kinds[n]? <|> ctx.extern[n]?.map (·.kind)
 
-/-- Check the number of arguments of a reference to rule `n`, and note the
-reference. -/
-def useRule (n : Name) (nargs : Nat) : M Unit := do
-  let some i := (← read).infos[n.str]? | err n.pos s!"unknown rule {n.str}"
-  unless i.params.length == nargs do
-    if i.params.isEmpty then err n.pos s!"{n.str} is not generic, but is given {nargs} argument(s)"
-    else err n.pos s!"{n.str} takes {i.params.length} argument(s), but is given {nargs}"
+/-- Whether `n` names a rule, local or external. -/
+def isRule (n : String) : M Bool := do
+  let ctx ← read
+  return ctx.infos.contains n || ctx.extern.contains n
+
+/-- Check the number of arguments of a reference to rule `n`, note the
+reference, and give the name the core refers to it by. -/
+def useRule (n : Name) (nargs : Nat) : M String := do
+  let ctx ← read
+  let (arity, cddlName) ← match ctx.infos[n.str]?, ctx.extern[n.str]? with
+    | some i, _ => pure (i.params.length, n.str)
+    | none, some e => pure (e.arity, e.cddlName)
+    | none, none => err n.pos s!"unknown rule {n.str}"
+  unless arity == nargs do
+    if arity == 0 then err n.pos s!"{n.str} is not generic, but is given {nargs} argument(s)"
+    else err n.pos s!"{n.str} takes {arity} argument(s), but is given {nargs}"
   modify fun deps => if deps.contains n.str then deps else deps.push n.str
+  return cddlName
 
 /-- The value of an integer rule, following names (`a = b`, `b = 10`). -/
-def intRule? (infos : Std.HashMap String Info) : Nat → String → Option Int
+def intRule? (infos : Std.HashMap String Info) (extern : Std.HashMap String Extern) :
+    Nat → String → Option Int
   | 0, _ => none
   | fuel + 1, n => do
-    let i ← infos[n]?
+    let some i := infos[n]? | (extern[n]?.bind (·.int?))
     let [.type t] := i.bodies | none
     unless i.params.isEmpty do none
     match t.asInt? with
     | some v => some v
     | none => do
       let (m, []) ← t.asRef? | none
-      intRule? infos fuel m.str
+      intRule? infos extern fuel m.str
 
 def valueTy (pos : Pos) : Value → M Ty
   | .int i _ => pure (.intLit i)
@@ -313,7 +343,8 @@ def bound (t : Type2) : M Int := do
   | .ref n [] =>
     if (← read).params.contains n.str then
       unsupported n.pos s!"a generic parameter ({n.str}) as a range bound"
-    match intRule? (← read).infos (← read).infos.size n.str with
+    let ctx ← read
+    match intRule? ctx.infos ctx.extern (ctx.infos.size + 1) n.str with
     | some i => return i
     | none => err n.pos s!"{n.str} is not defined as an integer, so it can't bound a range"
   | .value _ pos => err pos "a range bound must be an integer"
@@ -365,11 +396,11 @@ partial def ref (n : Name) (args : List Type1) : M Ty := do
   if let some i := ctx.params.idxOf? n.str then
     unless args.isEmpty do err n.pos s!"{n.str} is a generic parameter, so it takes no arguments"
     return .param i
-  if ctx.infos.contains n.str then
-    if ctx.kinds[n.str]? == some .group then
+  if ← isRule n.str then
+    if (← kindOf n.str) == some .group then
       err n.pos s!"{n.str} is a group, but a type is expected here; wrap it as [{n.str}] or \{{n.str}}"
-    useRule n args.length
-    return .ref n.str (← args.mapM arg)
+    let target ← useRule n args.length
+    return .ref target (← args.mapM arg)
   if let some t := primitive n.str <|> prelude n.str then
     unless args.isEmpty do err n.pos s!"{n.str} is not generic"
     return t
@@ -413,8 +444,8 @@ partial def entry : Entry → M Group
     if let some (n, args) := t.asRef? then
       if (← kindOf n.str) == some .group then
         if o.isSome then unsupported n.pos s!"an occurrence indicator on a group ({n.str})"
-        useRule n args.length
-        return .ref n.str (← args.mapM arg)
+        let target ← useRule n args.length
+        return .ref target (← args.mapM arg)
     return .entry (occ o) none (← ty0 t)
   | .member o (some (.bare n)) t => return .entry (occ o) (some n.str) (← ty0 t)
   | .member o (some (.value v pos)) t => return .kv (occ o) (← valueTy pos v) (← ty0 t)
@@ -437,17 +468,19 @@ def lowerRule (i : Info) (k : Kind) : M Cwytch.Rule := do
       | .group e => entry e
     return .group arity (altGAll gs)
 
-/-- Resolve the rules of one or more files, taken together. -/
-def resolve (rules : List Surface.Rule) : Resolved := Id.run do
+/-- Resolve the rules of one or more files, taken together. Names that are
+not among these rules may refer to the rules in `extern`. -/
+def resolve (rules : List Surface.Rule) (extern : Std.HashMap String Extern := {}) :
+    Resolved := Id.run do
   let (order, infos, diags) := gather rules
-  let kinds := kinds infos
+  let kinds := kinds infos extern
   let mut out : Std.HashMap String (Except Diag (Cwytch.Rule × Array String)) := {}
   for n in order do
     let some i := infos[n]? | continue
     let k := kinds[n]?.getD .type
-    let ctx : Ctx := { infos, kinds, params := i.params, rulePos := i.pos }
+    let ctx : Ctx := { infos, kinds, extern, params := i.params, rulePos := i.pos }
     out := out.insert n (((lowerRule i k).run ctx).run #[])
-  return { order, infos, kinds, rules := out, diags }
+  return { order, infos, kinds, rules := out, diags, extern }
 
 /-! ## Using the result -/
 
@@ -467,7 +500,7 @@ def problems (r : Resolved) : Array Diag :=
 def firstRule? (r : Resolved) : Option String := r.order[0]?
 
 /-- The schema made of `root` and every rule it uses, or the problems in
-those rules. -/
+those rules. External rules are left out: they are not known here. -/
 def schema (r : Resolved) (root : String) : Except (Array Diag) Schema := Id.run do
   let some i := r.infos[root]? | return .error #[{ pos := {}, msg := s!"there is no rule {root}" }]
   if r.kinds[root]? == some .group then
@@ -494,8 +527,8 @@ def schema (r : Resolved) (root : String) : Except (Array Diag) Schema := Id.run
   if errs.isEmpty then return .ok { rules := out.toList, root }
   return .error errs
 
-/-- Each rule, with every rule it depends on, directly or not. Rules that
-can't be lowered, or that depend on one that can't, are left out. -/
+/-- The rules that can be used: those that were lowered, and whose
+dependencies can all be used. External rules can always be used. -/
 def usable (r : Resolved) : Std.HashSet String := Id.run do
   -- Start from the rules that lowered, and drop any that use a dropped one,
   -- until nothing changes.
@@ -509,7 +542,7 @@ def usable (r : Resolved) : Std.HashSet String := Id.run do
     for n in r.order do
       if ok.contains n then
         if let some (.ok (_, deps)) := r.rules[n]? then
-          if deps.any (!ok.contains ·) then
+          if deps.any fun d => !ok.contains d && !r.extern.contains d then
             ok := ok.erase n
             changed := true
   return ok

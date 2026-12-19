@@ -183,4 +183,37 @@ partial def Type0.asInt? : Type0 → Option Int
 
 def Type0.ofType2 (t : Type2) : Type0 := .choice [.plain t]
 
+/-! ## The names a rule refers to -/
+
+mutual
+partial def Type0.refs : Type0 → List Name
+  | .choice alts => alts.flatMap Type1.refs
+
+partial def Type1.refs : Type1 → List Name
+  | .plain t => t.refs
+  | .range lo _ hi => lo.refs ++ hi.refs
+  | .ctrl t _ arg => t.refs ++ arg.refs
+
+partial def Type2.refs : Type2 → List Name
+  | .ref n args | .unwrap n args | .enumRef n args => n :: args.flatMap Type1.refs
+  | .paren t | .tag _ t _ => t.refs
+  | .map g | .array g | .enum g _ => g.refs
+  | .value .. | .major .. | .any _ => []
+
+partial def Group0.refs : Group0 → List Name
+  | .choice alts => alts.flatMap fun items => items.flatMap (·.entry.refs)
+
+partial def Entry.refs : Entry → List Name
+  | .member _ (some (.type k _)) t => k.refs ++ t.refs
+  | .member _ _ t => t.refs
+  | .group _ g _ => g.refs
+end
+
+/-- Every name used in the rule's body, including its generic parameters
+and prelude names. -/
+def Rule.refs (r : Rule) : List Name :=
+  match r.body with
+  | .type t => t.refs
+  | .group e => e.refs
+
 end Cwytch.Surface

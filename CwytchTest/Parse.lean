@@ -136,3 +136,43 @@ def decodeErr (s : String) : String :=
 #guard decodeErr "f97e00" == "byte 0: floats aren't supported yet"
 #guard decodeErr "5a00000010" ==
   "byte 5: a string of 16 bytes runs past the end of the input"
+
+/-! ## Rules defined elsewhere
+
+`cddl` blocks refer to rules of other blocks; the resolver is told about
+them as external rules. -/
+
+def ext : Std.HashMap String Resolve.Extern := Std.HashMap.ofList
+  [ ("Ext.h", { cddlName := "h", kind := .type, arity := 0 })
+  , ("Ext.g", { cddlName := "g", kind := .group, arity := 0 })
+  , ("Ext.p", { cddlName := "p", kind := .type, arity := 2 })
+  , ("Ext.max", { cddlName := "max", kind := .type, arity := 0, int? := some 10 }) ]
+
+def resolveExt (s : String) : Resolve.Resolved :=
+  match Parse.parseFile s with
+  | .ok f => Resolve.resolve f.rules ext
+  | .error _ => Resolve.resolve [] ext
+
+def ruleOf (s : String) (n : String := "a") : Option Rule :=
+  match (resolveExt s).rule? n with
+  | some (.ok (r, _)) => some r
+  | _ => none
+
+def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map toString
+
+-- References use the external rule's CDDL name, and count as dependencies.
+#guard ruleOf "a = [Ext.h]" matches some (.type 0 (.array (.entry _ none (.ref "h" []))))
+#guard ((resolveExt "a = [Ext.h]").rule? "a").map (·.toOption.map (·.2)) == some (some #["Ext.h"])
+-- An external group is spliced in, and a rule that is just its name is a group.
+#guard ruleOf "a = [Ext.g]" matches some (.type 0 (.array (.ref "g" [])))
+#guard ruleOf "a = Ext.g" matches some (.group 0 (.ref "g" []))
+-- Arity, kind and range bounds come from the external rule.
+#guard ruleOf "a = Ext.p<uint, tstr>" matches some (.type 0 (.ref "p" [.uint, .tstr]))
+#guard problemsExt "a = Ext.p<uint>" == ["1:5: error: Ext.p takes 2 argument(s), but is given 1"]
+#guard problemsExt "a = tstr / Ext.g" ==
+  ["1:12: error: Ext.g is a group, but a type is expected here; wrap it as [Ext.g] or {Ext.g}"]
+#guard ruleOf "a = 0 .. Ext.max" matches some (.type 0 (.range 0 10))
+-- Rules that use external rules can be used.
+#guard (resolveExt "a = [Ext.h]").usable.contains "a"
+-- A rule being resolved takes precedence over an external one.
+#guard ruleOf "a = [Ext.h]  Ext.h = uint" matches some (.type 0 (.array (.entry _ none (.ref "Ext.h" []))))
