@@ -1,0 +1,120 @@
+import Cwytch
+
+/-!
+# Parsing, formatting and resolving CDDL text
+-/
+
+open Cwytch
+
+/-- Parse and format, or the parse error. -/
+def fmt (s : String) : String :=
+  match Parse.parseFile s with
+  | .ok f => Format.file f
+  | .error e => s!"error: {e}"
+
+/-- Resolve `s` and check `v` against its first rule. -/
+def check (s : String) (v : CBOR) : Except String Bool := do
+  let f ← (Parse.parseFile s).mapError toString
+  let r := Resolve.resolve f.rules
+  let S ← (r.schema (r.firstRule?.getD "")).mapError fun ds => toString ds.toList
+  return validate S v
+
+/-- The problems found in `s`. -/
+def problems (s : String) : List String :=
+  match Parse.parseFile s with
+  | .ok f => (Resolve.resolve f.rules).problems.toList.map toString
+  | .error e => [s!"parse error: {e}"]
+
+/-! ## Layout -/
+
+#guard fmt "a=[1,2]" == "a = [1, 2]\n"
+#guard fmt "a = { ? b: uint, * tstr => any }" == "a = {? b: uint, * tstr => any}\n"
+-- Commas are optional.
+#guard fmt "a = [uint tstr]" == "a = [uint, tstr]\n"
+#guard fmt "a = [* 0x10 \"x\\n\" h'00 ff' 1.5]" == "a = [* 0x10, \"x\\n\", h'00 ff', 1.5]\n"
+#guard fmt "a<x> = x .size (1..2)  b = 1...2" == "a<x> = x .size (1 .. 2)\n\nb = 1 ... 2\n"
+#guard fmt "$s /= 1\n$$g //= (1)" == "$s /= 1\n\n$$g //= (1)\n"
+#guard fmt "a = #6.24(bstr) / #6(any) / #7.20 / #" == "a = #6.24(bstr) / #6(any) / #7.20 / #\n"
+#guard fmt "a = ~b / &c / &(x: 1, y: 2)" == "a = ~b / &c / &(x: 1, y: 2)\n"
+#guard fmt "a = [0, b // 1, c]" == "a = [0, b // 1, c]\n"
+#guard fmt "a = { (x) ^ => uint }" == "a = {(x) ^ => uint}\n"
+-- Names may hold `-`, `.`, `$` and `@`.
+#guard fmt "kes-period.x = @a$" == "kes-period.x = @a$\n"
+
+/-! Comments stay with rules and entries; a group holding a comment is
+broken over lines. -/
+#guard fmt "; about a\na = { x: uint, ; the x\n y: tstr }  ; after\nb = 1\n; the end" ==
+"; about a
+a = {
+  x: uint, ; the x
+  y: tstr
+} ; after
+
+b = 1
+
+; the end
+"
+
+/-! Formatting is stable. -/
+#guard let s := fmt "a = [ 0 : uint ; zero\n , 1 : tstr ; one\n ] b = [ c // d ]"; fmt s == s
+
+/-! ## Parse errors -/
+
+#guard fmt "a = [uint" == "error: 1:10: expected ']'"
+#guard fmt "a = \"text" == "error: 1:5: this string is not closed"
+#guard fmt "a = \"text\nb = 1" == "error: 1:5: this string is not closed on its line"
+#guard fmt "a == 1" == "error: 1:4: expected a type"
+#guard fmt "a = [(b, c) => d]" == "error: 1:13: a parenthesised group can't be used as a type here"
+#guard fmt "a = [b c: d]" == "a = [b, c: d]\n"
+#guard fmt "a = [[b]: d]" == "error: 1:9: only a name or a value can come before ':'; use '=>' for other keys"
+
+/-! ## Resolving -/
+
+#guard check "a = [b, c]  b = uint  c = tstr" (.array [1, "x"]) matches .ok true
+-- `name = other` is a group when `other` is.
+#guard check "a = [b]  b = c  c = (uint, tstr)" (.array [1, "x"]) matches .ok true
+#guard check "a = [b]  b = (c)  c = (uint, tstr)" (.array [1, "x"]) matches .ok true
+-- Exclusive ranges.
+#guard check "a = 0 ... 10" 9 matches .ok true
+#guard check "a = 0 ... 10" 10 matches .ok false
+-- `.default` doesn't change what matches.
+#guard check "a = uint .default 3" 4 matches .ok true
+-- Byte strings in all three spellings.
+#guard check "a = h'6869'" (.bytes [0x68, 0x69]) matches .ok true
+#guard check "a = 'hi'" (.bytes [0x68, 0x69]) matches .ok true
+#guard check "a = b64'aGk'" (.bytes [0x68, 0x69]) matches .ok true
+-- Major types.
+#guard check "a = [#0, #3, #7.22]" (.array [1, "x", .null]) matches .ok true
+
+#guard problems "a = b" == ["1:5: error: unknown rule b"]
+#guard problems "a = [b]  b = $s" == ["1:14: error: unknown socket $s: nothing is defined for it with = or /="]
+#guard problems "a = tstr / b  b = (uint, tstr)" ==
+  ["1:12: error: b is a group, but a type is expected here; wrap it as [b] or {b}"]
+#guard problems "a = uint  a /= tstr  a //= (x)" ==
+  ["1:22: error: a is defined as a type at 1:1, but extended here as a group"]
+#guard problems "a = b<uint>  b = uint" == ["1:5: error: b is not generic, but is given 1 argument(s)"]
+#guard problems "a = 1 .. b  b = tstr" == ["1:10: error: b is not defined as an integer, so it can't bound a range"]
+#guard problems "a = uint .regexp \"x\"" == ["1:11: not supported yet: the control operator .regexp"]
+#guard problems "a = [* (b, c)]" == ["1:8: not supported yet: an occurrence indicator on a parenthesised group"]
+#guard problems "a = h'abc'" == ["1:5: error: a hex byte string needs an even number of hex digits"]
+
+/-! ## CBOR -/
+
+def hex (s : String) : ByteArray := ByteArray.mk ((Resolve.decodeHex s).getD []).toArray
+
+def decodeErr (s : String) : String :=
+  match CBOR.decode (hex s) with
+  | .error e => toString e
+  | .ok _ => "decoded"
+
+#guard (CBOR.decode (hex "8301820203a1616101")).toOption.map CBOR.toDiag ==
+  some "[1, [2, 3], {\"a\": 1}]"
+-- Indefinite lengths.
+#guard (CBOR.decode (hex "9f01ff7f61616162ff")).isOk == false  -- two items
+#guard (CBOR.decode (hex "9f019f02ffff")).toOption.map CBOR.toDiag == some "[1, [2]]"
+#guard (CBOR.decode (hex "7f61616162ff")).toOption.map CBOR.toDiag == some "\"ab\""
+#guard (CBOR.decode (hex "c24101")).toOption.map CBOR.toDiag == some "2(h'01')"
+#guard (CBOR.decode (hex "3903e7")).toOption.map CBOR.toDiag == some "-1000"
+#guard decodeErr "f97e00" == "byte 0: floats aren't supported yet"
+#guard decodeErr "5a00000010" ==
+  "byte 5: a string of 16 bytes runs past the end of the input"
