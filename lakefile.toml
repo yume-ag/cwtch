@@ -8,3 +8,7 @@ name = "Cwytch"
 
 [[lean_lib]]
 name = "CwytchTest"
+
+[[lean_exe]]
+name = "cwytch"
+root = "Main"
