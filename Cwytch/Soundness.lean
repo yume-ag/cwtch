@@ -17,43 +17,32 @@ theorem arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
   induction xs with
   | nil =>
     intro allow k r h
-    match allow with
-    | some 0 => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
-    | some (n + 1) => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .nil (by simp)
-    | none => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .nil (by simp)
+    simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h
+    by_cases hne : allow = some 0
+    · subst hne; exact .full
+    · exact .nil hne
   | cons x xs ih =>
     intro allow k r h
-    have step : allow ≠ some 0 → ArrReps S t allow (x :: xs) k r := by
-      intro hne
-      have h' : (do
-          if ← f x then
-            let (k, r) ← arrReps f (Occ.dec allow) xs
-            return (k + 1, r)
-          else return (0, x :: xs) : Option (Nat × List CBOR)) = some (k, r) := by
-        match allow, hne with
-        | some (n + 1), _ => simpa [arrReps] using h
-        | none, _ => simpa [arrReps] using h
+    by_cases hne : allow = some 0
+    · subst hne; simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
+    · simp only [arrReps, hne, ite_false, Option.bind_eq_bind] at h
       cases hx : f x with
-      | none => simp [hx] at h'
+      | none => simp [hx] at h
       | some b =>
         cases b with
         | false =>
-          simp [hx] at h'
-          obtain ⟨rfl, rfl⟩ := h'
+          simp [hx] at h
+          obtain ⟨rfl, rfl⟩ := h
           exact .stop hne (hf _ _ hx)
         | true =>
-          simp only [hx, ite_true, Option.pure_def, Option.bind_eq_bind, Option.bind_some] at h'
+          simp only [hx, Option.bind_some, ite_true] at h
           cases hr : arrReps f (Occ.dec allow) xs with
-          | none => simp [hr] at h'
+          | none => simp [hr] at h
           | some p =>
             obtain ⟨k', r'⟩ := p
-            simp [hr] at h'
-            obtain ⟨rfl, rfl⟩ := h'
+            simp [hr] at h
+            obtain ⟨rfl, rfl⟩ := h
             exact .step hne (hf _ _ hx) (ih hr)
-    match allow with
-    | some 0 => simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
-    | some (n + 1) => exact step (by simp)
-    | none => exact step (by simp)
 
 theorem mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :

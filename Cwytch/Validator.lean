@@ -23,9 +23,9 @@ namespace Cwytch
 /-- Greedily, how many items from the start of `xs` satisfy `f` (at most
 `allow`), and what is left. `none` if `f` runs out of fuel. -/
 def arrReps (f : CBOR → Option Bool) : Option Nat → List CBOR → Option (Nat × List CBOR)
-  | some 0, xs => some (0, xs)
   | _, [] => some (0, [])
-  | allow, x :: xs => do
+  | allow, x :: xs =>
+    if allow = some 0 then some (0, x :: xs) else do
     if ← f x then
       let (k, r) ← arrReps f (Occ.dec allow) xs
       return (k + 1, r)

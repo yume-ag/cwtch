@@ -6,6 +6,7 @@ import Cwytch.Ast
 import Cwytch.Semantics
 import Cwytch.Validator
 import Cwytch.Soundness
+import Cwytch.Completeness
 import Cwytch.Surface
 import Cwytch.Parse
 import Cwytch.Format
