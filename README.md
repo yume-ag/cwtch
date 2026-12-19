@@ -39,6 +39,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
 | `Cwytch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwytch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
+| `Cwytch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
 | `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
 | `Cwytch/Format.lean` | A printer from that tree back to CDDL text |
@@ -56,6 +57,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `CwytchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
 | `CwytchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
 | `CwytchTest/Peg.lean` | Greedy repetition, ordered choice, map picks and cuts, with RFC 8610's examples |
+| `CwytchTest/Explain.lean` | Annotations and explanations for each kind of failure |
 
 See `docs/adr/` for the reasoning behind the larger decisions.
 
@@ -129,7 +131,7 @@ lake build cwytch          # builds .lake/build/bin/cwytch
 cwytch check    SCHEMA...   # report every problem in a schema
 cwytch format   SCHEMA...   # print a schema in a standard layout
 cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
-cwytch validate [--rule NAME] [--hex] --cbor DATA SCHEMA...
+cwytch validate [--rule NAME] [--hex] [--annotate] --cbor DATA SCHEMA...
 ```
 
 `validate` checks binary CBOR (or hex, with `--hex`; `-` reads standard
@@ -137,6 +139,29 @@ input) against a rule, by default the first. It needs only the rules that
 rule uses, so it works even if other parts of the schema aren't supported.
 Exit status is 0 for success, 1 for errors in a schema or invalid data, and 2
 for input that couldn't be read. `cwytch --help` has the details.
+
+When data doesn't match, `validate` says where and why, and shows the data
+annotated with the rules and types its parts were matched against, pruned to
+the parts that failed (`✓` matched, `✗` failed, `·` not checked):
+
+```
+invalid: tx.cbor does not match transaction
+  at $[0][0][0][0]: expected 32 bytes, found 31
+
+✗ $ […] (4 items) : transaction = [transaction_body, transaction_witness_set, …
+  ✗ [0] {…} (3 entries) : transaction_body = {0: set<transaction_input>, …  ← the value for key 0 must be …
+    ✗ [0] […] (1 item) : 0 => set = #6.258([* transaction_input]) / [* transaction_input]  ← …
+      ✗ [0] […] (2 items) : transaction_input = [transaction_id: $hash32, index: uint]  ← …
+        ✗ [0] h'00000000…' (31 bytes) : $hash32 = bstr .size 32  ← expected 32 bytes, found 31
+        · … 1 not checked
+    · … 2 not checked
+  · … 3 not checked
+```
+
+`--annotate` shows all of the data, whether it matches or not. Each part's
+`✓` or `✗` is the validator's own outcome for it, and an explanation comes
+exactly when data is rejected (`explain_eq_none`); the reasons given are best
+effort.
 
 `format` keeps comments before and after each rule and each group entry, and
 moves comments from anywhere else (inside a type choice, say) to the nearest
@@ -198,7 +223,6 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 * Generic arguments that are groups, and generic parameters as range bounds.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
 * Map keys aren't checked for uniqueness.
-* Explanations: `validate` says whether data is valid, not why not.
 
 ## Possible next steps
 
