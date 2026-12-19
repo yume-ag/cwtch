@@ -127,11 +127,12 @@ theorem sound (S : Schema) : ∀ fuel,
       | size t lo hi =>
         simp only [checkTy, Bool.and_eq_true] at h
         exact checkPrim_sound h.1 (ihT _ _ h.2)
-      | ref n =>
+      | ref n args =>
         simp only [checkTy] at h
         split at h
         · exact .ref ‹_› (ihT _ _ h)
         · simp at h
+      | param i => simp [checkTy] at h
       | alt a b =>
         simp only [checkTy, Bool.or_eq_true] at h
         rcases h with h | h
@@ -169,7 +170,7 @@ theorem sound (S : Schema) : ∀ fuel,
         rcases h with h | h
         · exact .altL (ihA _ _ _ h)
         · exact .altR (ihA _ _ _ h)
-      | ref n =>
+      | ref n args =>
         simp only [arrG] at h
         split at h
         · exact .ref ‹_› (ihA _ _ _ h)
@@ -205,7 +206,7 @@ theorem sound (S : Schema) : ∀ fuel,
         rcases h with h | h
         · exact .altL (ihM _ _ _ h)
         · exact .altR (ihM _ _ _ h)
-      | ref n =>
+      | ref n args =>
         simp only [mapG] at h
         split at h
         · exact .ref ‹_› (ihM _ _ _ h)

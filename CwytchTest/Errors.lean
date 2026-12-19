@@ -30,3 +30,43 @@ cddl ctl where
 cddl bad_bound where
   x = 0..top
   top = uint
+
+/-! ## Generics and imports -/
+
+cddl Helpers where
+  pair<a, b> = [a, b]
+  hash32 = bytes .size 32
+
+/-- error: Helpers.pair takes 2 argument(s), but is given 1 -/
+#guard_msgs in
+cddl arity where
+  x = Helpers.pair<uint>
+
+/-- error: hash32 is not generic, but is given 1 argument(s) -/
+#guard_msgs in
+open Helpers in
+cddl not_generic where
+  x = hash32<uint>
+
+/-- error: a is not generic -/
+#guard_msgs in
+cddl param_args where
+  f<a> = [a<uint>]
+
+/-- error: unknown rule pair -/
+#guard_msgs in
+cddl not_opened where
+  x = pair<uint, uint>
+
+cddl Other where
+  hash32 = bytes .size 28
+
+/-- error: two different rules are both called hash32 in CDDL: Helpers.hash32 and Other.hash32 -/
+#guard_msgs in
+cddl clash where
+  x = [Helpers.hash32, Other.hash32]
+
+-- A generic rule keeps its parameter in the AST.
+#guard match Helpers.pair.rule with
+  | .type 2 (.array (.seq (.entry _ none (.param 0)) (.entry _ none (.param 1)))) => true
+  | _ => false
