@@ -214,13 +214,16 @@ structure ArrView where
   consumed : Nat := 0
   /-- Why the group failed, if it did. -/
   err : Option String := none
+  /-- When `err` is that one item doesn't match an entry: its index, and what
+  the entry wanted. -/
+  wanted : Option (Nat × String) := none
   /-- Repetitions that stopped at an item that doesn't match them. A leftover
   item is explained by them. -/
   stops : List Stop := []
   deriving Inhabited
 
 def ArrView.append (a b : ArrView) : ArrView :=
-  { items := a.items ++ b.items, consumed := a.consumed + b.consumed, err := b.err,
+  { items := a.items ++ b.items, consumed := a.consumed + b.consumed, err := b.err, wanted := b.wanted,
     stops := a.stops ++ b.stops }
 
 /-- A member a pick looked at: where it is among the members it picked from,
@@ -382,7 +385,8 @@ partial def ArrMatch.view {S : Schema} {g : Group} {xs : List CBOR} {o : Option 
     -- Neither matched: show the one that got further.
     let ra := d1.view offset
     let r := if ra.items.length ≥ rb.items.length then ra else rb
-    { r with err := some s!"none of the choices match at item {offset}; {r.err.getD ""}" }
+    let msg := s!"none of the choices match at item {offset}; {r.err.getD ""}"
+    { r with err := some msg, wanted := none }
   | .ref n _, .refNone _ => { err := some s!"there is no group rule {n}" }
   | _, .ref _ d' => d'.view offset
   | .rep occ g', .rep dg => dg.view occ g' 0 offset {}
@@ -408,7 +412,9 @@ partial def entryView {S : Schema} {t : Ty} {xs : List CBOR} {k : Nat} {rest : L
     | none => []
   if occ.lo ≤ taken.length then { items, consumed := taken.length, stops }
   else match stopAnnot with
-    | some a => { items := items ++ [a], consumed := taken.length, err := some s!"item {at_} should be {what}" }
+    | some a =>
+      { items := items ++ [a], consumed := taken.length, wanted := some (at_, what),
+        err := some s!"item {at_} should be {what}" }
     | none =>
       { items, consumed := taken.length,
         err := some s!"the array ends after {plural at_ "item"}, but expected {occ.lo - taken.length} more {what}" }
@@ -423,9 +429,10 @@ partial def ArrGReps.view {S : Schema} {g : Group} {lo : Nat} {allow : Option Na
     let rr := dg.view offset
     -- Enough repetitions: the attempt that failed is why the repetition stopped here.
     if occ.lo ≤ k then
-      let why := match rr.err with
-        | some e => s!"as {e}"
-        | none => "as it doesn't match from here"
+      let why := match rr.wanted, rr.err with
+        | some (i, what), _ => if i == offset then s!"as this should be {what}" else s!"as item {i} should be {what}"
+        | none, some e => s!"as {e}"
+        | none, none => "as it doesn't match from here"
       { acc with stops := acc.stops ++
           [{ at_ := offset, item := rr.items.find? (·.label == s!"[{offset}]"),
              msg := s!"left over: a repetition of ({g'.describe}) stopped here, {why}" }] }

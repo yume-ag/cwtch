@@ -70,6 +70,9 @@ def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := 
 -- A repeated group that stopped: its failed attempt says why the rest is left over.
 #guard first "pairs" (.array [1, "x", 2, .null]) ==
   "$[2]: left over: a repetition of (uint, tstr) stopped here, as item 3 should be tstr"
+-- 'this' when the attempt failed on the leftover item itself.
+#guard first "pairs" (.array [1, "x", "y"]) ==
+  "$[2]: left over: a repetition of (uint, tstr) stopped here, as this should be uint"
 
 -- A rule that refers to itself without end.
 #guard (first "loop" 1).startsWith "$: out of fuel"
