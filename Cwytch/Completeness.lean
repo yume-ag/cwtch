@@ -638,7 +638,8 @@ end
 /-- Valid data is accepted, given enough fuel. -/
 theorem validate_complete {S : Schema} {v : CBOR} (h : Valid S v) :
     ∃ fuel, validate S v fuel = true := by
-  obtain ⟨n, hn⟩ := matches_complete h
+  obtain ⟨d⟩ := h
+  obtain ⟨n, hn⟩ := matches_complete d
   exact ⟨n, by simp [validate, hn]⟩
 
 /-- The validator decides the semantics. -/

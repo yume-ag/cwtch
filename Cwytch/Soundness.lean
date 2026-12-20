@@ -4,13 +4,17 @@ import Cwytch.Validator
 # The validator is sound
 
 Every outcome the validator computes is the one the semantics gives:
-`checkTy S fuel t v = some b → Matches S t v b`, and likewise for groups. In
-particular `validate S v fuel = true → Valid S v`, for any fuel.
+`sound` turns `checkTy S fuel t v = some b` into a derivation of
+`Matches S t v b`, and likewise for groups. In particular
+`validate S v fuel = true → Valid S v`, for any fuel.
+
+The derivations are built with `induction`, which the compiler can't run, so
+for now these are `noncomputable`.
 -/
 
 namespace Cwytch
 
-theorem arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
+noncomputable def arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
     (hf : ∀ x b, f x = some b → Matches S t x b) :
     ∀ {xs allow k r}, arrReps f allow xs = some (k, r) → ArrReps S t allow xs k r := by
   intro xs
@@ -25,17 +29,26 @@ theorem arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
     intro allow k r h
     by_cases hne : allow = some 0
     · subst hne; simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
-    · simp only [arrReps, hne, ite_false, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-      obtain ⟨b, hx, h⟩ := h
-      cases b with
-      | false => simp at h; obtain ⟨rfl, rfl⟩ := h; exact .stop hne (hf _ _ hx)
-      | true =>
-        simp only [ite_true, Option.bind_eq_some_iff] at h
-        obtain ⟨⟨k', r'⟩, hr, h⟩ := h
-        simp at h; obtain ⟨rfl, rfl⟩ := h
-        exact .step hne (hf _ _ hx) (ih hr)
+    · simp only [arrReps, hne, ite_false, Option.bind_eq_bind] at h
+      cases hx : f x with
+      | none => simp [hx] at h
+      | some b =>
+        cases b with
+        | false =>
+          simp [hx] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact .stop hne (hf _ _ hx)
+        | true =>
+          simp only [hx, Option.bind_some, ite_true] at h
+          cases hr : arrReps f (Occ.dec allow) xs with
+          | none => simp [hr] at h
+          | some p =>
+            obtain ⟨k', r'⟩ := p
+            simp [hr] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact .step hne (hf _ _ hx) (ih hr)
 
-theorem mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
+noncomputable def mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
     ∀ {kvs r}, mapPick fk fv cut kvs = some r → MapPick S k v cut kvs r := by
   intro kvs
@@ -44,30 +57,37 @@ theorem mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cu
   | cons p kvs ih =>
     obtain ⟨a, b⟩ := p
     intro r h
-    simp only [mapPick, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨kb, hka, h⟩ := h
-    -- Passing over the member: the rest of the pick comes from the other members.
-    have skip : ∀ {c}, (do let r ← mapPick fk fv c kvs; pure (r.cons (a, b))) = some r →
-        ∃ r', mapPick fk fv c kvs = some r' ∧ r = r'.cons (a, b) := fun h => by
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-      obtain ⟨r', hr, h⟩ := h; exact ⟨r', hr, by simp at h; exact h.symm⟩
-    cases kb with
-    | false =>
-      obtain ⟨r', hr, rfl⟩ := skip (by simpa using h)
-      exact .skipKey (hk _ _ hka) (ih hr)
-    | true =>
-      simp only [ite_true, Option.bind_eq_some_iff] at h
-      obtain ⟨vb, hvb, h⟩ := h
-      cases vb with
-      | true => simp at h; subst h; exact .hit (hk _ _ hka) (hv _ _ hvb)
+    simp only [mapPick] at h
+    cases hka : fk a with
+    | none => simp [hka] at h
+    | some kb =>
+      cases kb with
       | false =>
-        cases cut with
-        | true => simp at h; subst h; exact .cut (hk _ _ hka) (hv _ _ hvb)
-        | false =>
-          obtain ⟨r', hr, rfl⟩ := skip (by simpa using h)
-          exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr)
+        simp only [hka, Option.bind_eq_bind, Option.bind_some, Bool.false_eq_true, ite_false] at h
+        cases hr : mapPick fk fv cut kvs with
+        | none => simp [hr] at h
+        | some r' =>
+          simp [hr] at h; subst h
+          exact .skipKey (hk _ _ hka) (ih hr)
+      | true =>
+        simp only [hka, Option.bind_eq_bind, Option.bind_some, ite_true] at h
+        cases hvb : fv b with
+        | none => simp [hvb] at h
+        | some vb =>
+          cases vb with
+          | true => simp [hvb] at h; subst h; exact .hit (hk _ _ hka) (hv _ _ hvb)
+          | false =>
+            cases cut with
+            | true => simp [hvb] at h; subst h; exact .cut (hk _ _ hka) (hv _ _ hvb)
+            | false =>
+              simp only [hvb, Option.bind_some, Bool.false_eq_true, ite_false] at h
+              cases hr : mapPick fk fv false kvs with
+              | none => simp [hr] at h
+              | some r' =>
+                simp [hr] at h; subst h
+                exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr)
 
-theorem mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
+noncomputable def mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
     ∀ {budget allow kvs r}, mapReps fk fv cut budget allow kvs = some r → MapReps S k v cut allow kvs r := by
   intro budget
@@ -94,7 +114,7 @@ theorem mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cu
             simp [hr] at h'; subst h'
             exact .step hne hpick (ih hr)
 
-theorem allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Bool}
+noncomputable def allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Bool}
     (hf : ∀ x b, f x = some b → Matches S ctl x b) :
     ∀ {ns r}, allBits f ns = some r → BitsOk S ctl ns r := by
   intro ns
@@ -110,7 +130,7 @@ theorem allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Bool}
       | true => simp only [hn, Option.bind_some, ite_true] at h; exact .ok (hf _ _ hn) (ih h)
       | false => simp [hn] at h; subst h; exact .bad (hf _ _ hn)
 
-theorem arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Option (Option (List CBOR))}
+noncomputable def arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Option (Option (List CBOR))}
     (hf : ∀ xs r, f xs = some r → ArrMatch S g xs r) :
     ∀ {budget lo allow xs r}, arrGReps f budget lo allow xs = some r → ArrGReps S g lo allow xs r := by
   intro budget
@@ -132,7 +152,7 @@ theorem arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Option (Optio
           · simp only [hl, ite_true] at h; exact .step hne (hf _ _ hx) hl (ih h)
           · simp [hl] at h; subst h; exact .empty hne (hf _ _ hx) (by omega)
 
-theorem mapGReps_sound {S : Schema} {g : Group} {f : List (CBOR × CBOR) → Option MapOut}
+noncomputable def mapGReps_sound {S : Schema} {g : Group} {f : List (CBOR × CBOR) → Option MapOut}
     (hf : ∀ kvs r, f kvs = some r → MapMatch S g kvs r) :
     ∀ {budget lo allow kvs r}, mapGReps f budget lo allow kvs = some r → MapGReps S g lo allow kvs r := by
   intro budget
@@ -155,9 +175,9 @@ theorem mapGReps_sound {S : Schema} {g : Group} {f : List (CBOR × CBOR) → Opt
           · simp only [hl, ite_true] at h; exact .step hne (hf _ _ hx) hl (ih h)
           · simp [hl] at h; subst h; exact .empty hne (hf _ _ hx) (by omega)
 
-theorem sound (S : Schema) : ∀ fuel,
-    (∀ t v b, checkTy S fuel t v = some b → Matches S t v b) ∧
-    (∀ g xs r, arrG S fuel g xs = some r → ArrMatch S g xs r) ∧
+noncomputable def sound (S : Schema) : ∀ fuel,
+    (∀ t v b, checkTy S fuel t v = some b → Matches S t v b) ×
+    (∀ g xs r, arrG S fuel g xs = some r → ArrMatch S g xs r) ×
     (∀ g kvs r, mapG S fuel g kvs = some r → MapMatch S g kvs r) := by
   intro fuel
   induction fuel with
@@ -323,6 +343,6 @@ theorem sound (S : Schema) : ∀ fuel,
 theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fuel = true) :
     Valid S v := by
   simp only [validate, beq_iff_eq] at h
-  exact (sound S fuel).1 _ _ _ h
+  exact ⟨(sound S fuel).1 _ _ _ h⟩
 
 end Cwytch

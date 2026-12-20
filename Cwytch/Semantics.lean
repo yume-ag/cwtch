@@ -38,7 +38,14 @@ What a byte string under `.cbor` or `.cborseq` holds is defined by the decoder
 (`CBOR.decodeContent`). `Cwytch.CBOR.RoundTrip` proves the decoder reads back
 what the encoder writes.
 
-Simplification against RFC 8610: map keys are not required to be distinct.
+A map whose keys aren't distinct as data items (RFC 8949 §5.6) matches no map
+type.
+
+The judgements are data (in `Type`), not propositions: a derivation records
+why matching gave its outcome, and failures have derivations as much as
+successes do. `Cwytch.Soundness` builds one from the validator's result, and
+explanations render them (ADR 0009). Where only the fact matters, it is
+`Nonempty`, as in `Valid`.
 -/
 
 namespace Cwytch
@@ -221,7 +228,7 @@ def repsOut (o : Occ) : Option (Nat × List (CBOR × CBOR)) → MapOut
   | some (n, rest) => if o.lo ≤ n then .ok rest else .fail
 
 mutual
-inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
+inductive Matches (S : Schema) : Ty → CBOR → Bool → Type
   | prim : t.isPrim = true → Matches S t v (primMatch t v)
   /-- What a `.cbor` byte string holds is what the decoder reads from it. -/
   | cbor : CBOR.decodeContent seq b = some w → Matches S inner w r →
@@ -249,21 +256,21 @@ inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
   | bits : setBits v = some ns → BitsOk S ctl ns r → Matches S (.bitsOf ctl) v r
 
 /-- `BitsOk S ctl ns r`: whether each of the bit numbers `ns` matches `ctl`. -/
-inductive BitsOk (S : Schema) : Ty → List Nat → Bool → Prop
+inductive BitsOk (S : Schema) : Ty → List Nat → Bool → Type
   | nil : BitsOk S ctl [] true
   | ok : Matches S ctl (.uint n) true → BitsOk S ctl ns r → BitsOk S ctl (n :: ns) r
   | bad : Matches S ctl (.uint n) false → BitsOk S ctl (n :: ns) false
 
 /-- `ArrReps S t allow xs k rest`: greedily, the first `k` items of `xs` match
 `t` (at most `allow` of them), leaving `rest`. -/
-inductive ArrReps (S : Schema) : Ty → Option Nat → List CBOR → Nat → List CBOR → Prop
+inductive ArrReps (S : Schema) : Ty → Option Nat → List CBOR → Nat → List CBOR → Type
   | full : ArrReps S t (some 0) xs 0 xs
   | nil : allow ≠ some 0 → ArrReps S t allow [] 0 []
   | stop : allow ≠ some 0 → Matches S t x false → ArrReps S t allow (x :: xs) 0 (x :: xs)
   | step : allow ≠ some 0 → Matches S t x true → ArrReps S t (Occ.dec allow) xs k rest →
       ArrReps S t allow (x :: xs) (k + 1) rest
 
-inductive ArrMatch (S : Schema) : Group → List CBOR → Option (List CBOR) → Prop
+inductive ArrMatch (S : Schema) : Group → List CBOR → Option (List CBOR) → Type
   | empty : ArrMatch S .empty xs (some xs)
   | entry : ArrReps S t o.hi xs k rest →
       ArrMatch S (.entry o l t) xs (if o.lo ≤ k then some rest else none)
@@ -280,7 +287,7 @@ inductive ArrMatch (S : Schema) : Group → List CBOR → Option (List CBOR) →
 /-- `ArrGReps S g lo allow xs r`: greedily, `g` repeated at most `allow` times
 from the start of `xs`, needing `lo` more. A match that consumes nothing ends
 the repetition: matching again would give the same, so `lo` can be met. -/
-inductive ArrGReps (S : Schema) : Group → Nat → Option Nat → List CBOR → Option (List CBOR) → Prop
+inductive ArrGReps (S : Schema) : Group → Nat → Option Nat → List CBOR → Option (List CBOR) → Type
   | full : ArrGReps S g lo (some 0) xs (if lo = 0 then some xs else none)
   | stop : allow ≠ some 0 → ArrMatch S g xs none →
       ArrGReps S g lo allow xs (if lo = 0 then some xs else none)
@@ -292,7 +299,7 @@ inductive ArrGReps (S : Schema) : Group → Nat → Option Nat → List CBOR →
 /-- `MapPick S k v cut kvs r`: picking a member for the entry `k => v` out of
 `kvs`. The key of each member is looked at first, and its value only if the
 key matches. -/
-inductive MapPick (S : Schema) : Ty → Ty → Bool → List (CBOR × CBOR) → PickOut → Prop
+inductive MapPick (S : Schema) : Ty → Ty → Bool → List (CBOR × CBOR) → PickOut → Type
   | nil : MapPick S k v cut [] .none
   | hit : Matches S k a true → Matches S v b true → MapPick S k v cut ((a, b) :: kvs) (.found kvs)
   | cut : Matches S k a true → Matches S v b false → MapPick S k v true ((a, b) :: kvs) .cut
@@ -304,7 +311,7 @@ inductive MapPick (S : Schema) : Ty → Ty → Bool → List (CBOR × CBOR) → 
 /-- `MapReps S k v cut allow kvs r`: greedily picking members for `k => v`, at
 most `allow` of them: `some (n, rest)` after `n` picks, or `none` on a cut. -/
 inductive MapReps (S : Schema) :
-    Ty → Ty → Bool → Option Nat → List (CBOR × CBOR) → Option (Nat × List (CBOR × CBOR)) → Prop
+    Ty → Ty → Bool → Option Nat → List (CBOR × CBOR) → Option (Nat × List (CBOR × CBOR)) → Type
   | full : MapReps S k v cut (some 0) kvs (some (0, kvs))
   | stop : allow ≠ some 0 → MapPick S k v cut kvs .none → MapReps S k v cut allow kvs (some (0, kvs))
   | cut : allow ≠ some 0 → MapPick S k v cut kvs .cut → MapReps S k v cut allow kvs none
@@ -312,7 +319,7 @@ inductive MapReps (S : Schema) :
       MapReps S k v cut (Occ.dec allow) kvs' r →
       MapReps S k v cut allow kvs (r.map fun (n, rest) => (n + 1, rest))
 
-inductive MapMatch (S : Schema) : Group → List (CBOR × CBOR) → MapOut → Prop
+inductive MapMatch (S : Schema) : Group → List (CBOR × CBOR) → MapOut → Type
   | empty : MapMatch S .empty kvs (.ok kvs)
   /-- `label: t` is the key `"label"`, with a cut. -/
   | entry : MapReps S (.textLit l) t true o.hi kvs r → MapMatch S (.entry o (some l) t) kvs (repsOut o r)
@@ -330,7 +337,7 @@ inductive MapMatch (S : Schema) : Group → List (CBOR × CBOR) → MapOut → P
 
 /-- `MapGReps S g lo allow kvs r`: as `ArrGReps`, for the members of a map; a
 cut inside `g` fails the whole map. -/
-inductive MapGReps (S : Schema) : Group → Nat → Option Nat → List (CBOR × CBOR) → MapOut → Prop
+inductive MapGReps (S : Schema) : Group → Nat → Option Nat → List (CBOR × CBOR) → MapOut → Type
   | full : MapGReps S g lo (some 0) kvs (if lo = 0 then .ok kvs else .fail)
   | stop : allow ≠ some 0 → MapMatch S g kvs .fail →
       MapGReps S g lo allow kvs (if lo = 0 then .ok kvs else .fail)
@@ -342,6 +349,6 @@ inductive MapGReps (S : Schema) : Group → Nat → Option Nat → List (CBOR ×
 end
 
 /-- `v` is valid for the schema: it matches the root rule. -/
-def Valid (S : Schema) (v : CBOR) : Prop := Matches S (.ref S.root []) v true
+def Valid (S : Schema) (v : CBOR) : Prop := Nonempty (Matches S (.ref S.root []) v true)
 
 end Cwytch
