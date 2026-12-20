@@ -116,3 +116,32 @@ cddl Ctl where
 #guard (explain { Ctl with root := "small" } 10).bind (·.firstFailure) == some ("$", "expected 0..9")
 
 end ExplainTest
+
+namespace ExplainTest
+
+/-! ## Float literals (ADR 0005)
+
+A literal stands for the nearest double. When the data is the literal rounded
+to a narrower width instead, the explanation says so. -/
+
+cddl Reading where
+  reading = {gain: 1.1, ? limit: 0.0 .. 2.5}
+
+def gain (v : CBOR) : CBOR := .map [("gain", v)]
+
+/-- The first failure for `v` against `Reading`. -/
+def firstR (v : CBOR) : String :=
+  match explain Reading v with
+  | none => "valid"
+  | some a => match a.firstFailure with
+    | some (p, m) => s!"{p}: {m}"
+    | none => "no failure found"
+
+#guard firstR (gain (.float .double 0x3ff199999999999a)) == "valid"
+#guard firstR (gain (.float .single 0x3f8ccccd)) ==
+  "$[\"gain\"]: expected 1.1: this is the float32 nearest to it, but a literal stands for the nearest double, which is a different number"
+#guard firstR (gain (.float .double 0x3ff8000000000000)) == "$[\"gain\"]: expected 1.1"
+#guard firstR (.map [("gain", .float .double 0x3ff199999999999a), ("limit", .float .half 0x4200)]) ==
+  "$[\"limit\"]: expected 0.0..2.5"
+
+end ExplainTest

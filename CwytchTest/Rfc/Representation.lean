@@ -157,16 +157,15 @@ single-encoded `1.0` too; the integer `1` matches none. `#7.25` also holds
 `Infinity` and `NaN`, asserted here only for membership, never for equality
 or order.-/
 
--- Known gap: Floats are sets of values, not encoding widths
-#xfail checkEncoded "a = #7.25" "f93c00" matches .ok true
-#xfail checkEncoded "a = #7.25" "fa3f800000" matches .ok true
-#xfail checkEncoded "a = #7.26" "f93c00" matches .ok true
-#xfail checkEncoded "a = #7.26" "fa3f800000" matches .ok true
-#xfail checkEncoded "a = #7.27" "fb3ff0000000000000" matches .ok true
-#xfail checkEncoded "a = #7.27" "f93c00" matches .ok true
-#xfail checkEncoded "a = #7.27" "fa3f800000" matches .ok true
-#xfail checkEncoded "a = #7.25" "f97c00" matches .ok true
-#xfail checkEncoded "a = #7.25" "f97e00" matches .ok true
-#xfail checkEncoded "a = #7.25" "01" matches .ok false
+#guard checkEncoded "a = #7.25" "f93c00" matches .ok true
+#guard checkEncoded "a = #7.25" "fa3f800000" matches .ok true
+#guard checkEncoded "a = #7.26" "f93c00" matches .ok true
+#guard checkEncoded "a = #7.26" "fa3f800000" matches .ok true
+#guard checkEncoded "a = #7.27" "fb3ff0000000000000" matches .ok true
+#guard checkEncoded "a = #7.27" "f93c00" matches .ok true
+#guard checkEncoded "a = #7.27" "fa3f800000" matches .ok true
+#guard checkEncoded "a = #7.25" "f97c00" matches .ok true
+#guard checkEncoded "a = #7.25" "f97e00" matches .ok true
+#guard checkEncoded "a = #7.25" "01" matches .ok false
 
 end Rfc.Representation

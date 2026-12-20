@@ -102,9 +102,11 @@ inductive Ty where
   /-- A number (integer or float) compared, by value, with `n`: what `.lt n`
   and friends add to a type. NaN satisfies only `.ne`. -/
   | cmp (op : CmpOp) (n : Num)
-  /-- A float encoded with width `w` (`float16`, `float32`, `float64`). -/
+  /-- A float whose value a float of width `w` can hold exactly, however it was
+  encoded (`float16`, `float32`, `float64`; RFC 8610 §2.2.3). -/
   | floatW (w : FloatWidth)
-  /-- A float whose value is `n`: a float literal such as `1.5`. -/
+  /-- A float whose value is `n`: a float literal such as `1.5`, as the double
+  nearest to it (ADR 0005). -/
   | floatLit (n : Num)
   /-- A float in `lo .. hi`, or `lo ... hi` (not `inclusive`). -/
   | rangeF (lo hi : Num) (inclusive : Bool)

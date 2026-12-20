@@ -150,34 +150,20 @@ constraint. -/
 #guard check "a = float64" 1 matches .ok false
 #guard checkEncoded "a = float16" "fa3dcccccd" matches .ok false
 #guard checkEncoded "a = float32" "fa3dcccccd" matches .ok true
--- `float64` here matches only double-width encodings,
--- not the whole `#7.27` value set (RFC 8610 §2.2.3).
--- Known gap: Floats are sets of values, not encoding widths
-#xfail checkEncoded "a = float64" "fa3dcccccd" matches .ok true
+#guard checkEncoded "a = float64" "fa3dcccccd" matches .ok true
 #guard checkEncoded "a = float16" "fb3f9999999999999a" matches .ok false
 #guard checkEncoded "a = float32" "fb3f9999999999999a" matches .ok false
 #guard checkEncoded "a = float64" "fb3f9999999999999a" matches .ok true
--- 1.0 is half-representable whatever width encodes it,
--- but `float16` here matches only half-width encodings.
--- Known gap: Floats are sets of values, not encoding widths
-#xfail checkEncoded "a = float16" "fa3f800000" matches .ok true
--- 1.0 is single-representable whatever width encodes it,
--- but `float32` here matches only single-width encodings.
-#xfail checkEncoded "a = float32" "f93c00" matches .ok true
+#guard checkEncoded "a = float16" "fa3f800000" matches .ok true
+#guard checkEncoded "a = float32" "f93c00" matches .ok true
 #guard checkEncoded "a = float16-32" "f93c00" matches .ok true
 #guard checkEncoded "a = float16-32" "fa3f800000" matches .ok true
--- 1.0 is in the half/single value union whatever width
--- encodes it, but `float16-32` here matches only half- or single-width.
--- Known gap: Floats are sets of values, not encoding widths
-#xfail checkEncoded "a = float16-32" "fb3ff0000000000000" matches .ok true
+#guard checkEncoded "a = float16-32" "fb3ff0000000000000" matches .ok true
 #guard checkEncoded "a = float16-32" "fb3f9999999999999a" matches .ok false
 #guard check "a = float16-32" 1 matches .ok false
 #guard checkEncoded "a = float32-64" "fa3f800000" matches .ok true
 #guard checkEncoded "a = float32-64" "fb3ff0000000000000" matches .ok true
--- 1.0 is in the single/double value union whatever width
--- encodes it, but `float32-64` here matches only single- or double-width.
--- Known gap: Floats are sets of values, not encoding widths
-#xfail checkEncoded "a = float32-64" "f93c00" matches .ok true
+#guard checkEncoded "a = float32-64" "f93c00" matches .ok true
 #guard check "a = float32-64" 1 matches .ok false
 #guard checkEncoded "a = float" "f93c00" matches .ok true
 #guard checkEncoded "a = float" "fa3dcccccd" matches .ok true

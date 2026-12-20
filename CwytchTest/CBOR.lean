@@ -85,7 +85,7 @@ namespace CBORTest
 /-! ## Floats, from RFC 8949 Appendix A
 
 Floats keep their width and bit pattern; diagnostic notation gives their
-exact value and the width (`_1` half, `_2` single, `_3` double). -/
+value (as RFC 8949 Appendix A writes it) and the width (`_1` half, `_2` single, `_3` double). -/
 
 def diagOf (h : String) : Option String :=
   (decode ⟨((Resolve.decodeHex h).getD []).toArray⟩).toOption.map toDiag
@@ -96,12 +96,18 @@ def diagOf (h : String) : Option String :=
 #guard diagOf "f93e00" == some "1.5_1"
 #guard diagOf "f97bff" == some "65504.0_1"
 #guard diagOf "fa47c35000" == some "100000.0_2"
-#guard diagOf "f90001" == some "0.000000059604644775390625_1"
+#guard diagOf "f90001" == some "5.960464477539063e-8_1"
+#guard diagOf "f90400" == some "0.00006103515625_1"
+#guard diagOf "fa7f7fffff" == some "3.4028234663852886e+38_2"
+#guard diagOf "fb7e37e43c8800759c" == some "1.0e+300_3"
 #guard diagOf "f9c400" == some "-4.0_1"
 #guard diagOf "f97c00" == some "Infinity_1"
 #guard diagOf "f9fc00" == some "-Infinity_1"
--- The double nearest 1.1, exactly.
-#guard diagOf "fb3ff199999999999a" == some "1.100000000000000088817841970012523233890533447265625_3"
+-- Values print as the shortest decimal that rounds back to them as a double: the
+-- double nearest 1.1 is `1.1`, the single nearest 1.1 is not.
+#guard diagOf "fb3ff199999999999a" == some "1.1_3"
+#guard diagOf "fa3f8ccccd" == some "1.100000023841858_2"
+#guard diagOf "f93c66" == some "1.099609375_1"
 -- Encoding writes the same bytes back.
 #guard enc (.float .half 0x3e00) "f93e00"
 #guard enc (.float .double 0x3ff199999999999a) "fb3ff199999999999a"

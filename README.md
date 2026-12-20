@@ -71,6 +71,9 @@ See `docs/adr/` for the reasoning behind the larger decisions.
   arrays, maps, `#6.n(t)` tags, choices from groups (`&`), and the control
   operators `.size`, `.bits`, `.regexp`, `.cbor`, `.cborseq`, `.and`,
   `.within`, `.lt`, `.le`, `.gt`, `.ge`, `.eq`, `.ne` and `.default`.
+* Floats: `float16` … `float64` (`#7.25` … `#7.27`) are the values a float of
+  that width can hold, however they are encoded; a float literal stands for
+  the double nearest to it, and numbers are compared exactly (ADR 0005).
 * Groups: sequences, `//`, `?`, `*`, `+`, `n*m` (on entries and on groups),
   bareword and literal keys, `=>`, cuts (`^ =>`, and the cut of `:` keys),
   unwrapping (`~`), and references to group rules.
@@ -221,9 +224,9 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 ## Not yet
 
 * The gaps the conformance tests in `CwytchTest/Rfc/` mark as `#xfail`, each
-  labelled with the task that fixes it: floats as sets of values, `.eq` on
-  arrays, maps and tags, representation types such as `#0.24`, undefined
-  sockets, `~` on tags, and stricter lexical rules, among others.
+  labelled with the task that fixes it: `.eq` on arrays, maps and tags,
+  representation types such as `#0.24`, undefined sockets, `~` on tags, and
+  stricter lexical rules, among others.
 * `.regexp` with Unicode categories (`\p{…}`), XML name characters (`\i`,
   `\c`) or class subtraction; `\d` and `\w` are ASCII approximations.
 * `~` and `&` on rules from other `cddl` blocks or modules, and group

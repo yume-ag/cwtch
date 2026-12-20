@@ -201,7 +201,8 @@ def prelude (n : String) : Option Ty :=
   | "regexp" => some (.tag 35 .tstr)
   | "mime-message" => some (.tag 36 .tstr)
   | "cbor-any" => some (.tag 55799 .any)
-  -- Floats, by the width of their encoding (`#7.25`, `#7.26`, `#7.27`).
+  -- Floats: the values a float of that width can hold (`#7.25`, `#7.26`,
+  -- `#7.27`), however they are encoded (RFC 8610 §2.2.3).
   | "float16" => some (.floatW .half)
   | "float32" => some (.floatW .single)
   | "float64" => some (.floatW .double)
@@ -361,12 +362,19 @@ def intRule? (infos : Std.HashMap String Info) (extern : Std.HashMap String Exte
       let (m, []) ← t.asRef? | none
       intRule? infos extern fuel m.str
 
+/-- A float literal: the double nearest to it (ADR 0005). A literal beyond the
+range of doubles is an error, rather than an infinity. -/
+def floatLit (pos : Pos) (src : String) : M Num :=
+  match Num.parse src with
+  | none => err pos s!"{src} is not a number"
+  | some n => match n.roundTo .double with
+    | .num d => pure d
+    | _ => err pos s!"{src} is beyond the range of a double-precision float"
+
 def valueTy (pos : Pos) : Value → M Ty
   | .int i _ => pure (.intLit i)
   | .text s _ => pure (.textLit s)
-  | .float src => match Num.parse src with
-    | some n => pure (.floatLit n)
-    | none => err pos s!"{src} is not a number"
+  | .float src => return .floatLit (← floatLit pos src)
   | .bytes .utf8 src => pure (.bytesLit (decodeQuoted src))
   | .bytes .hex src => match decodeHex src with
     | some b => pure (.bytesLit b)
@@ -400,10 +408,8 @@ partial def ty1 : Type1 → M Ty
       | .ref n [] => return (← read).params.idxOf? n.str
       | _ => return none
     -- Float bounds make a range of floats.
-    let floatOf : Type2 → Option Num := fun
-      | .value (.float src) _ => Num.parse src
-      | _ => none
-    if let (some l, some h) := (floatOf lo, floatOf hi) then return .rangeF l h incl
+    if let (.value (.float l) lp, .value (.float h) hp) := (lo, hi) then
+      return .rangeF (← floatLit lp l) (← floatLit hp h) incl
     match ← paramOf lo, ← paramOf hi with
     | none, none =>
       let l ← bound lo
@@ -451,9 +457,7 @@ partial def ty1 : Type1 → M Ty
       let cmp : CmpOp := match op.str with
         | "lt" => .lt | "le" => .le | "gt" => .gt | _ => .ge
       let n ← match arg with
-        | .value (.float src) pos => match Num.parse src with
-          | some n => pure n
-          | none => err pos s!"{src} is not a number"
+        | .value (.float src) pos => floatLit pos src
         | _ => pure (Num.ofInt (← bound arg))
       return .and (← ty2 t) (.cmp cmp n)
     -- `.default` implies `.ne` (§3.8.6): the default value isn't sent.
@@ -540,6 +544,9 @@ partial def ty2 : Type2 → M Ty
   | .major 7 (some 20) _ => pure (.boolLit false)
   | .major 7 (some 21) _ => pure (.boolLit true)
   | .major 7 (some 22) _ => pure .null
+  | .major 7 (some 25) _ => pure (.floatW .half)
+  | .major 7 (some 26) _ => pure (.floatW .single)
+  | .major 7 (some 27) _ => pure (.floatW .double)
   | .major 7 (some 23) _ => pure .undefined
   | .major mt ai pos =>
     unsupported pos s!"the major type #{mt}{(ai.map (s!".{·}")).getD ""}"

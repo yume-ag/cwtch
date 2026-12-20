@@ -54,10 +54,10 @@ def Ty.isPrim : Ty → Bool
   | .cmp _ _ | .notLit _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
   | _ => false
 
-/-- Whether the float `w bits` is the literal `n`: the float of its width
-nearest to `n` (ADR 0005). -/
+/-- Whether the float `w bits` has the value `n`. A float literal is resolved to
+its nearest double (ADR 0005), so this is exact. -/
 def floatEq (w : FloatWidth) (bits : Nat) : Num → Bool := fun n =>
-  (w.value bits).compare (n.roundTo w) == some .eq
+  (w.value bits).compare (.num n) == some .eq
 
 /-- Whether `v` is the literal `t` (a text, byte string or boolean literal). -/
 def litMatch : Ty → CBOR → Bool
@@ -87,19 +87,18 @@ def primMatch : Ty → CBOR → Bool
   | .rangeOf (.intLit lo) (.intLit hi) incl, v => match v.toInt? with
     | some i => decide (lo ≤ i) && (if incl then decide (i ≤ hi) else decide (i < hi))
     | none => false
-  -- A float is compared with the controller rounded to its width; an
-  -- integer exactly.
-  | .cmp op n, .float w bits => match (w.value bits).compare (n.roundTo w) with
+  -- Numbers are compared by value, exactly; NaN satisfies only `.ne`.
+  | .cmp op n, .float w bits => match (w.value bits).compare (.num n) with
     | some o => op.holds o
     | none => op == .ne
   | .cmp op n, v => match v.toInt? with
     | some i => op.holds ((FloatVal.num (.ofInt i)).compare (.num n) |>.getD .eq)
     | none => false
-  | .floatW w, .float w' _ => w == w'
+  | .floatW w, .float w' bits => (w'.value bits).fits w
   | .floatLit n, .float w bits => floatEq w bits n
   | .rangeF lo hi incl, .float w bits =>
     let v := w.value bits
-    match v.compare (lo.roundTo w), v.compare (hi.roundTo w) with
+    match v.compare (.num lo), v.compare (.num hi) with
     | some l, some h => l != .lt && (if incl then h != .gt else h == .lt)
     | _, _ => false
   | .notLit t, v => !litMatch t v

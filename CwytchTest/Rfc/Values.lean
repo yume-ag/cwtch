@@ -43,19 +43,33 @@ Encodings: half 1000.0 `f963d0`, half 1.5 `f93e00`, half 1.0 `f93c00`. -/
 #guard checkEncoded "a = 1.0" "f93c00" matches .ok true
 #guard check "a = 1.0" 1 matches .ok false
 
-/-! ## Float literals and float ranges (ADR 0005) -/
+/-! ## Float literals and float ranges (ADR 0005)
+
+A float literal stands for the double nearest to it, and data is compared with
+that exactly, whatever width it was encoded with. -/
 
 -- A literal matches a float with its value, whatever the width; not an int.
 #guard check "a = 1.5" (half 0x3e00) matches .ok true
 #guard check "a = 1.5" (double 0x3ff8000000000000) matches .ok true
 #guard check "a = 1.5" 1 matches .ok false
 #guard check "a = 1" (half 0x3c00) matches .ok false
--- ADR 0005: a decimal stands for the float of that width nearest to it, so
--- 1.1 (not exact in binary) matches its encoding at any width. The RFC doesn't
--- say; the task "Floats are sets of values, not encoding widths" revisits it.
+-- `1.1` is the double nearest 1.1. The floats nearest 1.1 at narrower widths
+-- are different numbers, so they don't match, nor fit under a bound of 1.1.
 #guard check "a = 1.1" (double 0x3ff199999999999a) matches .ok true
-#guard check "a = 1.1" (single 0x3f8ccccd) matches .ok true
+#guard check "a = 1.1" (single 0x3f8ccccd) matches .ok false
+#guard check "a = 1.1" (half 0x3c66) matches .ok false
 #guard check "a = 0.0 .. 1.1" (double 0x3ff199999999999a) matches .ok true
+#guard check "a = 0.0 .. 1.1" (single 0x3f8ccccd) matches .ok false
+-- A value matches however it is encoded: 1.099609375 as a half or a double.
+#guard check "a = 1.099609375" (half 0x3c66) matches .ok true
+#guard check "a = 1.099609375" (double 0x3ff1980000000000) matches .ok true
+-- Digits beyond a double's precision round away, as for any literal.
+#guard check "a = 1.10000000000000000001" (double 0x3ff199999999999a) matches .ok true
+-- A literal beyond the range of doubles is an error, not an infinity.
+#guard check "a = 1e400" (double 0x7ff0000000000000) matches
+  .error "[1:5: error: 1e400 is beyond the range of a double-precision float]"
+#guard check "a = float .lt 1e400" (double 0) matches
+  .error "[1:15: error: 1e400 is beyond the range of a double-precision float]"
 -- Ranges of floats.
 #guard check "a = 0.0 .. 1.0" (half 0x3800) matches .ok true
 #guard check "a = 0.0 .. 1.0" (half 0x3e00) matches .ok false

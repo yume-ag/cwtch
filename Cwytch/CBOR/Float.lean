@@ -65,39 +65,6 @@ def FloatWidth.value (w : FloatWidth) (bits : Nat) : FloatVal :=
   else if exp = 0 then .num { s := sign frac, p := 1 - (bias : Int) - f }
   else .num { s := sign (2 ^ f + frac), p := (exp : Int) - bias - f }
 
-/-! ## Printing -/
-
-/-- `s * 2^p` in decimal, exactly. -/
-def Num.decimalBinary (s p : Int) : String :=
-  let neg := s < 0
-  let m := s.natAbs
-  let body :=
-    if 0 ≤ p then s!"{m * 2 ^ p.toNat}.0"
-    else
-      -- m / 2^k = m * 5^k / 10^k
-      let k := (-p).toNat
-      let digits := toString (m * 5 ^ k)
-      let digits := "".pushn '0' (k + 1 - min digits.length (k + 1)) ++ digits
-      let intPart := (digits.take (digits.length - k)).toString
-      let frac := (digits.drop (digits.length - k)).toString
-      let frac := String.ofList (frac.toList.reverse.dropWhile (· == '0')).reverse
-      s!"{intPart}.{if frac.isEmpty then "0" else frac}"
-  (if neg then "-" else "") ++ body
-
-/-- A float in CBOR diagnostic notation (RFC 8949 §8): its value, and `_1`,
-`_2` or `_3` for its width. -/
-def CBOR.floatDiag (w : FloatWidth) (bits : Nat) : String :=
-  let width := match w with | .half => "_1" | .single => "_2" | .double => "_3"
-  let (e, f, _) := w.layout
-  let value := match w.value bits with
-    | .nan => "NaN"
-    | .inf neg => if neg then "-Infinity" else "Infinity"
-    | .num n =>
-      -- `-0.0` keeps its sign, which `Num` doesn't.
-      if n.s = 0 && bits / 2 ^ (e + f) % 2 == 1 then "-0.0"
-      else Num.decimalBinary n.s n.p
-  value ++ width
-
 end Cwytch
 
 namespace Cwytch
@@ -167,8 +134,8 @@ def Nat.bitLen : Nat → Nat → Nat
   | fuel + 1, n => if n = 0 then 0 else Nat.bitLen fuel (n / 2) + 1
 
 /-- The float of width `w` nearest to `x` (ties to even), as an encoder would
-write `x`: what a CDDL decimal literal stands for when it is compared with a
-float of that width. Too large a value rounds to an infinity. -/
+write `x`. A CDDL decimal literal stands for its nearest double (ADR 0005). Too
+large a value rounds to an infinity. -/
 def Num.roundTo (w : FloatWidth) (x : Num) : FloatVal :=
   let (_, f, bias) := w.layout
   if x.s = 0 then .num { s := 0 } else
@@ -200,5 +167,77 @@ def FloatVal.compare : FloatVal → FloatVal → Option Ordering
   | .inf a, .num _ => some (if a then .lt else .gt)
   | .num _, .inf b => some (if b then .gt else .lt)
   | .num m, .num n => some (if m.eq n then .eq else if m.lt n then .lt else .gt)
+
+/-- Whether a value is one a float of width `w` can hold exactly: what
+`#7.25`, `#7.26` and `#7.27` (`float16`, `float32`, `float64`) mean, whatever
+width the value was encoded with (RFC 8610 §2.2.3). Infinities and NaN fit
+every width. -/
+def FloatVal.fits (w : FloatWidth) : FloatVal → Bool
+  | .num m => (m.roundTo w).compare (.num m) == some .eq
+  | _ => true
+
+/-! ## Printing -/
+
+/-- `m * 10^e` as a float literal: with `.0` if it is whole, and with an
+exponent if it is very large or very small, as in RFC 8949's diagnostic
+notation (`65504.0`, `0.00006103515625`, `1.0e+300`, `5.960464477539063e-8`). -/
+def Num.floatText (neg : Bool) (m : Nat) (e : Int) : String :=
+  let ds := toString m
+  -- The number of digits before the decimal point.
+  let point : Int := ds.length + e
+  let body :=
+    if 0 < point && point ≤ 21 then
+      let p := point.toNat
+      if p ≥ ds.length then ds ++ "".pushn '0' (p - ds.length) ++ ".0"
+      else (ds.take p).toString ++ "." ++ (ds.drop p).toString
+    else if -6 < point && point ≤ 0 then
+      "0." ++ "".pushn '0' (-point).toNat ++ ds
+    else
+      let rest := (ds.drop 1).toString
+      let ex := point - 1
+      s!"{(ds.take 1).toString}.{if rest.isEmpty then "0" else rest}e{if ex < 0 then "-" else "+"}{ex.natAbs}"
+  (if neg then "-" else "") ++ body
+
+/-- `m * 10^e` without the trailing zeros of `m`. `fuel` bounds the steps. -/
+def Num.dropZeros : Nat → Nat → Int → Nat × Int
+  | 0, m, e => (m, e)
+  | fuel + 1, m, e => if m ≠ 0 && m % 10 == 0 then Num.dropZeros fuel (m / 10) (e + 1) else (m, e)
+
+/-- The shortest decimal that rounds back to `n` at width `w`, where `n` is a
+value a float of that width holds: `1.1` for the double nearest 1.1, rather
+than its exact value `1.100000000000000088817841970012523233890533447265625`. -/
+def Num.shortest (w : FloatWidth) (n : Num) : String :=
+  let neg := n.s < 0
+  -- |n| = whole / 10^k.
+  let k := (max 0 (max (-n.p) (-n.q))).toNat
+  let whole := n.s.natAbs * 2 ^ (n.p + k).toNat * 5 ^ (n.q + k).toNat
+  let len := (toString whole).length
+  -- `whole` rounded to `d` significant digits, if that rounds back to `n`.
+  let attempt (d : Nat) : Option (Nat × Int) :=
+    let cut := len - d
+    let m := (whole + 5 * 10 ^ cut / 10) / 10 ^ cut
+    let e : Int := (cut : Int) - k
+    let cand := Num.ofDecimal (if neg then -(m : Int) else m) e
+    if (cand.roundTo w).compare (.num n) == some .eq then some (m, e) else none
+  if whole = 0 then (if neg then "-0.0" else "0.0") else
+  let (m, e) := ((List.range len).findSome? (attempt <| · + 1)).getD (whole, -(k : Int))
+  let (m, e) := Num.dropZeros (toString m).length m e
+  Num.floatText neg m e
+
+/-- A float in CBOR diagnostic notation (RFC 8949 §8): its value, as the shortest
+decimal that rounds back to it as a double (as RFC 8949 Appendix A writes
+them), and `_1`, `_2` or `_3` for its width. A single-precision 1.1 is
+`1.100000023841858_2`, not `1.1_2`. -/
+def CBOR.floatDiag (w : FloatWidth) (bits : Nat) : String :=
+  let width := match w with | .half => "_1" | .single => "_2" | .double => "_3"
+  let (e, f, _) := w.layout
+  let value := match w.value bits with
+    | .nan => "NaN"
+    | .inf neg => if neg then "-Infinity" else "Infinity"
+    | .num n =>
+      -- `-0.0` keeps its sign, which `Num` doesn't.
+      if n.s = 0 && bits / 2 ^ (e + f) % 2 == 1 then "-0.0"
+      else Num.shortest .double n
+  value ++ width
 
 end Cwytch

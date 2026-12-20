@@ -104,10 +104,12 @@ partial def Ty.describe : Ty → String
   | .cmp op n =>
     let o := match op with
       | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge" | .eq => "eq" | .ne => "ne"
-    s!"(number .{o} {n.toDecimal})"
+    -- An integer controller prints as one; a float one as the shortest decimal
+    -- for its double.
+    s!"(number .{o} {if n.p ≥ 0 && n.q ≥ 0 then n.toDecimal else n.shortest .double})"
   | .floatW w => match w with | .half => "float16" | .single => "float32" | .double => "float64"
-  | .floatLit n => if n.p ≥ 0 && n.q ≥ 0 then s!"{n.toDecimal}.0" else n.toDecimal
-  | .rangeF lo hi incl => s!"{lo.toDecimal}{if incl then ".." else "..."}{hi.toDecimal}"
+  | .floatLit n => n.shortest .double
+  | .rangeF lo hi incl => s!"{lo.shortest .double}{if incl then ".." else "..."}{hi.shortest .double}"
   | .notLit t => s!"(any .ne {t.describe})"
   | .regexp p _ => s!"(tstr .regexp {p.quote})"
   | .bits t c => s!"{t.describe} .bits {c.describe}"
@@ -235,6 +237,14 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
               | .fail m => .fail s!"matches none of the choices; as {a.brief}: {m}"
               | s => s }
         | _ => mismatch t rules
+    -- A float that is the literal rounded to a narrower width, as a sender that
+    -- only writes that width would send it: say why it still doesn't match.
+    | .floatLit n, .float w bits =>
+      let name := match w with | .half => "float16" | .single => "float32" | .double => "float64"
+      if w != .double && (n.roundTo w).compare (w.value bits) == some .eq then
+        node t rules (s!"expected {t.brief}: this is the {name} nearest to it, but a literal " ++
+          "stands for the nearest double, which is a different number")
+      else mismatch t rules
     | .size t' lo hi, v =>
       if checkTy S fuel t' v == some true then
         let want := if lo == hi then s!"{lo}" else s!"{lo} to {hi}"
