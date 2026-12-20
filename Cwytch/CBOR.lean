@@ -28,6 +28,12 @@ def FloatWidth.bytes : FloatWidth → Nat
   | .single => 4
   | .double => 8
 
+/-- The CDDL name of floats of this width. -/
+def FloatWidth.name : FloatWidth → String
+  | .half => "float16"
+  | .single => "float32"
+  | .double => "float64"
+
 /-- The additional information of the initial byte (major type 7). -/
 def FloatWidth.ai : FloatWidth → Nat
   | .half => 25

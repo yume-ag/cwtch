@@ -109,7 +109,7 @@ partial def Ty.describe : Ty → String
   | c@(.cmp ..) => s!"(number {c.controlText?.getD ""})"
   | c@(.regexp ..) => s!"(tstr {c.controlText?.getD ""})"
   | c@(.sizeIn ..) | c@(.cborOf ..) | c@(.bitsOf ..) | c@(.neVal _) => s!"(any {c.controlText?.getD ""})"
-  | .floatW w => match w with | .half => "float16" | .single => "float32" | .double => "float64"
+  | .floatW w => w.name
   | .floatLit n => n.shortest .double
   | .rangeF lo hi incl => s!"{lo.shortest .double}{if incl then ".." else "..."}{hi.shortest .double}"
 
@@ -120,7 +120,7 @@ partial def Ty.controlText? : Ty → Option String
   | .bitsOf c => some s!".bits {c.describe}"
   -- An integer controller prints as one; a float one as the shortest decimal
   -- for its double.
-  | .cmp op n => some s!".{op.name} {if n.p ≥ 0 && n.q ≥ 0 then n.toDecimal else n.shortest .double}"
+  | .cmp op n => some s!".{op.name} {match n.toInt? with | some i => toString i | none => n.shortest .double}"
   | .regexp p _ => some s!".regexp {p.quote}"
   | .eqVal c => some s!".eq {CBOR.toDiag c}"
   | .neVal c => some s!".ne {CBOR.toDiag c}"
@@ -190,27 +190,21 @@ structure ArrNote where
 
 /-- How the validator's `mapReps` picks members for an entry, keeping the
 members it picks: the picked members, those left, and the member that hit a
-cut, if one did. -/
+cut, if one did (which isn't among those left). -/
 partial def picksFor (fk fv : CBOR → Option Bool) (cut : Bool) (allow : Option Nat)
     (kvs : List (CBOR × CBOR)) : List (CBOR × CBOR) × List (CBOR × CBOR) × Option (CBOR × CBOR) :=
   if allow = some 0 then ([], kvs, none) else
-  -- One pick: the first member whose key and value match (with a cut, whose key matches).
-  let rec pick : List (CBOR × CBOR) → Option ((CBOR × CBOR) × List (CBOR × CBOR)) ⊕ (CBOR × CBOR)
-    | [] => .inl none
+  -- One pick: the first member whose key and value match, or with a cut, whose
+  -- key matches (`true` if its value doesn't: it hit the cut); and the others.
+  let rec pick : List (CBOR × CBOR) → Option (Bool × (CBOR × CBOR) × List (CBOR × CBOR))
+    | [] => none
     | (a, b) :: rest =>
-      if fk a == some true then
-        if fv b == some true then .inl (some ((a, b), rest))
-        else if cut then .inr (a, b)
-        else match pick rest with
-          | .inl (some (p, r)) => .inl (some (p, (a, b) :: r))
-          | r => r
-      else match pick rest with
-        | .inl (some (p, r)) => .inl (some (p, (a, b) :: r))
-        | r => r
+      if fk a == some true && (cut || fv b == some true) then some (fv b != some true, (a, b), rest)
+      else (pick rest).map fun (c, p, r) => (c, p, (a, b) :: r)
   match pick kvs with
-  | .inl none => ([], kvs, none)
-  | .inr p => ([], kvs, some p)
-  | .inl (some (p, rest)) =>
+  | none => ([], kvs, none)
+  | some (true, p, rest) => ([], rest, some p)
+  | some (false, p, rest) =>
     let (ps, r, c) := picksFor fk fv cut (Occ.dec allow) rest
     (p :: ps, r, c)
 
@@ -252,9 +246,8 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
     -- A float that is the literal rounded to a narrower width, as a sender that
     -- only writes that width would send it: say why it still doesn't match.
     | .floatLit n, .float w bits =>
-      let name := match w with | .half => "float16" | .single => "float32" | .double => "float64"
       if w != .double && (n.roundTo w).compare (w.value bits) == some .eq then
-        node t rules (s!"expected {t.brief}: this is the {name} nearest to it, but a literal " ++
+        node t rules (s!"expected {t.brief}: this is the {w.name} nearest to it, but a literal " ++
           "stands for the nearest double, which is a different number")
       else mismatch t rules
     | .size t' lo hi, v =>
@@ -304,9 +297,7 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
         node t rules msg (r.items ++ extra)
     | .map g, .map kvs =>
       if !CBOR.keysDistinct kvs then
-        let dup := (kvs.zipIdx.find? fun ((k, _), i) =>
-          (kvs.drop (i + 1)).any fun (k', _) => !CBOR.keysDistinct [(k, .null), (k', .null)]).map (·.1.1)
-        let what := match dup with
+        let what := match CBOR.dupKey? kvs with
           | some k => s!"the key {CBOR.toDiag k} appears more than once"
           | none => "two of its keys are equal"
         node t rules s!"{what}: a map's keys must be distinct (RFC 8949 §5.6)" []
@@ -419,14 +410,15 @@ partial def annotMap (S : Schema) (fuel : Nat) (g : Group)
       let ms := picked.map (member k v)
       match cutAt with
       | some p =>
-        (ms ++ [member k v p], rest.filter (fun q => !(q.1.short == p.1.short && q.2.short == p.2.short)),
+        (ms ++ [member k v p], rest,
           some s!"the value for key {keyText p.1} must be {v.brief} (the key has a cut)")
       | none =>
         if o.lo ≤ picked.length then (ms, rest, none) else
         -- A member whose key matches but whose value doesn't is the likely culprit.
-        match rest.find? fun (a, b) => checkTy S fuel k a == some true && checkTy S fuel v b != some true with
-        | some p =>
-          (ms ++ [member k v p], rest.filter (fun q => !(q.1.short == p.1.short && q.2.short == p.2.short)),
+        match rest.findIdx? fun (a, b) => checkTy S fuel k a == some true && checkTy S fuel v b != some true with
+        | some i =>
+          let p := rest[i]!
+          (ms ++ [member k v p], rest.eraseIdx i,
             some s!"missing {what}: the member with key {keyText p.1} has a value that doesn't match")
         | none => (ms, rest, some s!"missing {what}")
     match g with

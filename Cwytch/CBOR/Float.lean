@@ -111,16 +111,10 @@ where
       | [] => some 0
     return Num.ofDecimal (sign n) (e - frac.length)
 
-/-- A number in decimal, exactly. -/
-def Num.toDecimal (n : Num) : String :=
-  -- s * 2^p * 5^q = N / 10^k, with k large enough for N to be whole.
-  let k := (max 0 (max (-n.p) (-n.q))).toNat
-  let whole := n.s.natAbs * 2 ^ (n.p + k).toNat * 5 ^ (n.q + k).toNat
-  let digits := toString whole
-  let digits := "".pushn '0' (k + 1 - min digits.length (k + 1)) ++ digits
-  let intPart := (digits.take (digits.length - k)).toString
-  let frac := String.ofList ((digits.drop (digits.length - k)).toString.toList.reverse.dropWhile (· == '0')).reverse
-  (if n.s < 0 then "-" else "") ++ (if frac.isEmpty then intPart else s!"{intPart}.{frac}")
+/-- The number, if it is an integer as written: `s * 2^p * 5^q` with no negative
+powers. -/
+def Num.toInt? (n : Num) : Option Int :=
+  if 0 ≤ n.p && 0 ≤ n.q then some (n.s * 2 ^ n.p.toNat * 5 ^ n.q.toNat) else none
 
 
 /-! ## Rounding to a float -/

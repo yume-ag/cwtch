@@ -91,22 +91,26 @@ def CBOR.simpleNum? : CBOR → Option Nat
   | .simple n => some n
   | _ => none
 
-/-- Whether the keys of a map are distinct, as data items (RFC 8949 §5.6):
-numbers of different kinds are different keys, floats compare by value. -/
-def CBOR.keysDistinct (kvs : List (CBOR × CBOR)) : Bool :=
-  go ((CBOR.encode (.map kvs)).length + 1) kvs
+/-- A key that appears more than once in a map, as data items compare (RFC 8949
+§5.6): numbers of different kinds are different keys, floats compare by value.
+Equality needs fuel beyond the keys' depth. -/
+def CBOR.dupKey? (kvs : List (CBOR × CBOR)) : Option CBOR :=
+  go (CBOR.depthPairs kvs + 1) kvs
 where
-  go (fuel : Nat) : List (CBOR × CBOR) → Bool
-    | [] => true
-    | (k, _) :: rest => rest.all (fun (k', _) => !CBOR.eqNested fuel k k') && go fuel rest
+  go (fuel : Nat) : List (CBOR × CBOR) → Option CBOR
+    | [] => none
+    | (k, _) :: rest => if rest.any (fun (k', _) => CBOR.eqNested fuel k k') then some k else go fuel rest
+
+/-- Whether the keys of a map are distinct (RFC 8949 §5.6). -/
+def CBOR.keysDistinct (kvs : List (CBOR × CBOR)) : Bool := (CBOR.dupKey? kvs).isNone
 
 /-- Whether `v` equals `c` as `.eq` compares them (RFC 8610 §3.8.6): two numbers
-by value, whether integers or floats; anything else as `eqNested` does. The
-encoding of `c` is longer than it is deep, so it is fuel enough. -/
+by value, whether integers or floats; anything else as `eqNested` does, with
+fuel beyond the depth of `c`. -/
 def CBOR.eqValue (c v : CBOR) : Bool :=
   match c.numValue?, v.numValue? with
   | some x, some y => x.compare y == some .eq
-  | _, _ => CBOR.eqNested ((CBOR.encode c).length + 1) c v
+  | _, _ => CBOR.eqNested (c.depth + 1) c v
 
 /-- The size condition of `.size (lo .. hi)`: for a string its length in bytes, and
 for a `uint` the number of bytes it fits in (at most `hi`). -/
