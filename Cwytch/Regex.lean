@@ -1,3 +1,5 @@
+import Cwytch.Unicode
+
 /-!
 # Regular expressions for `.regexp`
 
@@ -13,24 +15,62 @@ the pattern), whatever the pattern. It recurses structurally, so the kernel
 can evaluate it.
 
 Supported: characters and escapes (`\n \r \t` and escaped metacharacters),
-`.`, character classes (`[a-z]`, `[^0-9]`), `\s \S \d \D \w \W`, groups,
-`|`, and `? * + {n} {n,} {n,m}` (bounds up to 1000). Approximations: `\d` is
-the ASCII digits (XSD: all Unicode digits), and `\w` is everything but ASCII
-punctuation, separators and controls (XSD also excludes non-ASCII ones).
-Not supported yet: `\p{…}` and `\P{…}`, `\i \I \c \C`, and class subtraction
-(`[a-z-[aeiou]]`).
+`.`, character classes (`[a-z]`, `[^0-9]`, and subtraction, `[a-z-[aeiou]]`),
+`\s \S \d \D \w \W \i \I \c \C`, Unicode categories and blocks (`\p{Lu}`,
+`\p{L}`, `\P{IsBasicLatin}`), groups, `|`, and `? * + {n} {n,} {n,m}`
+(bounds up to 1000). Categories come from `Cwytch.Unicode`, which is generated
+from the Unicode Character Database. `\i` and `\c` are the name characters of
+XML 1.0 (fifth edition), as XSD 1.1 allows.
 -/
+
 
 namespace Cwytch
 
-/-- A set of characters: those in the ranges, or (`neg`) those not in them. -/
-structure CharClass where
-  neg : Bool := false
-  ranges : List (Char × Char)
+namespace Unicode
+
+/-- The runs of `runsText`: the first code point and the category of each. -/
+def runs : Array (Nat × Nat) :=
+  let cs := runsText.toList.toArray
+  let hexDigit (c : Char) : Nat := if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10
+  (Array.range (cs.size / 7)).map fun i =>
+    ((List.range 6).foldl (fun n j => n * 16 + hexDigit cs[7 * i + j]!) 0, let c := cs[7 * i + 6]!
+     if c ≥ 'a' then c.toNat - 'a'.toNat + 26 else c.toNat - 'A'.toNat)
+
+/-- The run holding code point `n`, between runs `lo` and `hi`: the last one
+that starts at or before `n`. -/
+def findRun (n : Nat) : Nat → Nat → Nat → Nat
+  | 0, lo, _ => lo
+  | fuel + 1, lo, hi =>
+    if hi ≤ lo + 1 then lo
+    else
+      let mid := (lo + hi) / 2
+      if runs[mid]!.1 ≤ n then findRun n fuel mid hi else findRun n fuel lo mid
+
+/-- The general category of a character, such as `Lu`. -/
+def category (c : Char) : String :=
+  categories[runs[findRun c.toNat 32 0 runs.size]!.2]!
+
+end Unicode
+
+/-- A set of characters. -/
+inductive CharClass where
+  | ranges (rs : List (Char × Char))
+  /-- A general category, such as `Lu`, or a whole major one, such as `L`. -/
+  | cat (name : String)
+  | not (c : CharClass)
+  | union (a b : CharClass)
+  /-- `a` without `b`: class subtraction. -/
+  | diff (a b : CharClass)
   deriving Repr, DecidableEq, Inhabited
 
-def CharClass.matches (c : CharClass) (ch : Char) : Bool :=
-  (c.ranges.any fun (lo, hi) => decide (lo ≤ ch) && decide (ch ≤ hi)) != c.neg
+def CharClass.matches : CharClass → Char → Bool
+  | .ranges rs, ch => rs.any fun (lo, hi) => decide (lo ≤ ch) && decide (ch ≤ hi)
+  | .cat n, ch =>
+    let c := Unicode.category ch
+    if n.length == 1 then c.toList.head? == n.toList.head? else c == n
+  | .not c, ch => !c.matches ch
+  | .union a b, ch => a.matches ch || b.matches ch
+  | .diff a b, ch => a.matches ch && !b.matches ch
 
 inductive Regex where
   /-- Matches the empty string. -/
@@ -98,14 +138,39 @@ def Regex.matches (r : Regex) (s : String) : Bool :=
 
 namespace Regex
 
-def ofChar (c : Char) : CharClass := { ranges := [(c, c)] }
+def ofChar (c : Char) : CharClass := .ranges [(c, c)]
 
-def digit : CharClass := { ranges := [('0', '9')] }
-def space : CharClass := { ranges := [(' ', ' '), ('\t', '\t'), ('\n', '\n'), ('\r', '\r')] }
-/-- Not a word character: ASCII punctuation, separators and controls. -/
-def nonWord : CharClass :=
-  { ranges := [(Char.ofNat 0, '/'), (':', '@'), ('[', '`'), ('{', Char.ofNat 0x7f)] }
-def neg (c : CharClass) : CharClass := { c with neg := !c.neg }
+/-- `\d`: the decimal digits of every script. -/
+def digit : CharClass := .cat "Nd"
+def space : CharClass := .ranges [(' ', ' '), ('\t', '\t'), ('\n', '\n'), ('\r', '\r')]
+/-- `\W`: punctuation, separators and other characters (XSD's
+`[\p{P}\p{Z}\p{C}]`). -/
+def nonWord : CharClass := .union (.cat "P") (.union (.cat "Z") (.cat "C"))
+def neg (c : CharClass) : CharClass := .not c
+
+def codeRanges (rs : List (Nat × Nat)) : CharClass :=
+  .ranges (rs.map fun (a, b) => (Char.ofNat a, Char.ofNat b))
+
+/-- `\i`: the characters that can start an XML name (XML 1.0, fifth edition). -/
+def nameStart : CharClass := codeRanges [(0x3A, 0x3A), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A),
+  (0xC0, 0xD6), (0xD8, 0xF6), (0xF8, 0x2FF), (0x370, 0x37D), (0x37F, 0x1FFF), (0x200C, 0x200D),
+  (0x2070, 0x218F), (0x2C00, 0x2FEF), (0x3001, 0xD7FF), (0xF900, 0xFDCF), (0xFDF0, 0xFFFD),
+  (0x10000, 0xEFFFF)]
+/-- `\c`: the characters of an XML name. -/
+def nameChar : CharClass := .union nameStart (codeRanges [(0x2D, 0x2E), (0x30, 0x39), (0xB7, 0xB7),
+  (0x300, 0x36F), (0x203F, 0x2040)])
+
+/-- `\p{name}`: a general category (`Lu`), a major one (`L`), or a block
+(`IsBasicLatin`). -/
+def property (name : String) : Except String CharClass :=
+  match Unicode.blocks.find? (fun (b, _, _) => "Is" ++ b == name) with
+  | some (_, lo, hi) =>
+    -- Surrogates (D800 to DFFF) are not characters.
+    if 0xD800 ≤ lo && hi ≤ 0xDFFF then .ok (.ranges []) else .ok (codeRanges [(lo, hi)])
+  | none =>
+    if ["L", "M", "N", "P", "Z", "S", "C"].contains name || Unicode.categories.contains name then
+      .ok (.cat name)
+    else .error s!"unknown Unicode category or block \\p\{{name}}"
 
 /-- `r` repeated `n` times. -/
 def times (r : Regex) : Nat → Regex
@@ -136,8 +201,19 @@ def escape : P CharClass := do
   | 'D' => return neg digit
   | 'w' => return neg nonWord
   | 'W' => return nonWord
-  | 'p' | 'P' => throw s!"\\{c}\{…} (Unicode categories) is not supported yet"
-  | 'i' | 'I' | 'c' | 'C' => throw s!"\\{c} (XML name characters) is not supported yet"
+  | 'p' | 'P' =>
+    unless (← next) == '{' do throw s!"expected \{ after \\{c}"
+    let mut name := ""
+    repeat
+      match ← next with
+      | '}' => break
+      | ch => name := name.push ch
+    let set ← liftM (m := Except String) (property name)
+    return if c == 'p' then set else .not set
+  | 'i' => return nameStart
+  | 'I' => return .not nameStart
+  | 'c' => return nameChar
+  | 'C' => return .not nameChar
   | c =>
     if "\\|.-^?*+{}()[]$".contains c then return ofChar c
     else throw s!"unknown escape \\{c}"
@@ -147,40 +223,50 @@ def classChar : P (Option Char ⊕ CharClass) := do
   let c ← next
   if c == '\\' then
     let e ← escape
-    match e.neg, e.ranges with
-    | false, [(a, b)] => if a == b then return .inl (some a) else return .inr e
-    | _, _ => return .inr e
-  else if c == '[' then throw "class subtraction ([a-[b]]) is not supported yet"
+    match e with
+    | .ranges [(a, b)] => if a == b then return .inl (some a) else return .inr e
+    | _ => return .inr e
+  else if c == '[' then throw "[ inside a class must be escaped, or follow - for subtraction"
   else return .inl (some c)
 
-/-- After `[`: the class, up to `]`. -/
+/-- After `[`: the class, up to `]`. A class can end with a subtraction,
+`-[…]`, which takes the characters of another class away. -/
 partial def charClass : P CharClass := do
   let neg ← if (← peek) == some '^' then do discard next; pure true else pure false
-  let rec items (acc : List (Char × Char)) (first : Bool) : P (List (Char × Char)) := do
-    match ← peek with
-    | none => throw "a character class is not closed"
-    | some ']' => if first then throw "an empty character class" else discard next; return acc
-    | some _ =>
+  let build (parts : List CharClass) : CharClass :=
+    let u := match parts.reverse with
+      | [] => .ranges []
+      | p :: ps => ps.foldl (fun acc q => .union q acc) p
+    if neg then .not u else u
+  let rec items (acc : List CharClass) (first : Bool) : P CharClass := do
+    match ← get with
+    | [] => throw "a character class is not closed"
+    | ']' :: _ => if first then throw "an empty character class" else discard next; return build acc
+    | '-' :: '[' :: _ =>
+      if first then throw "a class subtraction needs something to subtract from"
+      discard next; discard next
+      let sub ← charClass
+      unless (← next) == ']' do throw "a class subtraction must come last in the class"
+      return .diff (build acc) sub
+    | _ =>
       match ← classChar with
-      | .inr c =>
-        if c.neg then throw "a negated escape inside a class is not supported yet"
-        items (acc ++ c.ranges) false
+      | .inr c => items (acc ++ [c]) false
       | .inl none => items acc false
       | .inl (some a) =>
-        -- `a-b`, unless `-` is last.
+        -- `a-b`, unless `-` is last or starts a subtraction.
         if (← peek) == some '-' then
           match (← get) with
-          | _ :: ']' :: _ => items (acc ++ [(a, a)]) false
+          | _ :: ']' :: _ | _ :: '[' :: _ => items (acc ++ [ofChar a]) false
           | _ :: _ :: _ =>
             discard next
             match ← classChar with
             | .inl (some b) =>
               if b < a then throw s!"the range {a}-{b} is backwards"
-              items (acc ++ [(a, b)]) false
+              items (acc ++ [.ranges [(a, b)]]) false
             | _ => throw "a range must end with a single character"
           | _ => throw "a character class is not closed"
-        else items (acc ++ [(a, a)]) false
-  return { neg, ranges := ← items [] true }
+        else items (acc ++ [ofChar a]) false
+  items [] true
 
 def number : P Nat := do
   let mut n := 0
@@ -243,7 +329,7 @@ partial def atom : P Regex := do
     unless (← next) == ')' do throw "a group is not closed"
     return r
   | '[' => return .chars (← charClass)
-  | '.' => return .chars (neg { ranges := [('\n', '\n'), ('\r', '\r')] })
+  | '.' => return .chars (neg (.ranges [('\n', '\n'), ('\r', '\r')]))
   | '\\' => return .chars (← escape)
   | c =>
     if "?*+{}])".contains c then throw s!"{c} has nothing to apply to; escape it as \\{c}"

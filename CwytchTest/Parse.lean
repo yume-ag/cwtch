@@ -72,7 +72,7 @@ What each check means for data is in `Rfc/`; here, the diagnostics. -/
   ["1:22: error: a is defined as a type at line 1, but extended here as a group"]
 #guard problems "a = b<uint>  b = uint" == ["1:5: error: b is not generic, but is given 1 argument(s)"]
 #guard problems "a = 1 .. b  b = tstr" == ["1:10: error: b is not defined as an integer, so it can't bound a range"]
-#guard problems "a = tstr .regexp \"\\\\p{L}\"" == ["1:18: not supported yet: .regexp with \\p{…} (Unicode categories)"]
+#guard problems "a = #2.31" == ["1:5: not supported yet: #2.31: indefinite lengths, which validation can't see"]
 #guard problems "a = [* (uint, tstr)]" == []
 #guard problems "a = h'abc'" == ["1:5: error: a hex byte string needs an even number of hex digits"]
 

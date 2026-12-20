@@ -74,6 +74,11 @@ See `docs/adr/` for the reasoning behind the larger decisions.
 * Floats: `float16` … `float64` (`#7.25` … `#7.27`) are the values a float of
   that width can hold, however they are encoded; a float literal stands for
   the double nearest to it, and numbers are compared exactly (ADR 0005).
+* `.regexp`: XSD regular expressions, with Unicode categories and blocks
+  (`\p{Lu}`, `\p{IsBasicLatin}`), `\d` and `\w` over all of Unicode, XML name
+  characters (`\i`, `\c`) and class subtraction (`[a-z-[aeiou]]`). The tables
+  in `Cwytch/Unicode.lean` are generated from the Unicode Character Database
+  (ADR 0007).
 * Groups: sequences, `//`, `?`, `*`, `+`, `n*m` (on entries and on groups),
   bareword and literal keys, `=>`, cuts (`^ =>`, and the cut of `:` keys),
   unwrapping (`~`), and references to group rules.
@@ -226,10 +231,7 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 ## Not yet
 
 * The gaps the conformance tests in `CwytchTest/Rfc/` mark as `#xfail`, each
-  labelled with the task that fixes it: stricter lexical rules, Unicode in
-  `.regexp`, and duplicate keys in a map.
-* `.regexp` with Unicode categories (`\p{…}`), XML name characters (`\i`,
-  `\c`) or class subtraction; `\d` and `\w` are ASCII approximations.
+  labelled with the task that fixes it: the stricter lexical rules.
 * `~` and `&` on rules from other `cddl` blocks or modules, and group
   arguments to them.
 * Proofs by `decide +kernel` over schemas that reach `.cbor`: the kernel

@@ -40,6 +40,9 @@
           packages = [ pkgs.elan pkgs.nodejs ]
             ++ optionalPkg lean-tui "lean-tui" system
             ++ optionalPkg lean-prism "lean-prism" system;
+          # The Unicode Character Database, which scripts/GenUnicode.lean reads
+          # to generate Cwytch/Unicode.lean.
+          UNICODE_DATA = "${pkgs.unicode-character-database}/share/unicode";
         };
       });
     };

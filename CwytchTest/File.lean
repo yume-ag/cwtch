@@ -80,7 +80,7 @@ theorem ping_valid : Valid Example (.map [("kind", "ping")]) :=
 /-! ## What isn't supported yet is left out, with a warning -/
 
 /--
-warning: cddl/unsupported.cddl:3:25: not supported yet: .regexp with \p{…} (Unicode categories)
+warning: cddl/unsupported.cddl:3:12: not supported yet: #2.31: indefinite lengths, which validation can't see
 ---
 warning: left out, as they use rules that can't be used: top
 ---

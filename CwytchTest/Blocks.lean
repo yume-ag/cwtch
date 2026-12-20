@@ -76,9 +76,9 @@ cddl OneLine where a = tstr
 cddl Unclosed where
   a = [uint, tstr
 
-/-- error: not supported yet: .regexp with \p{…} (Unicode categories) -/
+/-- error: not supported yet: #2.31: indefinite lengths, which validation can't see -/
 #guard_msgs in
 cddl Embedded where
-  a = tstr .regexp "\\p{L}"
+  a = #2.31
 
 end BlocksTest

@@ -144,12 +144,11 @@ An XSD regular expression, matched against the whole string. -/
 #guard check "a = tstr .regexp \"[a-z]+\"" "abc" matches .ok true
 
 -- Character class subtraction: letters but not vowels.
--- Known gap: .regexp: Unicode classes and class subtraction
-#xfail check "a = tstr .regexp \"[a-z-[aeiou]]\"" "b" matches .ok true
-#xfail check "a = tstr .regexp \"[a-z-[aeiou]]\"" "a" matches .ok false
+#guard check "a = tstr .regexp \"[a-z-[aeiou]]\"" "b" matches .ok true
+#guard check "a = tstr .regexp \"[a-z-[aeiou]]\"" "a" matches .ok false
 
 -- `\d` is all Unicode digits, including the Arabic-Indic digit zero.
-#xfail check "a = tstr .regexp \"\\\\d\"" "٠" matches .ok true
+#guard check "a = tstr .regexp \"\\\\d\"" "٠" matches .ok true
 #guard check "a = tstr .regexp \"\\\\d\"" "5" matches .ok true
 
 -- `.` matches any character but `\r` or `\n`.
@@ -247,5 +246,29 @@ def within : String :=
    $message /= [4, noodles: text, sauce: text, parmesan: bool]"
 #guard check within (.array [3, "thin", .array ["basil"]]) matches .ok true
 #guard check within (.array [5, "x"]) matches .ok false
+
+end Rfc.Controls
+
+namespace Rfc.Controls
+
+/-! ## Unicode in `.regexp` (XSD Appendix F) -/
+
+#guard check "a = tstr .regexp \"\\\\p{Lu}\\\\p{Ll}*\"" "Émile" matches .ok true
+#guard check "a = tstr .regexp \"\\\\p{Lu}\\\\p{Ll}*\"" "émile" matches .ok false
+#guard check "a = tstr .regexp \"\\\\P{L}+\"" "12 !" matches .ok true
+#guard check "a = tstr .regexp \"\\\\p{IsGreekandCoptic}+\"" "αβγ" matches .ok true
+#guard check "a = tstr .regexp \"\\\\w+\"" "été" matches .ok true
+#guard check "a = tstr .regexp \"\\\\w\"" "«" matches .ok false
+#guard check "a = tstr .regexp \"\\\\i\\\\c*\"" "_x-1" matches .ok true
+#guard check "a = tstr .regexp \"\\\\i\\\\c*\"" "1x" matches .ok false
+-- A negated class with a subtraction, and a negated escape inside a class.
+#guard check "a = tstr .regexp \"[^a-z-[x]]\"" "x" matches .ok false
+#guard check "a = tstr .regexp \"[^a-z-[x]]\"" "A" matches .ok true
+#guard check "a = tstr .regexp \"[\\\\d-[0]]\"" "٣" matches .ok true
+#guard check "a = tstr .regexp \"[\\\\P{L}a]\"" "a" matches .ok true
+#guard problems "a = tstr .regexp \"\\\\p{Xx}\"" ==
+  ["1:18: error: this is not a regular expression .regexp accepts: unknown Unicode category or block \\p{Xx}"]
+#guard problems "a = tstr .regexp \"[a-c-[b]x]\"" ==
+  ["1:18: error: this is not a regular expression .regexp accepts: a class subtraction must come last in the class"]
 
 end Rfc.Controls
