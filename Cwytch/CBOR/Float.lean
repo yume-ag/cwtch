@@ -168,6 +168,22 @@ def FloatVal.compare : FloatVal → FloatVal → Option Ordering
   | .num _, .inf b => some (if b then .gt else .lt)
   | .num m, .num n => some (if m.eq n then .eq else if m.lt n then .lt else .gt)
 
+/-- The bit pattern of the double whose value is `n`, which must be one (as
+`roundTo .double` gives): the inverse of `FloatWidth.value .double`. -/
+def Num.toDoubleBits (n : Num) : Nat :=
+  if n.s = 0 then 0 else
+  let sign := if n.s < 0 then 2 ^ 63 else 0
+  let m := n.s.natAbs * 2 ^ n.q.toNat * 5 ^ n.q.toNat
+  -- n = m * 2^p, with m shifted to 53 bits: 2^52 ≤ m' < 2^53.
+  let len := Nat.bitLen (m + 1) m
+  let shift : Int := 53 - (len : Int)
+  let m' := if 0 ≤ shift then m * 2 ^ shift.toNat else m / 2 ^ (-shift).toNat
+  let e := n.p - shift
+  let biased := e + 52 + 1023
+  if 1 ≤ biased then sign + biased.toNat * 2 ^ 52 + (m' - 2 ^ 52)
+  -- Subnormal: m * 2^p = k * 2^-1074.
+  else sign + m * 2 ^ (n.p + 1074).toNat
+
 /-- Whether a value is one a float of width `w` can hold exactly: what
 `#7.25`, `#7.26` and `#7.27` (`float16`, `float32`, `float64`) mean, whatever
 width the value was encoded with (RFC 8610 §2.2.3). Infinities and NaN fit
@@ -239,5 +255,12 @@ def CBOR.floatDiag (w : FloatWidth) (bits : Nat) : String :=
       if n.s = 0 && bits / 2 ^ (e + f) % 2 == 1 then "-0.0"
       else Num.shortest .double n
   value ++ width
+
+/-- The value of a number. -/
+def CBOR.numValue? : CBOR → Option FloatVal
+  | .uint n => some (.num (.ofInt n))
+  | .nint n => some (.num (.ofInt (-1 - n)))
+  | .float w bits => some (w.value bits)
+  | _ => none
 
 end Cwytch

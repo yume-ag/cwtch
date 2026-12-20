@@ -1,6 +1,7 @@
 import Cwytch.CBOR
 import Cwytch.CBOR.Decode
 import Cwytch.Ast
+import Cwytch.CBOR.Encode
 
 /-!
 # What a schema means
@@ -49,7 +50,7 @@ decreasing_by omega
 
 /-- The types that are matched without looking inside the item. -/
 def Ty.isPrim : Ty → Bool
-  | .any | .nothing _ | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
+  | .any | .nothing _ | .eqVal _ | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
   | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
   | .cmp _ _ | .notLit _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
   | _ => false
@@ -59,10 +60,40 @@ its nearest double (ADR 0005), so this is exact. -/
 def floatEq (w : FloatWidth) (bits : Nat) : Num → Bool := fun n =>
   (w.value bits).compare (.num n) == some .eq
 
+/-- Whether two data items are equal as items nested in arrays, maps and tags
+are (RFC 8610 §3.8.6): numbers if their values are and both are integers or
+both floats; arrays pairwise, in order; maps by their pairs, in any order;
+tags by number and content. `fuel` bounds the depth. -/
+def CBOR.eqNested : Nat → CBOR → CBOR → Bool
+  | 0, _, _ => false
+  | fuel + 1, a, b => match a, b with
+    | .uint x, .uint y | .nint x, .nint y => x == y
+    | .float w x, .float w' y => (w.value x).compare (w'.value y) == some .eq
+    | .bytes x, .bytes y => x == y
+    | .text x, .text y => x == y
+    | .bool x, .bool y => x == y
+    | .null, .null | .undefined, .undefined => true
+    | .array xs, .array ys =>
+      xs.length == ys.length && (xs.zip ys).all fun (x, y) => CBOR.eqNested fuel x y
+    | .map ps, .map qs =>
+      ps.length == qs.length &&
+        ps.all fun (k, v) => qs.any fun (k', v') => CBOR.eqNested fuel k k' && CBOR.eqNested fuel v v'
+    | .tag n x, .tag m y => n == m && CBOR.eqNested fuel x y
+    | _, _ => false
+
+/-- Whether `v` equals `c` as `.eq` compares them (RFC 8610 §3.8.6): two numbers
+by value, whether integers or floats; anything else as `eqNested` does. The
+encoding of `c` is longer than it is deep, so it is fuel enough. -/
+def CBOR.eqValue (c v : CBOR) : Bool :=
+  match c.numValue?, v.numValue? with
+  | some x, some y => x.compare y == some .eq
+  | _, _ => CBOR.eqNested ((CBOR.encode c).length + 1) c v
+
 /-- Whether `v` is the literal `t` (a text, byte string or boolean literal). -/
 def litMatch : Ty → CBOR → Bool
   | .textLit s, .text s' => s == s'
   | .bytesLit b, .bytes b' => b == b'
+  | .eqVal c, v => c.eqValue v
   | .boolLit b, .bool b' => b == b'
   | .floatLit n, .float w bits => floatEq w bits n
   | _, _ => false
@@ -70,6 +101,7 @@ def litMatch : Ty → CBOR → Bool
 /-- Whether `v` matches a type for which `isPrim` holds. -/
 def primMatch : Ty → CBOR → Bool
   | .any, _ => true
+  | .eqVal c, v => c.eqValue v
   | .uint, .uint _ => true
   | .nint, .nint _ => true
   | .tstr, .text _ => true
@@ -93,7 +125,7 @@ def primMatch : Ty → CBOR → Bool
     | none => op == .ne
   | .cmp op n, v => match v.toInt? with
     | some i => op.holds ((FloatVal.num (.ofInt i)).compare (.num n) |>.getD .eq)
-    | none => false
+    | none => op == .ne
   | .floatW w, .float w' bits => (w'.value bits).fits w
   | .floatLit n, .float w bits => floatEq w bits n
   | .rangeF lo hi incl, .float w bits =>

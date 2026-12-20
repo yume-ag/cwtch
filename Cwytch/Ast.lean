@@ -59,6 +59,9 @@ mutual
 /-- CDDL types: each denotes a set of CBOR data items. -/
 inductive Ty where
   | any
+  /-- A value equal to `c`, as `.eq` compares (RFC 8610 §3.8.6): numbers by value,
+  and inside arrays, maps and tags also by kind (integer or float). -/
+  | eqVal (c : CBOR)
   /-- Matches nothing: an empty choice, such as a socket with nothing plugged in
   (RFC 8610 §3.9) or `&()`. `name` is what it stands for, for explanations. -/
   | nothing (name : String)

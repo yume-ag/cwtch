@@ -79,6 +79,7 @@ mutual
 partial def Ty.describe : Ty → String
   | .any => "any"
   | .nothing n => s!"{n} (no choices)"
+  | .eqVal c => CBOR.toDiag c
   | .uint => "uint"
   | .nint => "nint"
   | .tstr => "tstr"

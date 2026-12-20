@@ -26,6 +26,7 @@ deriving instance ToExpr for Occ
 deriving instance ToExpr for CmpOp
 deriving instance ToExpr for FloatWidth
 deriving instance ToExpr for Num
+deriving instance ToExpr for CBOR
 deriving instance ToExpr for CharClass
 deriving instance ToExpr for Regex
 deriving instance ToExpr for Ty, Group

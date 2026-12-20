@@ -308,6 +308,13 @@ def _root_.Cwytch.Ty.mayBe (no : Ty → Bool) : Ty → Bool
   | .size t _ _ | .bits t _ => t.mayBe no
   | t => !no t
 
+/-- The types the ordering controls aren't defined for: not numbers (RFC 8610
+§3.8.6). -/
+def notNumeric : Ty → Bool
+  | .tstr | .bstr | .textLit _ | .bytesLit _ | .array _ | .map _ | .tag .. | .bool | .boolLit _
+  | .null | .undefined | .regexp .. | .nothing _ => true
+  | _ => false
+
 /-- The types `.size` isn't defined for: neither strings nor unsigned integers
 (RFC 8610 §3.8.1). -/
 def notSizeable : Ty → Bool
@@ -525,32 +532,64 @@ partial def ty1 : Type1 → M Ty
     | "lt" | "le" | "gt" | "ge" =>
       let cmp : CmpOp := match op.str with
         | "lt" => .lt | "le" => .le | "gt" => .gt | _ => .ge
+      let base ← ty2 t
+      unless base.mayBe notNumeric do
+        err op.pos s!".{op.str} is only defined for numbers"
       let n ← match arg with
         | .value (.float src) pos => floatLit pos src
         | _ => pure (Num.ofInt (← bound arg))
-      return .and (← ty2 t) (.cmp cmp n)
+      return .and base (.cmp cmp n)
     -- `.default` implies `.ne` (§3.8.6): the default value isn't sent.
     | "eq" | "ne" | "default" =>
       let base ← ty2 t
       let eq := op.str == "eq"
-      -- The controller: a single integer, text, byte string or boolean.
-      let lit : Option Ty ← match arg with
-        | .value (.int ..) _ | .ref _ [] =>
-          match arg with
-          | .ref n [] =>
-            if n.str == "true" || n.str == "false" then pure (some (.boolLit (n.str == "true")))
-            else pure (some (.cmp (if eq then .eq else .ne) (Num.ofInt (← bound arg))))
-          | _ => pure (some (.cmp (if eq then .eq else .ne) (Num.ofInt (← bound arg))))
-        | .value v pos =>
-          match ← valueTy pos v with
-          | t@(.textLit _) | t@(.bytesLit _) | t@(.floatLit _) => pure (some (if eq then t else .notLit t))
-          | _ => pure none
-        | _ => pure none
-      match lit with
-      | some (.boolLit b) => return .and base (if eq then .boolLit b else .notLit (.boolLit b))
-      | some l => return .and base l
-      | none => unsupported op.pos s!".{op.str} with a controller that isn't a single number, text, byte string or boolean"
+      let some c ← controllerValue arg |
+        err op.pos s!".{op.str} needs a single value as its controller: a number, a text or byte string, true, false, null, undefined, or an array, map or tag of them"
+      -- Numbers compare by value, whether integers or floats.
+      return .and base <| match c.numValue? with
+        | some (.num n) => .cmp (if eq then .eq else .ne) n
+        | _ => if eq then .eqVal c else .notLit (.eqVal c)
     | o => unsupported op.pos s!"the control operator .{o}"
+
+/-- The single value the controller of `.eq`, `.ne` or `.default` stands for, as
+a data item, if it is one: a number, a text or byte string, `true`, `false`,
+`null`, `undefined`, the name of an integer rule, or an array, map or tag of
+such values. -/
+partial def controllerValue : Type2 → M (Option CBOR)
+  | .value (.float src) pos => do
+    return some (.float .double (← floatLit pos src).toDoubleBits)
+  | .value v pos => do
+    match ← valueTy pos v with
+    | .intLit i => return some (CBOR.ofInt i)
+    | .textLit s => return some (.text s)
+    | .bytesLit b => return some (.bytes b)
+    | _ => return none
+  | .ref n [] => do
+    match n.str with
+    | "true" => return some (.bool true)
+    | "false" => return some (.bool false)
+    | "null" | "nil" => return some .null
+    | "undefined" => return some .undefined
+    | _ => try return some (CBOR.ofInt (← bound (.ref n []))) catch _ => return none
+  | .paren (.choice [.plain t]) => controllerValue t
+  | .tag (some n) (.choice [.plain t]) _ => return (CBOR.tag n) <$> (← controllerValue t)
+  | .array (.choice [items]) => do
+    let vs ← items.mapM fun
+      | .mk _ (.member none none (.choice [.plain t])) _ => controllerValue t
+      | _ => return none
+    return (vs.mapM id).map CBOR.array
+  | .map (.choice [items]) => do
+    let kvs ← items.mapM fun
+      | .mk _ (.member none (some k) (.choice [.plain t])) _ => do
+        let key ← match k with
+          | .bare n => pure (some (CBOR.text n.str))
+          | .value v pos => controllerValue (.value v pos)
+          | .type (.plain kt) _ => controllerValue kt
+          | _ => pure none
+        return (·, ·) <$> key <*> (← controllerValue t)
+      | _ => return none
+    return (kvs.mapM id).map CBOR.map
+  | _ => return none
 
 /-- A generic argument, which must be a type. -/
 partial def arg (t : Type1) : M Ty := do
