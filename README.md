@@ -40,6 +40,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwytch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
 | `Cwytch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
+| `Cwytch/Json.lean` | JSON output for other programs, without the `Lean` package |
 | `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
 | `Cwytch/Format.lean` | A printer from that tree back to CDDL text |
@@ -149,7 +150,8 @@ lake build cwytch          # builds .lake/build/bin/cwytch
 cwytch check    SCHEMA...   # report every problem in a schema
 cwytch format   SCHEMA...   # print a schema in a standard layout
 cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
-cwytch validate [--rule NAME] [--hex] [--annotate] --cbor DATA SCHEMA...
+cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
+                (--cbor DATA)... [--cbor-list FILE] SCHEMA...
 ```
 
 `example/` has small specs and CBOR files, valid and not, to try these on;
@@ -160,6 +162,26 @@ input) against a rule, by default the first. It needs only the rules that
 rule uses, so it works even if other parts of the schema aren't supported.
 Exit status is 0 for success, 1 for errors in a schema or invalid data, and 2
 for input that couldn't be read. `cwytch --help` has the details.
+
+`validate` can check many inputs against the same schema, which is read
+once: repeat `--cbor`, or name the inputs in a file, one per line, with
+`--cbor-list` (`-` reads the list from standard input). An input that can't
+be read is reported and the others are still checked.
+
+For other programs, `--format json` writes one JSON object per input, each on
+its own line (JSON Lines):
+
+```
+{"file":"a.cbor","rule":"pairs","result":"valid"}
+{"file":"b.cbor","rule":"pairs","result":"invalid","failure":{"path":"$[2]","reason":"left over: a repetition of (uint, tstr) stopped here, as this should be uint"}}
+{"file":"c.cbor","rule":"pairs","result":"error","error":"it is not CBOR the validator can read: byte 2: the input ends in the middle of an item"}
+```
+
+`result` is `valid` or `invalid`, or `error` when the input couldn't be read
+as CBOR, so there is no verdict. With `--annotate`, each object also has a
+`tree`: the annotated data shown below, as nested objects with the fields
+`label`, `value`, `key` (for a map member), `rules`, `ty`, `status` (`ok`,
+`fail` or `unchecked`), `reason` and `children`.
 
 When data doesn't match, `validate` says where and why, and shows the data
 annotated with the rules and types its parts were matched against, pruned to

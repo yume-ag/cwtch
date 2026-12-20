@@ -1,6 +1,7 @@
 import CwytchTest.Util
 import CwytchTest.Blocks
 import CwytchTest.CBOR
+import CwytchTest.Cli
 import CwytchTest.Conway
 import CwytchTest.Errors
 import CwytchTest.Examples

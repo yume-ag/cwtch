@@ -5,6 +5,7 @@ import Cwytch.Load
 import Cwytch.Validator
 import Cwytch.CBOR.Decode
 import Cwytch.Explain
+import Cwytch.Json
 
 /-!
 # The `cwytch` command
@@ -13,7 +14,8 @@ import Cwytch.Explain
 cwytch check    SCHEMA...
 cwytch format   SCHEMA...
 cwytch rules    SCHEMA...
-cwytch validate [--rule NAME] [--hex] [--annotate] --cbor DATA SCHEMA...
+cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
+                (--cbor DATA)... [--cbor-list FILE] SCHEMA...
 ```
 
 A schema can be split over several files, which are read as one, in order.
@@ -31,11 +33,13 @@ Usage:
   cwytch format   SCHEMA...   Print a schema in a standard layout.
   cwytch rules    SCHEMA...   List the rules of a schema, and whether each can
                               be used for validation.
-  cwytch validate [--rule NAME] [--hex] [--annotate] --cbor DATA SCHEMA...
+  cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
+                  (--cbor DATA)... [--cbor-list FILE] SCHEMA...
                               Check CBOR data against a rule (by default the
                               first rule of the schema). If it doesn't match,
                               show where and why, on the parts of the data
-                              that failed.
+                              that failed. Each input is checked in turn
+                              against the same schema.
   cwytch help | --help        Show this message.
   cwytch --version            Show the version.
 
@@ -43,35 +47,55 @@ A schema may be split over several files; they are read as one, in order.
 
 Options:
   -r, --rule NAME   The rule to check data against.
-  -c, --cbor FILE   The CBOR data to check, or - for standard input.
+  -c, --cbor FILE   CBOR data to check, or - for standard input. May be given
+                    more than once.
+      --cbor-list FILE
+                    A file naming CBOR data to check, one path per line, or -
+                    for standard input.
       --hex         The data is written in hex (whitespace is ignored).
   -a, --annotate    Show the whole data, each part with the rule and type it
                     matched (✓), failed (✗) or wasn't checked against (·).
+      --format F    text (the default), or json: one JSON object per input,
+                    on its own line (JSON Lines), with the fields file, rule,
+                    result (valid, invalid or error), failure (path and
+                    reason) or error, and with --annotate the tree.
 
 Exit status: 0 for success, 1 if a schema has errors or data is not valid,
-2 if the input couldn't be read.
+2 if an input couldn't be read (with several inputs, the others are still
+checked).
 
 Not everything in RFC 8610 is supported yet; `check` and `rules` say what
 isn't. `format` keeps comments before and after rules and group entries, and
 moves comments from elsewhere to the nearest of those places."
 
+inductive OutFormat where
+  | text
+  | json
+  deriving BEq
+
 structure Opts where
   rule : Option String := none
-  cbor : Option String := none
+  cbor : Array String := #[]
+  cborList : Option String := none
   hex : Bool := false
   annotate : Bool := false
+  format : OutFormat := .text
   files : Array String := #[]
 
 def parseOpts : List String → Opts → Except String Opts
   | [], o => .ok o
   | "-r" :: n :: rest, o | "--rule" :: n :: rest, o => parseOpts rest { o with rule := some n }
-  | "-c" :: f :: rest, o | "--cbor" :: f :: rest, o => parseOpts rest { o with cbor := some f }
+  | "-c" :: f :: rest, o | "--cbor" :: f :: rest, o => parseOpts rest { o with cbor := o.cbor.push f }
+  | "--cbor-list" :: f :: rest, o => parseOpts rest { o with cborList := some f }
+  | "--format" :: "text" :: rest, o => parseOpts rest { o with format := .text }
+  | "--format" :: "json" :: rest, o => parseOpts rest { o with format := .json }
+  | "--format" :: f :: _, _ => .error s!"unknown format {f}: use text or json"
   | "--hex" :: rest, o => parseOpts rest { o with hex := true }
   | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o with annotate := true }
   | "--" :: rest, o => .ok { o with files := o.files ++ rest.toArray }
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
-      if ["-r", "--rule", "-c", "--cbor"].contains a then .error s!"{a} needs a value"
+      if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format"].contains a then .error s!"{a} needs a value"
       else .error s!"unknown option {a}"
     else parseOpts rest { o with files := o.files.push a }
 
@@ -145,8 +169,64 @@ def rules (o : Opts) : CliM Unit := do
   for (n, k, s) in rows do
     IO.println s!"{n.pushn ' ' (w - n.length)}  {k.pushn ' ' (5 - k.length)}  {s}"
 
+/-- What checking one input gave. -/
+inductive Outcome where
+  /-- It matches; the tree, if asked for. -/
+  | valid (tree : Option Annot)
+  /-- It doesn't match: the first failure (path and reason), and the tree. -/
+  | invalid (failure : Option (String × String)) (tree : Annot)
+  /-- It couldn't be read as CBOR, so there is no verdict. -/
+  | error (msg : String)
+
+/-- Check the data in `path` (or standard input, for `-`) against `schema`.
+`full` keeps the whole tree; otherwise an invalid one is pruned to its
+failures. -/
+def checkInput (schema : Schema) (hex full : Bool) (path : String) : IO Outcome := do
+  let read : IO ByteArray := if path == "-" then do readAll (← IO.getStdin) else IO.FS.readBinFile path
+  let raw ← match ← read.toBaseIO with
+    | .ok b => pure b
+    -- The first line: the rest repeats the path.
+    | .error e => return .error s!"can't read it: {((toString e).splitOn "\n").head!}"
+  let some bytes := cborBytes raw hex | return .error "it is not hex"
+  match CBOR.decode bytes with
+  | .error e => return .error s!"it is not CBOR the validator can read: {e}"
+  | .ok v =>
+    match explain schema v with
+    | none => return .valid (if full then some (annotate schema v) else none)
+    | some a => return .invalid a.firstFailure (if full then a else a.prune)
+
+/-- One input's outcome as a line of JSON Lines, with its tree if `full`. -/
+def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
+  | .valid tree =>
+    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "valid")),
+      ("tree", tree.map Annot.toJson)]
+  | .invalid failure tree =>
+    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "invalid")),
+      ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)]),
+      ("tree", if full then some tree.toJson else none)]
+  | .error msg =>
+    .obj [("file", .str path), ("rule", .str root), ("result", .str "error"), ("error", .str msg)]
+
+/-- The inputs named by `--cbor` and `--cbor-list`, in that order. -/
+def inputs (o : Opts) : CliM (Array String) := do
+  let listed ← match o.cborList with
+    | none => pure #[]
+    | some src =>
+      let fromStdin : IO (Option String) := do pure (String.fromUTF8? (← readAll (← IO.getStdin)))
+      let text ← if src == "-" then do
+          match ← fromStdin.toBaseIO with
+          | .ok (some s) => pure s
+          | _ => failWith "cwytch: can't read the list of inputs from standard input"
+        else readText src
+      pure ((text.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray)
+  let all := o.cbor ++ listed
+  if all.isEmpty then failWith "cwytch: validate needs --cbor DATA or --cbor-list FILE"
+  if (all.filter (· == "-")).size + (if o.cborList == some "-" then 1 else 0) > 1 then
+    failWith "cwytch: standard input can only be read once"
+  return all
+
 def validate (o : Opts) : CliM Unit := do
-  let some dataPath := o.cbor | failWith "cwytch: validate needs --cbor DATA"
+  let paths ← inputs o
   let r ← resolveAll o.files
   let some root := o.rule <|> r.firstRule? | failWith "cwytch: the schema has no rules"
   let schema ← match r.schema root with
@@ -154,21 +234,27 @@ def validate (o : Opts) : CliM Unit := do
     | .error ds =>
       failWith (s!"cwytch: rule {root} can't be used for validation:\n" ++
         "\n".intercalate (ds.toList.map toString)) 1
-  let raw ← readBytes dataPath
-  let some bytes := cborBytes raw o.hex | failWith s!"cwytch: {dataPath} is not hex"
-  let v ← match CBOR.decode bytes with
-    | .ok v => pure v
-    | .error e => failWith s!"cwytch: {dataPath} is not CBOR the validator can read: {e}"
-  match explain schema v with
-  | none =>
-    IO.println s!"valid: {dataPath} matches {root}"
-    if o.annotate then IO.println (annotate schema v).render
-  | some a =>
-    let first := match a.firstFailure with
-      | some (path, msg) => s!"\n  at {path}: {msg}"
-      | none => ""
-    let tree := if o.annotate then a.render else a.prune.render
-    failWith s!"invalid: {dataPath} does not match {root}{first}\n\n{tree}" 1
+  let mut code : UInt32 := 0
+  for path in paths do
+    let out ← checkInput schema o.hex o.annotate path
+    match o.format with
+    | .json => IO.println (out.toJson path root o.annotate).render
+    | .text =>
+      match out with
+      | .valid tree =>
+        IO.println s!"valid: {path} matches {root}"
+        if let some t := tree then IO.println t.render
+      | .invalid failure tree =>
+        let first := match failure with
+          | some (p, m) => s!"\n  at {p}: {m}"
+          | none => ""
+        IO.println s!"invalid: {path} does not match {root}{first}\n\n{tree.render}"
+        -- Set the next input apart from the tree.
+        if paths.size > 1 then IO.println ""
+      | .error msg => IO.eprintln s!"cwytch: {path}: {msg}"
+    code := max code (match out with | .valid _ => 0 | .invalid .. => 1 | .error _ => 2)
+  -- The results are already written; only the exit status is left.
+  if code != 0 then throw { msg := "", code }
 
 def run (args : List String) : CliM Unit := do
   match args with

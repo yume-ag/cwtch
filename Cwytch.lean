@@ -13,6 +13,7 @@ import Cwytch.Parse
 import Cwytch.Format
 import Cwytch.Resolve
 import Cwytch.Load
+import Cwytch.Json
 import Cwytch.Syntax
 import Cwytch.Syntax.File
 import Cwytch.Cli
