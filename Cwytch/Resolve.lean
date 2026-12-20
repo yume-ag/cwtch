@@ -299,6 +299,31 @@ def decodeQuoted (s : String) : List UInt8 :=
 
 /-! ## Lowering -/
 
+/-- Whether some value of `t` could be of a kind that `no` doesn't rule out,
+looking through choices and intersections. Rules and parameters aren't looked
+into, so they may be anything (ADR 0006). -/
+def _root_.Cwytch.Ty.mayBe (no : Ty → Bool) : Ty → Bool
+  | .alt a b => a.mayBe no || b.mayBe no
+  | .and a b => a.mayBe no && b.mayBe no
+  | .size t _ _ | .bits t _ => t.mayBe no
+  | t => !no t
+
+/-- The types `.size` isn't defined for: neither strings nor unsigned integers
+(RFC 8610 §3.8.1). -/
+def notSizeable : Ty → Bool
+  | .nint | .array _ | .map _ | .tag .. | .bool | .boolLit _ | .null | .undefined
+  | .floatW _ | .floatLit _ | .rangeF .. | .nothing _ => true
+  | .intLit i => i < 0
+  | .range _ hi => hi < 0
+  | _ => false
+
+/-- The types that are not byte strings, for `.cbor` and `.cborseq` (RFC 8610
+§3.8.4). -/
+def notBytes : Ty → Bool
+  | .bstr | .bytesLit _ | .any | .ref .. | .param _ | .cbor .. | .notLit _ => false
+  | .alt .. | .and .. | .size .. | .bits .. => false
+  | _ => true
+
 structure Ctx where
   infos : Std.HashMap String Info
   kinds : Std.HashMap String Kind
@@ -456,18 +481,31 @@ partial def ty1 : Type1 → M Ty
     match op.str with
     | "size" =>
       let base ← ty2 t
+      unless base.mayBe notSizeable do
+        err op.pos ".size is only defined for text strings, byte strings and unsigned integers"
       let nat (i : Int) : M Nat := do
         if i < 0 then err op.pos ".size can't be negative" else pure i.toNat
-      match arg with
-      | .paren (.choice [.range lo incl hi]) =>
-        let l ← nat (← bound lo)
-        let h ← nat (← bound hi)
-        return .size base l (if incl then h else h - 1)
-      | _ =>
-        let n ← nat (← bound arg)
-        return .size base n n
-    | "cbor" => return .cbor (← ty2 t) (← ty2 arg) false
-    | "cborseq" => return .cbor (← ty2 t) (← ty2 arg) true
+      -- The controller is a type: a choice of sizes and ranges of sizes. Each
+      -- is a span `lo .. hi`, or none if it is empty.
+      let span : Type1 → M (Option (Nat × Nat))
+        | .range lo incl hi => do
+          let l ← nat (← bound lo)
+          let h ← bound hi
+          let h := if incl then h else h - 1
+          return if h < l then none else some (l, h.toNat)
+        | .plain t2 => do let n ← nat (← bound t2); return some (n, n)
+        | _ => err op.pos ".size needs a size, a range of sizes, or a choice of them"
+      let alts : List Type1 := match arg with
+        | .paren (.choice ts) => ts
+        | t2 => [.plain t2]
+      let spans := (← alts.mapM span).filterMap id
+      if spans.isEmpty then return .nothing ".size with no sizes"
+      return altAll (spans.map fun (l, h) => .size base l h)
+    | "cbor" | "cborseq" =>
+      let base ← ty2 t
+      unless base.mayBe notBytes do
+        err op.pos s!".{op.str} is only defined for byte strings"
+      return .cbor base (← ty2 arg) (op.str == "cborseq")
     -- RFC 8610 §3.8.5: both have the semantics of an intersection.
     | "and" | "within" => return .and (← ty2 t) (← ty2 arg)
     | "bits" => return .bits (← ty2 t) (← ty2 arg)

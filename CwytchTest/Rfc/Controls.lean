@@ -58,19 +58,27 @@ The controller is a type, so `(1 / 3)` names two allowed sizes; a
 only a byte/text string or uint (§3.8.1). -/
 
 -- A choice controller: lengths 1 and 3 match, 2 does not.
--- Known gap: .size with any controller type, and target checks for .size/.cborseq
-#xfail check "a = bstr .size (1 / 3)" (.bytes [0x01]) matches .ok true
-#xfail check "a = bstr .size (1 / 3)" (.bytes [0x01, 0x02, 0x03]) matches .ok true
-#xfail check "a = bstr .size (1 / 3)" (.bytes [0x01, 0x02]) matches .ok false
+#guard check "a = bstr .size (1 / 3)" (.bytes [0x01]) matches .ok true
+#guard check "a = bstr .size (1 / 3)" (.bytes [0x01, 0x02, 0x03]) matches .ok true
+#guard check "a = bstr .size (1 / 3)" (.bytes [0x01, 0x02]) matches .ok false
 -- An exclusive `0 ... 0` is empty, so even the empty byte string is rejected
 -- (no Nat-underflow reading that would turn it into `.size 0`).
-#xfail check "a = bstr .size (0 ... 0)" (.bytes []) matches .ok false
+#guard check "a = bstr .size (0 ... 0)" (.bytes []) matches .ok false
+-- A choice of a size and a range, and the name of an integer rule.
+#guard check "a = tstr .size (1 / 4 .. 5)" "abcd" matches .ok true
+#guard check "a = tstr .size (1 / 4 .. 5)" "ab" matches .ok false
+#guard check "a = bstr .size (n / 1)  n = 2" (.bytes [1, 2]) matches .ok true
+-- A target that is a choice is fine if some of it can be sized: `int` is
+-- `uint / nint`.
+#guard check "a = int .size 1" 255 matches .ok true
+#guard problems "a = int .size 1" == []
+#guard problems "a = [uint] .size 1" == ["1:13: error: .size is only defined for text strings, byte strings and unsigned integers"]
 
 -- `.size` is not defined for nint, array or map targets: those are invalid
 -- schemas (a resolution error), not schemas that match nothing.
-#xfail check "a = nint .size 1" (.nint 0) matches .error _
-#xfail check "a = [uint] .size 1" (.array [1]) matches .error _
-#xfail check "a = {x: uint} .size 1" (.map [("x", 1)]) matches .error _
+#guard check "a = nint .size 1" (.nint 0) matches .error _
+#guard check "a = [uint] .size 1" (.array [1]) matches .error _
+#guard check "a = {x: uint} .size 1" (.map [("x", 1)]) matches .error _
 -- The three previous errors are schema-level, not parse failures: all three
 -- target spellings are valid CDDL syntax.
 #guard parses "a = nint .size 1" && parses "a = [uint] .size 1" &&
@@ -209,8 +217,8 @@ a word character, but symbols and letters such as `é` are. -/
 #guard check "a = bytes .cborseq [* uint]" (.bytes []) matches .ok true
 
 -- `.cborseq` needs a byte-string target (§3.8.4).
--- Known gap: .size with any controller type, and target checks for .size/.cborseq
-#xfail check "a = tstr .cborseq [uint]" "x" matches .error _
+#guard check "a = tstr .cborseq [uint]" "x" matches .error _
+#guard problems "a = uint .cbor any" == ["1:11: error: .cbor is only defined for byte strings"]
 
 /-! ## `.and` and `.within` (RFC 8610 §3.8.5)
 
