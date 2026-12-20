@@ -4,7 +4,7 @@ Date: 2026-12-20
 
 ## Status
 
-Accepted. Being implemented in stages (Bismuth task 2443e944).
+Accepted. Implemented.
 
 ## Context
 
@@ -74,6 +74,10 @@ apart to build data, so a derivation can't be rendered.
 * Derivations store the parts of the data and the types at each node
   (shared, not copied). They are built only when data is rejected, where
   `explain` runs anyway.
+* When the validator runs out of fuel there is no derivation, so the
+  explanation is a single node saying so, at the root. The walk it replaced
+  could point at the node where fuel ran out; a schema that recurses without
+  end gets the same message either way.
 * The derivation-building validator uses the plain `mapReps`, not its
   one-pass `@[csimp]` replacement; that can follow if failure explanations on
   large maps turn out to be slow.
