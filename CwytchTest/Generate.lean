@@ -70,6 +70,12 @@ def allValid (S : Schema) (count : Nat) (seed := 7) : Bool :=
   | ([], 0, 0, failed) => failed > 0
   | _ => false
 
+-- `.size` builds the kind of item the type it restricts is, so no attempt is
+-- wasted on text or integers for a byte string.
+#guard match run (schema "h = bytes .size 32\nk = h" "k") 1 20 with
+  | (vs, 0, 0, 0) => vs.length == 20
+  | _ => false
+
 -- A Conway transaction body.
 #guard allValid txBodySchema 3
 

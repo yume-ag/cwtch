@@ -26,6 +26,12 @@ if the first fails to build (out of depth, say), the next is tried.
 
 Numbers favour the edges: the ends of a range, 0, and the points where CBOR's
 encoding of an integer gets longer (23 and 24, 255 and 256, ...).
+
+Controls are built directly where that is easy: a `.size` as the kind of item
+the type it restricts is (bytes for `bytes .size 32`), strings for `.regexp`
+from the expression, bits for `.bits` from its control. Otherwise `a .and b`
+builds one side and keeps the value if the other accepts it. A map key built
+twice is dropped, and the validator decides whether the map still matches.
 -/
 
 namespace Cwytch.Gen
@@ -206,6 +212,23 @@ def floatNear (lo hi : Num) : Gen CBOR := do
     | _ => do pure { s := 2 * (← intIn (numFloor lo) (numFloor hi)) + 1, p := -1 : Num }
   return .float .double x.toDoubleBits
 
+/-- The kinds of item `.size` applies to. -/
+inductive SizeKind where
+  | text
+  | bytes
+  | uint
+  deriving Inhabited, BEq
+
+/-- An item of kind `k` whose size is between `lo` and `hi` bytes. -/
+def sized (k : SizeKind) (lo hi : Nat) : Gen CBOR :=
+  match k with
+  -- ASCII text, so that characters are bytes.
+  | .text => do
+    let n := (← intIn lo hi).toNat
+    return .text (String.ofList (← (List.range n).mapM fun _ => oneOf textChars))
+  | .bytes => do return .bytes (← bytesOf (← intIn lo hi).toNat)
+  | .uint => do return .uint (← intIn 0 (2 ^ (8 * hi) - 1)).toNat
+
 /-- A candidate for a primitive type: not always one it matches (`.ne`, say),
 so `prim` checks it. -/
 def primCandidate : Ty → Gen CBOR
@@ -228,12 +251,7 @@ def primCandidate : Ty → Gen CBOR
   | .boolLit b => return .bool b
   | .range lo hi => CBOR.ofInt <$> intIn lo hi
   | .rangeOf (.intLit lo) (.intLit hi) incl => CBOR.ofInt <$> intIn lo (if incl then hi else hi - 1)
-  | .sizeIn lo hi => do
-    match ← below 3 with
-    -- ASCII text, so that characters are bytes.
-    | 0 => .text <$> (String.ofList <$> (List.range (← (Int.toNat <$> intIn lo hi))).mapM fun _ => oneOf textChars)
-    | 1 => .bytes <$> (bytesOf (← (Int.toNat <$> intIn lo hi)))
-    | _ => .uint <$> (Int.toNat <$> intIn 0 (2 ^ (8 * hi) - 1))
+  | .sizeIn lo hi => do sized (← oneOf [.text, .bytes, .uint]) lo hi
   -- From the side of `n` the comparison allows.
   | .cmp op n => match n.toInt?, op with
     | some k, .lt => CBOR.ofInt <$> intIn (k - 65536) (k - 1)
@@ -266,6 +284,13 @@ def groupAlts : Group → List Group
   | .alt a b => groupAlts a ++ groupAlts b
   | g => [g]
 
+/-- The members of a map, each key kept only the first time, as keys compare
+(`CBOR.dupKey?`). -/
+def distinctKeys (kvs : List (CBOR × CBOR)) : List (CBOR × CBOR) :=
+  let fuel := CBOR.depthPairs kvs + 1
+  kvs.foldl (fun acc (k, v) =>
+    if acc.any (fun (k', _) => CBOR.eqNested fuel k k') then acc else acc ++ [(k, v)]) []
+
 /-- What building needs besides the schema. -/
 structure Config where
   /-- How deep a value may be, counting each step down the schema. -/
@@ -280,6 +305,22 @@ structure Config where
   deriving Inhabited
 
 variable (S : Schema) (cfg : Config)
+
+/-- The kind of item every value of `t` is, if `.size` applies to it, looking
+through references and the left of `.and`, `d` steps deep. -/
+def sizeKind : Nat → Ty → Option SizeKind
+  | 0, _ => none
+  | d + 1, t => match t with
+    | .tstr | .textLit _ | .regexp _ _ => some .text
+    | .bstr | .bytesLit _ => some .bytes
+    | .uint => some .uint
+    | .range lo _ => if 0 ≤ lo then some .uint else none
+    | .ref n args => (S.type? n args).bind (sizeKind d)
+    | .and a _ => sizeKind d a
+    | .alt a b => match sizeKind d a, sizeKind d b with
+      | some x, some y => if x == y then some x else none
+      | _, _ => none
+    | _ => none
 
 /-- Whether the validator accepts `v` as a `t`. -/
 def accepts (t : Ty) (v : CBOR) : Bool := checkTy S cfg.fuel t v == some true
@@ -307,9 +348,9 @@ def ty : Nat → Ty → Gen CBOR
       | none => failure
     | .alt .. => firstOk ((← shuffle (tyAlts t)).map (ty d))
     | .array g => .array <$> arr d g
-    | .map g => do
-      let kvs ← map d g
-      if CBOR.keysDistinct kvs then return .map kvs else failure
+    -- A key built twice is dropped the second time: the map may then have
+    -- too few members, but the validator will say so.
+    | .map g => do return .map (distinctKeys (← map d g))
     | .tagIn num t => do
       let .uint n ← prim num | failure
       .tag n <$> ty d t
@@ -332,10 +373,24 @@ def ty : Nat → Ty → Gen CBOR
       else return .bytes (CBOR.encode v)
     -- Build either side and keep a value the other side accepts too: a
     -- control such as `.size` builds better than the type it restricts.
-    | .and a b => retry 4 <| firstOk ((← shuffle [(a, b), (b, a)]).map fun (x, y) => do
-        let v ← ty d x
-        if accepts S cfg y v then return v else failure)
+    -- `t .size (lo .. hi)`, where `t` is one kind of item: an item of that
+    -- kind and size, which `t` must accept.
+    | .and a (.sizeIn lo hi) =>
+      match sizeKind S 16 a with
+      | some k => retry 8 do
+        let v ← sized k lo hi
+        if accepts S cfg a v then return v else failure
+      | none => both d a (.sizeIn lo hi)
+    | .and a b => both d a b
     | t => if t.isPrim then prim t else failure
+
+/-- A value of both `a` and `b`: build either and keep it if the other accepts
+it too. -/
+def both : Nat → Ty → Ty → Gen CBOR
+  | 0, _, _ => failure
+  | d + 1, a, b => retry 4 do firstOk ((← shuffle [(a, b), (b, a)]).map fun (x, y) => do
+      let v ← ty d x
+      if accepts S cfg y v then return v else failure)
 
 /-- The items of an array matching group `g`. -/
 def arr : Nat → Group → Gen (List CBOR)
