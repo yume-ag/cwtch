@@ -54,17 +54,10 @@ theorem head_spec (mt n : Nat) (rest : List UInt8) (hn : n < 2 ^ 64) :
   unfold head
   split
   · exact ⟨n, rest, by omega, rfl, fun _ => by simp [argument, *]⟩
-  split
-  · exact ⟨24, beBytes 1 n ++ rest, by omega, rfl, fun _ => by
-      simp [argument, argWidth, readBE_beBytes, Nat.mod_eq_of_lt, *]⟩
-  split
-  · exact ⟨25, beBytes 2 n ++ rest, by omega, rfl, fun _ => by
-      simp [argument, argWidth, readBE_beBytes, Nat.mod_eq_of_lt, *]⟩
-  split
-  · exact ⟨26, beBytes 4 n ++ rest, by omega, rfl, fun _ => by
-      simp [argument, argWidth, readBE_beBytes, Nat.mod_eq_of_lt, *]⟩
-  · exact ⟨27, beBytes 8 n ++ rest, by omega, rfl, fun _ => by
-      simp [argument, argWidth, readBE_beBytes, Nat.mod_eq_of_lt, *]⟩
+  -- An argument in the bytes after the initial byte: 1, 2, 4 or 8 of them.
+  repeat' split
+  all_goals exact ⟨_, _, by omega, rfl, fun _ => by
+    simp [argument, argWidth, readBE_beBytes, Nat.mod_eq_of_lt, *]⟩
 
 /-! ## Items -/
 
@@ -126,10 +119,8 @@ theorem item_encode (budget : Nat) : ∀ (v : CBOR) (d : Nat) (rest : List UInt8
     simp only [encodable, decide_eq_true_eq] at he
     cases w <;> simp_all [encode, item, Decode.simple, initial, FloatWidth.ai, FloatWidth.bytes,
       readBE_beBytes, Nat.mod_eq_of_lt]
-  | .bool false, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
-  | .bool true, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
-  | .null, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
-  | .undefined, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
+  | .bool b, _ + 1, rest, _, _ => by cases b <;> simp [encode, item, Decode.simple]
+  | .null, _ + 1, rest, _, _ | .undefined, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
   | .simple n, _ + 1, rest, he, _ => by
     simp only [encodable, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at he
     rcases he with h | ⟨h1, h2⟩

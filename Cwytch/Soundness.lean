@@ -25,24 +25,15 @@ theorem arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
     intro allow k r h
     by_cases hne : allow = some 0
     · subst hne; simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
-    · simp only [arrReps, hne, ite_false, Option.bind_eq_bind] at h
-      cases hx : f x with
-      | none => simp [hx] at h
-      | some b =>
-        cases b with
-        | false =>
-          simp [hx] at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact .stop hne (hf _ _ hx)
-        | true =>
-          simp only [hx, Option.bind_some, ite_true] at h
-          cases hr : arrReps f (Occ.dec allow) xs with
-          | none => simp [hr] at h
-          | some p =>
-            obtain ⟨k', r'⟩ := p
-            simp [hr] at h
-            obtain ⟨rfl, rfl⟩ := h
-            exact .step hne (hf _ _ hx) (ih hr)
+    · simp only [arrReps, hne, ite_false, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨b, hx, h⟩ := h
+      cases b with
+      | false => simp at h; obtain ⟨rfl, rfl⟩ := h; exact .stop hne (hf _ _ hx)
+      | true =>
+        simp only [ite_true, Option.bind_eq_some_iff] at h
+        obtain ⟨⟨k', r'⟩, hr, h⟩ := h
+        simp at h; obtain ⟨rfl, rfl⟩ := h
+        exact .step hne (hf _ _ hx) (ih hr)
 
 theorem mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
@@ -53,35 +44,28 @@ theorem mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cu
   | cons p kvs ih =>
     obtain ⟨a, b⟩ := p
     intro r h
-    simp only [mapPick] at h
-    cases hka : fk a with
-    | none => simp [hka] at h
-    | some kb =>
-      cases kb with
+    simp only [mapPick, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨kb, hka, h⟩ := h
+    -- Passing over the member: the rest of the pick comes from the other members.
+    have skip : ∀ {c}, (do let r ← mapPick fk fv c kvs; pure (r.cons (a, b))) = some r →
+        ∃ r', mapPick fk fv c kvs = some r' ∧ r = r'.cons (a, b) := fun h => by
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨r', hr, h⟩ := h; exact ⟨r', hr, by simp at h; exact h.symm⟩
+    cases kb with
+    | false =>
+      obtain ⟨r', hr, rfl⟩ := skip (by simpa using h)
+      exact .skipKey (hk _ _ hka) (ih hr)
+    | true =>
+      simp only [ite_true, Option.bind_eq_some_iff] at h
+      obtain ⟨vb, hvb, h⟩ := h
+      cases vb with
+      | true => simp at h; subst h; exact .hit (hk _ _ hka) (hv _ _ hvb)
       | false =>
-        simp only [hka, Option.bind_eq_bind, Option.bind_some, Bool.false_eq_true, ite_false] at h
-        cases hr : mapPick fk fv cut kvs with
-        | none => simp [hr] at h
-        | some r' =>
-          simp [hr] at h; subst h
-          exact .skipKey (hk _ _ hka) (ih hr)
-      | true =>
-        simp only [hka, Option.bind_eq_bind, Option.bind_some, ite_true] at h
-        cases hvb : fv b with
-        | none => simp [hvb] at h
-        | some vb =>
-          cases vb with
-          | true => simp [hvb] at h; subst h; exact .hit (hk _ _ hka) (hv _ _ hvb)
-          | false =>
-            cases cut with
-            | true => simp [hvb] at h; subst h; exact .cut (hk _ _ hka) (hv _ _ hvb)
-            | false =>
-              simp only [hvb, Option.bind_some, Bool.false_eq_true, ite_false] at h
-              cases hr : mapPick fk fv false kvs with
-              | none => simp [hr] at h
-              | some r' =>
-                simp [hr] at h; subst h
-                exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr)
+        cases cut with
+        | true => simp at h; subst h; exact .cut (hk _ _ hka) (hv _ _ hvb)
+        | false =>
+          obtain ⟨r', hr, rfl⟩ := skip (by simpa using h)
+          exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr)
 
 theorem mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :

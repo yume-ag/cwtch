@@ -211,6 +211,7 @@ def parseError (s : String) : String :=
 #guard parseError "" == "1:1: a CDDL file needs at least one rule (RFC 8610, Appendix B)"
 -- CRLF line ends are fine, in comments too.
 #guard parses "; first\r\na = 1 ; one\r\nb = 2\r\n"
+#guard fmt "; c\r\na = 1\r\n" == "; c\na = 1\n"
 -- `0` and `0.5` are numbers; a hex float with an exponent is fine.
 #guard parses "a = 0  b = 0.5  c = 0x1.8p1  d = -0"
 -- JSON escapes in an unprefixed byte string, and a surrogate pair.

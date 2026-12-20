@@ -171,7 +171,7 @@ partial def skipWs : P Unit := do
       -- `COMMENT = ";" *PCHAR CRLF`
       let rec toEol : P Unit := do
         match ← peek? with
-        | some c =>
+        | some _ =>
           if (← eolLen) > 0 then pure ()
           else
             if ← isControl then fail "a comment can't hold a control character (RFC 8610, Appendix B)"
@@ -179,7 +179,6 @@ partial def skipWs : P Unit := do
         | none => failAt start "a comment must end with a newline (RFC 8610, Appendix B)"
       toEol
       let text ← slice (start + 1) (← get).pos
-      let text := if text.endsWith "\r" then text.dropEnd 1 |>.toString else text
       modify fun s => { s with comments := s.comments.push (start, text) }
       skipWs
     else pure ()
