@@ -151,7 +151,7 @@ def decodeErr (s : String) : String :=
 #guard (CBOR.decode (hex "7f61616162ff")).toOption.map CBOR.toDiag == some "\"ab\""
 #guard (CBOR.decode (hex "c24101")).toOption.map CBOR.toDiag == some "2(h'01')"
 #guard (CBOR.decode (hex "3903e7")).toOption.map CBOR.toDiag == some "-1000"
-#guard decodeErr "f97e00" == "byte 0: floats aren't supported yet"
+#guard (CBOR.decode (hex "f97e00")).toOption.map CBOR.toDiag == some "NaN_1"
 #guard decodeErr "5a00000010" ==
   "byte 5: a string of 16 bytes runs past the end of the input"
 

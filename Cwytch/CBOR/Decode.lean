@@ -1,4 +1,5 @@
 import Cwytch.CBOR
+import Cwytch.CBOR.Float
 
 /-!
 # Decoding CBOR
@@ -84,14 +85,20 @@ def chunks (mt : Nat) : Nat → List UInt8 → List UInt8 → Except Failure (Li
       let (c, bs) ← take (n.getD 0) bs
       chunks mt budget (acc ++ c) bs
 
-/-- An item of major type 7: `false`, `true`, `null` or `undefined`. -/
+/-- An item of major type 7: `false`, `true`, `null`, `undefined` or a float. -/
 def simple (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (CBOR × List UInt8) :=
+  let float (w : FloatWidth) : Except Failure (CBOR × List UInt8) :=
+    match readBE w.bytes 0 bs with
+    | some (n, rest) => .ok (.float w n, rest)
+    | none => fail [] "the input ends in the middle of an item"
   match ai with
   | 20 => .ok (.bool false, bs)
   | 21 => .ok (.bool true, bs)
   | 22 => .ok (.null, bs)
   | 23 => .ok (.undefined, bs)
-  | 25 | 26 | 27 => fail start "floats aren't supported yet"
+  | 25 => float .half
+  | 26 => float .single
+  | 27 => float .double
   | 31 => fail start "a break with no indefinite-length item to end"
   | _ => fail start "simple values other than false, true, null and undefined aren't supported yet"
 
@@ -225,6 +232,7 @@ partial def toDiag : CBOR → String
   | .array xs => "[" ++ ", ".intercalate (xs.map toDiag) ++ "]"
   | .map kvs => "{" ++ ", ".intercalate (kvs.map fun (k, v) => toDiag k ++ ": " ++ toDiag v) ++ "}"
   | .tag t v => s!"{t}({toDiag v})"
+  | .float w bits => CBOR.floatDiag w bits
   | .bool b => toString b
   | .null => "null"
   | .undefined => "undefined"

@@ -116,6 +116,10 @@ theorem item_encode (budget : Nat) : ∀ (v : CBOR) (d : Nat) (rest : List UInt8
     simp only [encode, List.append_assoc]
     head_step 6 t, encode v ++ rest, he.1
     simp [item_encode budget v d rest he.2 (by omega)]
+  | .float w bits, _ + 1, rest, he, _ => by
+    simp only [encodable, decide_eq_true_eq] at he
+    cases w <;> simp_all [encode, item, simple, initial, FloatWidth.ai, FloatWidth.bytes,
+      readBE_beBytes, Nat.mod_eq_of_lt]
   | .bool false, _ + 1, rest, _, _ => by simp [encode, item, simple]
   | .bool true, _ + 1, rest, _, _ => by simp [encode, item, simple]
   | .null, _ + 1, rest, _, _ => by simp [encode, item, simple]

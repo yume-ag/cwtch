@@ -40,6 +40,7 @@ def encode : CBOR → List UInt8
   | .array xs => head 4 xs.length ++ encodeList xs
   | .map kvs => head 5 kvs.length ++ encodePairs kvs
   | .tag t v => head 6 t ++ encode v
+  | .float w bits => initial 7 w.ai :: beBytes w.bytes bits
   | .bool false => [0xf4]
   | .bool true => [0xf5]
   | .null => [0xf6]
@@ -67,6 +68,7 @@ def encodable : CBOR → Bool
   | .array xs => xs.length < 2 ^ 64 && encodableList xs
   | .map kvs => kvs.length < 2 ^ 64 && encodablePairs kvs
   | .tag t v => t < 2 ^ 64 && encodable v
+  | .float w bits => bits < 2 ^ (8 * w.bytes)
   | .bool _ | .null | .undefined => true
 
 def encodableList : List CBOR → Bool

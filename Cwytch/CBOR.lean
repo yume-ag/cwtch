@@ -4,11 +4,32 @@
 The abstract data model of CBOR (RFC 8949 §2), without the binary encoding.
 Validation works on this tree, so the encoding is a separate concern.
 
-Not yet covered: floats and simple values other than `false`, `true`, `null`
-and `undefined`. Floats are left out because `Float` has no decidable equality.
+Floats are kept as their IEEE 754 bit pattern and the width they were encoded
+with (`float16`, `float32` and `float64` are different types in CDDL), so
+equality is exact; `Cwytch.CBOR.Float` gives their values. Not yet covered:
+simple values other than `false`, `true`, `null` and `undefined`.
 -/
 
 namespace Cwytch
+
+/-- The width of a float's encoding: half, single or double precision. -/
+inductive FloatWidth where
+  | half
+  | single
+  | double
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The bytes of the bit pattern. -/
+def FloatWidth.bytes : FloatWidth → Nat
+  | .half => 2
+  | .single => 4
+  | .double => 8
+
+/-- The additional information of the initial byte (major type 7). -/
+def FloatWidth.ai : FloatWidth → Nat
+  | .half => 25
+  | .single => 26
+  | .double => 27
 
 inductive CBOR where
   /-- Major type 0: an unsigned integer. -/
@@ -25,6 +46,9 @@ inductive CBOR where
   | map (kvs : List (CBOR × CBOR))
   /-- Major type 6: a tagged item. -/
   | tag (t : Nat) (v : CBOR)
+  /-- Major type 7: a float, as its IEEE 754 bit pattern (`bits` is below
+  `2 ^ (8 * w.bytes)`). -/
+  | float (w : FloatWidth) (bits : Nat)
   | bool (b : Bool)
   | null
   | undefined
