@@ -232,7 +232,7 @@ theorem mono (S : Schema) : ∀ fuel,
           · simpa [hk] using h
           cases hg : mapG S fuel g kvs with
           | none => simp [hk, hg] at h
-          | some o => simp [hk, hg] at h; simp [hk, ihM m hle _ _ _ hg, h]
+          | some o => simp [hk, hg] at h; simp [ihM m hle _ _ _ hg, h]
         | _ => simpa [checkTy] using h
       | tag n t =>
         cases v with
