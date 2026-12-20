@@ -114,9 +114,12 @@ cddl Ctl where
   rwxbits = uint .bits rwx
   rwx = &(r: 2, w: 1, x: 0)
   small = uint .and (0 .. 9)
+  pair = ([uint, uint] .and [1, uint]) / tstr
 
 #guard (explain Ctl 9).bind (·.firstFailure) == some ("$", "bit 3 is set, but rwx doesn't allow it")
 #guard (explain { Ctl with root := "small" } 10).bind (·.firstFailure) == some ("$", "expected 0..9")
+-- A choice shows the alternative the data has the shape of, controls and all.
+#guard (explain { Ctl with root := "pair" } (.array [2, 3])).bind (·.firstFailure) == some ("$[0]", "expected 1")
 
 end ExplainTest
 

@@ -1,4 +1,4 @@
-import Cwytch.Validator
+import Cwytch.Soundness
 import Cwytch.CBOR.Decode
 
 /-!
@@ -13,14 +13,19 @@ it matched:
   short, a leftover item or map member, a cut, bytes that don't decode);
 * `·`: not checked, because matching had already failed before it.
 
-Map members show the key type of the entry that picked them. Each node's
-status is the validator's own outcome (`checkTy`) for that part against that
-type, so the tree agrees with the verdict, node by node, by construction.
+Map members show the key type of the entry that picked them.
+
+The tree is the derivation of the validator's outcome (`deriveRoot`, ADR
+0009), rendered: each node's status, what it was matched against, which entry
+consumed which items and where a repetition stopped are what the semantics
+says happened, not a reconstruction. What the tree *highlights* is a choice
+made on top of it (which failing alternative to show, which leftover item to
+blame on which repetition), as is the wording. Maps are still annotated by
+walking the schema next to the validator, and so is data on which the
+validator runs out of fuel, which has no derivation.
 
 `explain S v` is the tree when `v` is invalid, and `none` otherwise;
-`explain_eq_none` proves that it comes exactly with a rejection. The reasons
-given are best effort: they follow the validator's choices, but their
-wording and the parts they point at are not proved.
+`explain_eq_none` proves that it comes exactly with a rejection.
 -/
 
 namespace Cwytch
@@ -460,9 +465,220 @@ partial def annotMap (S : Schema) (fuel : Nat) (g : Group)
       go 0 o.hi kvs []
 end
 
+/-! ## Rendering derivations
+
+An explanation is the derivation of the validator's outcome (`deriveRoot`),
+rendered: what each part was matched against, which entry consumed which
+items, and where a repetition stopped are all read from it (ADR 0009). What
+is *highlighted* is chosen on top of it: which failing alternative to show,
+which leftover item to blame on which repetition, the note about narrower
+floats. Maps are still annotated by walking the schema (`annotateTy`). -/
+
+/-- The alternatives a choice tried, flattened, each with its derivation. -/
+partial def Matches.altLeaves {S : Schema} {t : Ty} {v : CBOR} {b : Bool} :
+    Matches S t v b → List ((t' : Ty) × (b' : Bool) × Matches S t' v b')
+  | .altR d1 d2 => d1.altLeaves ++ d2.altLeaves
+  | d => [⟨_, _, d⟩]
+
+/-- Whether matching got past the shape of the data (an array for an array
+type, and so on), so that the parts inside it are worth showing. -/
+partial def Matches.shapeOk {S : Schema} {t : Ty} {v : CBOR} {b : Bool} : Matches S t v b → Bool
+  | .ref _ d => d.shapeOk
+  | .array _ | .map .. | .mapDup _ | .tagIn .. | .cbor .. | .cborUndecodable _ => true
+  | .andL d => d.shapeOk
+  | .and d1 d2 => d1.shapeOk || d2.shapeOk
+  | _ => false
+
+/-- The first bit a derivation of `.bits` finds not allowed. -/
+def BitsOk.firstBad? {S : Schema} {ctl : Ty} {ns : List Nat} {r : Bool} : BitsOk S ctl ns r → Option Nat
+  | .nil => none
+  | .ok _ d => d.firstBad?
+  | .bad (n := n) _ => some n
+
+/-- The items a repeated entry took, and the item that stopped it, if one did. -/
+partial def ArrReps.items {S : Schema} {t : Ty} {allow : Option Nat} {xs : List CBOR} {k : Nat}
+    {rest : List CBOR} : ArrReps S t allow xs k rest →
+      List ((x : CBOR) × Matches S t x true) × Option ((x : CBOR) × Matches S t x false)
+  | .full | .nil _ => ([], none)
+  | .stop _ dx => ([], some ⟨_, dx⟩)
+  | .step _ dx d => let (is, s) := d.items; (⟨_, dx⟩ :: is, s)
+
+/-- What an array group's derivation says about the items it covers. -/
+structure ArrView where
+  items : List Annot := []
+  /-- How many items the group consumed. -/
+  consumed : Nat := 0
+  /-- Why the group failed, if it did. -/
+  err : Option String := none
+  /-- Repetitions that stopped at an item that doesn't match them: their
+  type, the item's index, and the item against the type. -/
+  stops : List (Ty × Nat × Annot) := []
+  deriving Inhabited
+
+def ArrView.append (a b : ArrView) : ArrView :=
+  { items := a.items ++ b.items, consumed := a.consumed + b.consumed, err := b.err,
+    stops := a.stops ++ b.stops }
+
+mutual
+/-- The derivation `d`, as annotated data. `fuel` is only for map nodes, which
+are still annotated by walking the schema. -/
+partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (fuel : Nat) (label : String)
+    (rules : List String) (d : Matches S t v b) : Annot :=
+  let node (msg : String) (children : List Annot := []) : Annot :=
+    { label, value := v.short, rules, ty := some t.brief, children,
+      status := if b then .ok else .fail msg }
+  let mismatch := node s!"expected {t.brief}"
+  match t, v, d with
+  | .ref n _, _, .ref _ d' =>
+    let a := d'.annot fuel label (rules ++ [n])
+    -- The status is this node's own outcome, which is the same as the rule's.
+    { a with status := if b then .ok else a.status }
+  | .ref n _, _, .refNone _ => node s!"there is no type rule {n}"
+  | .param i, _, .param => node s!"generic parameter {i} has no argument"
+  | _, _, .altL d' => d'.annot fuel label rules
+  | _, _, .altR d1 d2 =>
+    if b then d2.annot fuel label rules else
+    -- Of the alternatives tried, show the one the data has the shape of.
+    match (d1.altLeaves ++ d2.altLeaves).filter (·.2.2.shapeOk) with
+    | [⟨a, _, da⟩] =>
+      let inner := da.annot fuel label rules
+      { inner with ty := some t.brief, status := match inner.status with
+          | .fail m => .fail s!"matches none of the choices; as {a.brief}: {m}"
+          | s => s }
+    | _ => mismatch
+  -- A float that is the literal rounded to a narrower width, as a sender that
+  -- only writes that width would send it: say why it still doesn't match.
+  | .floatLit n, .float w bits, .prim _ =>
+    if w != .double && (n.roundTo w).compare (w.value bits) == some .eq then
+      node (s!"expected {t.brief}: this is the {w.name} nearest to it, but a literal " ++
+        "stands for the nearest double, which is a different number")
+    else mismatch
+  | _, _, .prim _ => mismatch
+  | _, .bytes _, .cbor _ dw => node "what the bytes hold doesn't match" [dw.annot fuel "<cbor>" []]
+  | .cborOf _ seq, .bytes bs, .cborUndecodable _ =>
+    node <| if seq then "the bytes don't hold a sequence of CBOR items"
+      else match CBOR.decodeList bs with
+        | .error e => s!"the bytes don't hold a CBOR item: {e}"
+        | .ok _ => "the bytes don't hold a CBOR item"
+  | _, _, .cborOther _ => mismatch
+  | .bitsOf ctl, _, .bits _ db =>
+    match db.firstBad? with
+    | some n => node s!"bit {n} is set, but {ctl.brief} doesn't allow it"
+    | none => node ""
+  | _, _, .bitsOther _ => node ".bits needs a uint or a byte string"
+  | _, _, .andL d1 =>
+    -- The target fails: show it, as the whole type.
+    { d1.annot fuel label rules with ty := some t.brief }
+  | .and _ c, _, .and _ d2 =>
+    match c with
+    | .sizeIn lo hi =>
+      let want := if lo == hi then s!"{lo}" else s!"{lo} to {hi}"
+      match v with
+      | .bytes bs => node s!"expected {want} bytes, found {bs.length}"
+      | .text s => node s!"expected {want} bytes of text, found {s.utf8ByteSize}"
+      | .uint _ => node s!"expected a uint that fits in {hi} bytes"
+      | _ => mismatch
+    | _ =>
+      -- The control fails: show why, as the whole type.
+      let inner := d2.annot fuel label rules
+      { inner with ty := some t.brief, status := if b then .ok else inner.status }
+  | _, .array xs, .array da =>
+    let r := da.view fuel 0
+    let k := r.consumed
+    let indexed := (xs.drop k).zipIdx k
+    match r.err with
+    | some e =>
+      let others := (indexed.drop (r.items.length - k)).map fun (x, i) => unchecked s!"[{i}]" x
+      node e (r.items ++ others)
+    | none =>
+      let extra := indexed.map fun (x, i) =>
+        -- The first leftover item stopped a repetition: show why it didn't match it.
+        match (if i == k then r.stops.find? (·.2.1 == k) else none) with
+        | some (t', _, a) =>
+          let why := match a.status with
+            | .fail m => if m.isEmpty || a.children.any (·.failed) then "" else s!": {m}"
+            | _ => ""
+          { a with status := .fail s!"left over: a repetition of {t'.brief} stopped here, as this doesn't match it{why}" }
+        | none => { unchecked s!"[{i}]" x with status := .fail "left over: the array should end before it" }
+      let msg := if extra.isEmpty then "" else s!"{plural extra.length "item"} left over, from item {k}"
+      node msg (r.items ++ extra)
+  | _, _, .arrayOther _ => mismatch
+  | _, .map kvs, .mapDup _ =>
+    let what := match CBOR.dupKey? kvs with
+      | some k => s!"the key {CBOR.toDiag k} appears more than once"
+      | none => "two of its keys are equal"
+    node s!"{what}: a map's keys must be distinct (RFC 8949 §5.6)"
+  | _, _, .map .. | _, _, .mapOther _ => annotateTy S fuel label rules t v
+  | _, .tag m _, .tagIn _ dw => node "the tagged item doesn't match" [dw.annot fuel s!"#6.{m}" []]
+  | .tagIn num _, .tag m _, .tagInOther _ => node s!"expected tag {num.describe}, found tag {m}"
+  | _, _, .tagInNot _ => mismatch
+
+/-- What the derivation `d` of an array group, `offset` items in, says about
+the items it covers. Each item is shown with its own type, not the array's. -/
+partial def ArrMatch.view {S : Schema} {g : Group} {xs : List CBOR} {o : Option (List CBOR)}
+    (fuel : Nat) (d : ArrMatch S g xs o) (offset : Nat) : ArrView :=
+  match g, d with
+  | _, .empty => {}
+  | .entry occ (some l) t, .entry dr => entryView fuel occ t s!"{l}: {t.brief}" dr offset
+  | .entry occ none t, .entry dr => entryView fuel occ t t.brief dr offset
+  | .kv occ _ t _, .kv dr => entryView fuel occ t t.brief dr offset
+  | _, .seq d1 d2 =>
+    let ra := d1.view fuel offset
+    ra.append (d2.view fuel (offset + ra.consumed))
+  | _, .seqFail d1 => d1.view fuel offset
+  | _, .altL d1 => d1.view fuel offset
+  | _, .altR d1 d2 =>
+    let rb := d2.view fuel offset
+    if rb.err.isNone then rb else
+    -- Neither matched: show the one that got further.
+    let ra := d1.view fuel offset
+    let r := if ra.items.length ≥ rb.items.length then ra else rb
+    { r with err := some s!"none of the choices match at item {offset}; {r.err.getD ""}" }
+  | .ref n _, .refNone _ => { err := some s!"there is no group rule {n}" }
+  | _, .ref _ d' => d'.view fuel offset
+  | .rep occ g', .rep dg => dg.view fuel occ g' 0 offset {}
+
+/-- A repeated entry `occ t`, described as `what`, from its derivation. -/
+partial def entryView {S : Schema} {t : Ty} {xs : List CBOR} {k : Nat} {rest : List CBOR}
+    (fuel : Nat) (occ : Occ) (t' : Ty) (what : String) (dr : ArrReps S t occ.hi xs k rest)
+    (offset : Nat) : ArrView :=
+  let (taken, stopper) := dr.items
+  let items := taken.zipIdx offset |>.map fun (⟨_, dx⟩, i) => dx.annot fuel s!"[{i}]" []
+  let at_ := offset + taken.length
+  let stopAnnot := stopper.map fun ⟨_, dx⟩ => dx.annot fuel s!"[{at_}]" []
+  -- The repetition stopped at an item that doesn't match, not at its bound.
+  let stops := match stopAnnot with
+    | some a => if occ.hi != some taken.length then [(t', at_, a)] else []
+    | none => []
+  if occ.lo ≤ taken.length then { items, consumed := taken.length, stops }
+  else match stopAnnot with
+    | some a => { items := items ++ [a], consumed := taken.length, err := some s!"item {at_} should be {what}" }
+    | none =>
+      { items, consumed := taken.length,
+        err := some s!"the array ends after {plural at_ "item"}, but expected {occ.lo - taken.length} more {what}" }
+
+/-- A repeated group `occ g`, from the derivation of its repetitions: `k`
+done so far, `acc` what they covered. -/
+partial def ArrGReps.view {S : Schema} {g : Group} {lo : Nat} {allow : Option Nat} {xs : List CBOR}
+    {r : Option (List CBOR)} (fuel : Nat) (occ : Occ) (g' : Group) (k : Nat) (offset : Nat)
+    (acc : ArrView) : ArrGReps S g lo allow xs r → ArrView
+  | .full => acc
+  | .stop _ dg =>
+    if occ.lo ≤ k then acc else
+    let rr := dg.view fuel offset
+    { items := acc.items ++ rr.items, consumed := acc.consumed + rr.consumed, stops := acc.stops,
+      err := some s!"expected at least {plural occ.lo "repetition"} of ({g'.describe}), found {k}; {rr.err.getD ""}" }
+  | .empty _ dg _ => acc.append (dg.view fuel offset)
+  | .step _ dg _ dnext =>
+    let rr := dg.view fuel offset
+    dnext.view fuel occ g' (k + 1) (offset + rr.consumed) (acc.append rr)
+end
 /-- `v`, annotated against the root of `S`. -/
 def annotate (S : Schema) (v : CBOR) (fuel := defaultFuel) : Annot :=
-  annotateTy S fuel "$" [] (.ref S.root []) v
+  match deriveRoot S v fuel with
+  | some ⟨_, d⟩ => d.annot fuel "$" []
+  -- Out of fuel: there is no derivation; walk the schema to show where.
+  | none => annotateTy S fuel "$" [] (.ref S.root []) v
 
 /-- The annotated data when `v` isn't valid for `S`, or `none` if it is. -/
 def explain (S : Schema) (v : CBOR) (fuel := defaultFuel) : Option Annot :=
