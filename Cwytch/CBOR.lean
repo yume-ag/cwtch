@@ -6,8 +6,9 @@ Validation works on this tree, so the encoding is a separate concern.
 
 Floats are kept as their IEEE 754 bit pattern and the width they were encoded
 with (`float16`, `float32` and `float64` are different types in CDDL), so
-equality is exact; `Cwytch.CBOR.Float` gives their values. Not yet covered:
-simple values other than `false`, `true`, `null` and `undefined`.
+equality is exact; `Cwytch.CBOR.Float` gives their values. The simple values
+`false`, `true`, `null` and `undefined` have constructors of their own;
+`simple n` is any other.
 -/
 
 namespace Cwytch
@@ -52,6 +53,9 @@ inductive CBOR where
   | bool (b : Bool)
   | null
   | undefined
+  /-- Major type 7: a simple value other than `false`, `true`, `null` and
+  `undefined`: 0 to 19, or 32 to 255 (RFC 8949 §3.3). -/
+  | simple (n : Nat)
   deriving Repr, Inhabited
 
 namespace CBOR

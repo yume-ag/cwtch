@@ -243,6 +243,14 @@ theorem sound (S : Schema) : ∀ fuel,
           · subst_vars; exact .tag (ihT _ _ _ h)
           · simp at h; subst h; exact .tagOther ‹_›
         | _ => simp [checkTy] at h; subst h; exact .tagNot (by simp)
+      | tagIn num t =>
+        cases v with
+        | tag m w =>
+          simp only [checkTy] at h
+          split at h
+          · exact .tagIn ‹_› (ihT _ _ _ h)
+          · rename_i hp; simp at h; subst h; exact .tagInOther (by simpa using hp)
+        | _ => simp [checkTy] at h; subst h; exact .tagInNot (by simp)
       | and a c =>
         simp only [checkTy, Option.bind_eq_bind] at h
         cases ha : checkTy S fuel a v with

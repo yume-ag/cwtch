@@ -240,6 +240,14 @@ theorem mono (S : Schema) : ∀ fuel,
           · rename_i heq; simp only [heq, ite_true]; exact ihT m hle _ _ _ h
           · rename_i heq; simpa [heq] using h
         | _ => simpa [checkTy] using h
+      | tagIn num t =>
+        cases v with
+        | tag k w =>
+          simp only [checkTy] at h ⊢
+          split at h
+          · rename_i heq; simp only [heq, ite_true]; exact ihT m hle _ _ _ h
+          · rename_i heq; simpa [heq] using h
+        | _ => simpa [checkTy] using h
       | and a c =>
         simp only [checkTy, Option.bind_eq_bind] at h ⊢
         cases ha : checkTy S fuel a v with
@@ -443,6 +451,11 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     exact ⟨n + 1, by simp [checkTy, hn]⟩
   | _, _, _, .tagOther hne => ⟨1, by simp [checkTy, hne]⟩
   | _, v, _, .tagNot hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
+  | _, _, _, .tagIn hp d => by
+    obtain ⟨n, hn⟩ := matches_complete d
+    exact ⟨n + 1, by simp [checkTy, hp, hn]⟩
+  | _, _, _, .tagInOther hp => ⟨1, by simp [checkTy, hp]⟩
+  | _, v, _, .tagInNot hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
   | _, _, _, .andL d => by
     obtain ⟨n, hn⟩ := matches_complete d
     exact ⟨n + 1, by simp [checkTy, hn]⟩

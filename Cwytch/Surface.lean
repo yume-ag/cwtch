@@ -98,6 +98,8 @@ inductive Type2 where
   | enumRef (n : Name) (args : List Type1)
   /-- `#6.n(t)`, or `#6(t)` with no tag number. -/
   | tag (n : Option Nat) (t : Type0) (pos : Pos)
+  /-- `#6.<num>(t)`: a tag whose number is a `num` (RFC 9682 §3.2). -/
+  | tagOf (num t : Type0) (pos : Pos)
   /-- `#mt` or `#mt.ai`: a major type, with an additional information value. -/
   | major (mt : Nat) (ai : Option Nat) (pos : Pos)
   /-- `#`: any data item. -/
@@ -202,6 +204,7 @@ partial def Type1.refs : Type1 → List Name
 partial def Type2.refs : Type2 → List Name
   | .ref n args | .unwrap n args | .enumRef n args => n :: args.flatMap Type1.refs
   | .paren t | .tag _ t _ => t.refs
+  | .tagOf n t _ => n.refs ++ t.refs
   | .map g | .array g | .enum g _ => g.refs
   | .value .. | .major .. | .any _ => []
 

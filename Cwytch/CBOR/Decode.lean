@@ -85,7 +85,19 @@ def chunks (mt : Nat) : Nat → List UInt8 → List UInt8 → Except Failure (Li
       let (c, bs) ← take (n.getD 0) bs
       chunks mt budget (acc ++ c) bs
 
-/-- An item of major type 7: `false`, `true`, `null`, `undefined` or a float. -/
+/-- A simple value in the initial byte (below 20). -/
+def simple0 (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (CBOR × List UInt8) :=
+  if ai < 20 then .ok (.simple ai, bs) else fail start s!"the additional information {ai} is reserved"
+
+/-- A simple value in the byte after the initial byte (32 or more). -/
+def simple1 (start : List UInt8) : List UInt8 → Except Failure (CBOR × List UInt8)
+  | b :: rest =>
+    if b.toNat < 32 then fail start "a simple value below 32 must be in the initial byte"
+    else .ok (.simple b.toNat, rest)
+  | [] => fail [] "the input ends in the middle of an item"
+
+/-- An item of major type 7: a simple value or a float. A simple value below 32
+in two bytes is not well-formed (RFC 8949 §3.3). -/
 def simple (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (CBOR × List UInt8) :=
   let float (w : FloatWidth) : Except Failure (CBOR × List UInt8) :=
     match readBE w.bytes 0 bs with
@@ -99,8 +111,9 @@ def simple (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (C
   | 25 => float .half
   | 26 => float .single
   | 27 => float .double
+  | 24 => simple1 start bs
   | 31 => fail start "a break with no indefinite-length item to end"
-  | _ => fail start "simple values other than false, true, null and undefined aren't supported yet"
+  | _ => simple0 start ai bs
 
 def text (start : List UInt8) (b : List UInt8) (bs : List UInt8) : Except Failure (CBOR × List UInt8) :=
   match String.fromUTF8? ⟨b.toArray⟩ with
@@ -236,5 +249,6 @@ partial def toDiag : CBOR → String
   | .bool b => toString b
   | .null => "null"
   | .undefined => "undefined"
+  | .simple n => s!"simple({n})"
 
 end Cwytch.CBOR

@@ -80,6 +80,7 @@ partial def Ty.describe : Ty → String
   | .any => "any"
   | .nothing n => s!"{n} (no choices)"
   | .eqVal c => CBOR.toDiag c
+  | .simpleIn lo hi => if lo == hi then s!"simple({lo})" else s!"simple({lo}) .. simple({hi})"
   | .uint => "uint"
   | .nint => "nint"
   | .tstr => "tstr"
@@ -102,6 +103,7 @@ partial def Ty.describe : Ty → String
   | .array g => "[" ++ g.describe ++ "]"
   | .map g => "{" ++ g.describe ++ "}"
   | .tag n t => s!"#6.{n}({t.describe})"
+  | .tagIn num t => s!"#6.<{num.describe}>({t.describe})"
   | .and a b => s!"{a.describe} .and {b.describe}"
   | .cmp op n =>
     let o := match op with

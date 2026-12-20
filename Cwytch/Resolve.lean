@@ -2,6 +2,7 @@ import Std.Data.HashMap
 import Cwytch.Ast
 import Cwytch.Surface
 import Cwytch.Format
+import Cwytch.Semantics
 
 /-!
 # From CDDL as written to the core
@@ -646,7 +647,15 @@ partial def ty2 : Type2 → M Ty
       err n.pos s!"{n.str} is not a group, so & can't make a choice from it"
     choiceOf n.pos (← ruleGroup n.str n.pos (← args.mapM argOf) false)
   | .tag (some n) t _ => .tag n <$> ty0 t
-  | .tag none _ pos => unsupported pos "a tag without a tag number, #6(...)"
+  | .tag none t _ => .tagIn .uint <$> ty0 t
+  | .tagOf num t pos => do
+    let c ← ty0 t
+    -- A choice of numbers is a choice of tags; each must be primitive.
+    let rec tags : Ty → M Ty
+      | .alt a b => return .alt (← tags a) (← tags b)
+      | n => if n.isPrim then pure (.tagIn n c)
+        else err pos "the number of a tag must be a choice of integers, ranges or primitive types such as uint"
+    tags (← ty0 num)
   | .major 0 none _ => pure .uint
   | .major 1 none _ => pure .nint
   | .major 2 none _ => pure .bstr
@@ -660,8 +669,38 @@ partial def ty2 : Type2 → M Ty
   | .major 7 (some 26) _ => pure (.floatW .single)
   | .major 7 (some 27) _ => pure (.floatW .double)
   | .major 7 (some 23) _ => pure .undefined
-  | .major mt ai pos =>
-    unsupported pos s!"the major type #{mt}{(ai.map (s!".{·}")).getD ""}"
+  | .major 6 none _ => pure (.tagIn .uint .any)
+  | .major 6 (some n) _ => pure (.tag n .any)
+  -- Any simple value or float (a float of any width fits in a double).
+  | .major 7 none _ => pure (.alt (.simpleIn 0 255) (.floatW .double))
+  | .major 7 (some 24) _ => pure (.simpleIn 32 255)
+  | .major 7 (some ai) pos =>
+    if ai < 20 then pure (.simpleIn ai ai)
+    else err pos s!"#7.{ai} isn't a value: the additional information {ai} is reserved"
+  -- `#mt.ai` for the other major types: the items whose argument can be
+  -- written with additional information `ai` (RFC 8610 §2.2.3, §3.6), so
+  -- `#0.24` is 0 to 255, preferred serialization or not.
+  | .major mt (some ai) pos => do
+    let (lo, hi) ← match ai with
+      | 24 => pure (0, 2 ^ 8 - 1)
+      | 25 => pure (0, 2 ^ 16 - 1)
+      | 26 => pure (0, 2 ^ 32 - 1)
+      | 27 => pure (0, 2 ^ 64 - 1)
+      | 31 =>
+        if 2 ≤ mt && mt ≤ 5 then unsupported pos s!"#{mt}.31: indefinite lengths, which validation can't see"
+        else err pos s!"#{mt}.31 isn't a value: the additional information 31 is reserved for major type {mt}"
+      | _ =>
+        if ai < 24 then pure (ai, ai)
+        else err pos s!"#{mt}.{ai} isn't a value: the additional information {ai} is reserved"
+    match mt with
+    | 0 => return if lo == hi then .intLit lo else .range lo hi
+    | 1 => return if lo == hi then .intLit (-1 - lo) else .range (-1 - (hi : Int)) (-1 - (lo : Int))
+    | 2 => return .size .bstr lo hi
+    | 3 => return .size .tstr lo hi
+    | 4 => return .array (.entry ⟨lo, some hi⟩ none .any)
+    | 5 => return .map (.kv ⟨lo, some hi⟩ .any .any false)
+    | _ => err pos s!"#{mt}.{ai}: there is no major type {mt}"
+  | .major mt none pos => err pos s!"#{mt}: there is no major type {mt}"
   | .any _ => pure .any
 
 partial def grp : Group0 → M Group

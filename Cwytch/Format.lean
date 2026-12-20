@@ -57,6 +57,7 @@ partial def flatT2 : Type2 → Option String
   | .enum g _ => return "&(" ++ (← flatG g) ++ ")"
   | .enumRef n args => return "&" ++ n.str ++ (← flatArgs args)
   | .tag n t _ => return s!"#6{(n.map (s!".{·}")).getD ""}({← flatT0 t})"
+  | .tagOf n t _ => return s!"#6.<{← flatT0 n}>({← flatT0 t})"
   | .major mt ai _ => s!"#{mt}{(ai.map (s!".{·}")).getD ""}"
   | .any _ => "#"
 

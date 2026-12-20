@@ -68,7 +68,7 @@ See `docs/adr/` for the reasoning behind the larger decisions.
 * Types: prelude types (`uint`, `nint`, `int`, `tstr`, `bstr`, `bool`, `null`,
   `float16` … `float64`, `number`, ...), integer, float, text and byte string
   literals, ranges of integers or floats (bounds can name integer rules), `/`,
-  arrays, maps, `#6.n(t)` tags, choices from groups (`&`), and the control
+  arrays, maps, `#6.n(t)` and `#6(t)` tags, choices from groups (`&`), and the control
   operators `.size`, `.bits`, `.regexp`, `.cbor`, `.cborseq`, `.and`,
   `.within`, `.lt`, `.le`, `.gt`, `.ge`, `.eq`, `.ne` and `.default`.
 * Floats: `float16` … `float64` (`#7.25` … `#7.27`) are the values a float of
@@ -92,7 +92,9 @@ Also:
 * optional commas between entries, and `;` comments;
 * the rest of the prelude (`tdate`, `biguint`, `bigint`, `encoded-cbor`,
   `float16` … `float64`, `number`, `time`, ...);
-* `#0` to `#5`, `#7.20` to `#7.23` and `#`;
+* representation types: `#0` to `#7`, `#mt.ai` (`#0.24` is 0 to 255, `#2.1` a
+  byte string of one byte), `#6(t)`, `#6.<num>(t)` (RFC 9682), `#7.n` for any
+  simple value, and `#`; unassigned simple values are data too;
 
 ## CDDL blocks in Lean
 
@@ -224,9 +226,8 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 ## Not yet
 
 * The gaps the conformance tests in `CwytchTest/Rfc/` mark as `#xfail`, each
-  labelled with the task that fixes it: `.eq` on arrays, maps and tags,
-  representation types such as `#0.24`, undefined sockets, `~` on tags, and
-  stricter lexical rules, among others.
+  labelled with the task that fixes it: stricter lexical rules, Unicode in
+  `.regexp`, and duplicate keys in a map.
 * `.regexp` with Unicode categories (`\p{…}`), XML name characters (`\i`,
   `\c`) or class subtraction; `\d` and `\w` are ASCII approximations.
 * `~` and `&` on rules from other `cddl` blocks or modules, and group

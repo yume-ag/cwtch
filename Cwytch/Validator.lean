@@ -265,6 +265,10 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
       match v with
       | .tag m w => if n = m then checkTy S fuel t w else some false
       | _ => some false
+    | .tagIn num t =>
+      match v with
+      | .tag m w => if primMatch num (.uint m) then checkTy S fuel t w else some false
+      | _ => some false
     | .and a b => do if ← checkTy S fuel a v then checkTy S fuel b v else return false
     | .bits t ctl => do
       if ← checkTy S fuel t v then

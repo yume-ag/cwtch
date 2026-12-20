@@ -35,6 +35,12 @@ theorem readBE_beBytes (k acc n : Nat) (rest : List UInt8) :
     rw [Nat.mod_pow_succ]
     grind
 
+/-- The simple values in the initial byte decode as themselves. -/
+theorem simple_small (n : Nat) (h : n < 20) (start bs : List UInt8) :
+    Decode.simple start n bs = .ok (.simple n, bs) := by
+  unfold Decode.simple
+  split <;> simp_all [Decode.simple0] <;> omega
+
 /-! ## The head of an item -/
 
 theorem initial_mt : ∀ mt < 8, ∀ ai < 32, ((initial mt ai) >>> 5).toNat = mt := by decide
@@ -118,12 +124,22 @@ theorem item_encode (budget : Nat) : ∀ (v : CBOR) (d : Nat) (rest : List UInt8
     simp [item_encode budget v d rest he.2 (by omega)]
   | .float w bits, _ + 1, rest, he, _ => by
     simp only [encodable, decide_eq_true_eq] at he
-    cases w <;> simp_all [encode, item, simple, initial, FloatWidth.ai, FloatWidth.bytes,
+    cases w <;> simp_all [encode, item, Decode.simple, initial, FloatWidth.ai, FloatWidth.bytes,
       readBE_beBytes, Nat.mod_eq_of_lt]
-  | .bool false, _ + 1, rest, _, _ => by simp [encode, item, simple]
-  | .bool true, _ + 1, rest, _, _ => by simp [encode, item, simple]
-  | .null, _ + 1, rest, _, _ => by simp [encode, item, simple]
-  | .undefined, _ + 1, rest, _, _ => by simp [encode, item, simple]
+  | .bool false, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
+  | .bool true, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
+  | .null, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
+  | .undefined, _ + 1, rest, _, _ => by simp [encode, item, Decode.simple]
+  | .simple n, _ + 1, rest, he, _ => by
+    simp only [encodable, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at he
+    rcases he with h | ⟨h1, h2⟩
+    · have : n < 24 := by omega
+      simp only [encode, this, ite_true, List.cons_append, List.nil_append, item,
+        initial_mt 7 (by decide) n (by omega), initial_ai 7 (by decide) n (by omega), ite_true]
+      exact simple_small n h _ _
+    · have : ¬ n < 24 := by omega
+      have hb : n.toUInt8.toNat = n := by simp [Nat.mod_eq_of_lt h2]
+      simp [encode, this, item, Decode.simple, Decode.simple1, hb, show ¬ n < 32 from by omega]
 
 theorem items_encode (budget : Nat) : ∀ (xs : List CBOR) (d : Nat) (rest : List UInt8),
     encodableList xs = true → depthList xs ≤ d →

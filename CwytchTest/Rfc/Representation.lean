@@ -51,10 +51,9 @@ major type 7 item") are valid CDDL (Appendix C: `"#" DIGIT`): `#6` matches
 any tag and `#7` any simple value or float.
 -/
 
--- Known gap: Representation types: #6, #7, #6.n, #6(t), #mt.ai, simple values
-#xfail check "a = #6" (.tag 1 (.uint 0)) matches .ok true
-#xfail check "a = #7" (.bool true) matches .ok true
-#xfail checkEncoded "a = #7" "f93c00" matches .ok true
+#guard check "a = #6" (.tag 1 (.uint 0)) matches .ok true
+#guard check "a = #7" (.bool true) matches .ok true
+#guard checkEncoded "a = #7" "f93c00" matches .ok true
 
 /-! ## Tags (RFC 8610 §3.6)
 
@@ -84,9 +83,8 @@ additional-information width), and `#6(type)` is any tag number holding a
 `type`.
 -/
 
--- Known gap: Representation types: #6, #7, #6.n, #6(t), #mt.ai, simple values
-#xfail check "a = #6.9" (.tag 9 0) matches .ok true -- unassigned tag, integer content
-#xfail check "a = #6(tstr)" (.tag 9 (.text "x")) matches .ok true
+#guard check "a = #6.9" (.tag 9 0) matches .ok true -- unassigned tag, integer content
+#guard check "a = #6(tstr)" (.tag 9 (.text "x")) matches .ok true
 
 /-! ## Additional-information-pinned types (RFC 8610 §2.2.3)
 
@@ -96,22 +94,21 @@ information: `#0.0` only `0`, `#0.24` only what fits in one argument byte
 `#5.0` only the empty value of their major type.
 -/
 
--- Known gap: Representation types: #6, #7, #6.n, #6(t), #mt.ai, simple values
-#xfail check "a = #0.0" (.uint 0) matches .ok true
-#xfail check "a = #0.0" (.uint 1) matches .ok false
-#xfail check "a = #0.24" (.uint 0) matches .ok true
-#xfail check "a = #0.24" (.uint 255) matches .ok true
-#xfail check "a = #0.24" (.uint 256) matches .ok false
-#xfail check "a = #1.0" (.nint 0) matches .ok true
-#xfail check "a = #1.0" (.nint 1) matches .ok false
-#xfail check "a = #2.0" (.bytes []) matches .ok true
-#xfail check "a = #2.0" (.bytes [0]) matches .ok false
-#xfail check "a = #3.0" (.text "") matches .ok true
-#xfail check "a = #3.0" (.text "x") matches .ok false
-#xfail check "a = #4.0" (.array []) matches .ok true
-#xfail check "a = #4.0" (.array [0]) matches .ok false
-#xfail check "a = #5.0" (.map []) matches .ok true
-#xfail check "a = #5.0" (.map [(0, 0)]) matches .ok false
+#guard check "a = #0.0" (.uint 0) matches .ok true
+#guard check "a = #0.0" (.uint 1) matches .ok false
+#guard check "a = #0.24" (.uint 0) matches .ok true
+#guard check "a = #0.24" (.uint 255) matches .ok true
+#guard check "a = #0.24" (.uint 256) matches .ok false
+#guard check "a = #1.0" (.nint 0) matches .ok true
+#guard check "a = #1.0" (.nint 1) matches .ok false
+#guard check "a = #2.0" (.bytes []) matches .ok true
+#guard check "a = #2.0" (.bytes [0]) matches .ok false
+#guard check "a = #3.0" (.text "") matches .ok true
+#guard check "a = #3.0" (.text "x") matches .ok false
+#guard check "a = #4.0" (.array []) matches .ok true
+#guard check "a = #4.0" (.array [0]) matches .ok false
+#guard check "a = #5.0" (.map []) matches .ok true
+#guard check "a = #5.0" (.map [(0, 0)]) matches .ok false
 
 /-! A `#8` or `#9` is syntactically a DIGIT, but 8 and 9 are not among
 CBOR's eight major types, so both RFC 8610 and this implementation reject
@@ -137,16 +134,15 @@ them. These are the only representation types that are errors.-/
 #guard check "a = #7.23" .null matches .ok false
 
 /-! `#7.0` (simple value 0, `e0`) and `#7.16` (simple value 16, `f0`) are
-simple values the data model does not yet hold; `#7.24` is the extended
+unassigned simple values; `#7.24` is the extended
 simple values 32..255, of which `f8ff` is 255, and it excludes the value
 `false` (`f4`).
 -/
 
--- Known gap: Representation types: #6, #7, #6.n, #6(t), #mt.ai, simple values
-#xfail checkEncoded "a = #7.0" "e0" matches .ok true
-#xfail checkEncoded "a = #7.16" "f0" matches .ok true
-#xfail checkEncoded "a = #7.24" "f8ff" matches .ok true
-#xfail checkEncoded "a = #7.24" "f4" matches .ok false
+#guard checkEncoded "a = #7.0" "e0" matches .ok true
+#guard checkEncoded "a = #7.16" "f0" matches .ok true
+#guard checkEncoded "a = #7.24" "f8ff" matches .ok true
+#guard checkEncoded "a = #7.24" "f4" matches .ok false
 
 /-! ## Floats: `#7.25` half, `#7.26` single, `#7.27` double (RFC 8610 §2.2.3)
 
@@ -167,5 +163,40 @@ or order.-/
 #guard checkEncoded "a = #7.25" "f97c00" matches .ok true
 #guard checkEncoded "a = #7.25" "f97e00" matches .ok true
 #guard checkEncoded "a = #7.25" "01" matches .ok false
+
+end Rfc.Representation
+
+namespace Rfc.Representation
+
+/-! ## More representation types -/
+
+-- `#6.<type>(t)` (RFC 9682 §3.2), and the description of `#6(t)`.
+#guard check "a = #6(uint)" (.tag 55799 3) matches .ok true
+#guard check "a = #6(uint)" (.text "x") matches .ok false
+#guard check "a = #6.<1 .. 3>(tstr)" (.tag 2 "x") matches .ok true
+#guard check "a = #6.<1 .. 3>(tstr)" (.tag 4 "x") matches .ok false
+#guard check "a = #6.<1 / 7>(tstr)" (.tag 7 "x") matches .ok true
+#guard check "a = #6.<1 / 7>(tstr)" (.tag 7 0) matches .ok false
+#guard problems "a = #6.<[uint]>(uint)" ==
+  ["1:5: error: the number of a tag must be a choice of integers, ranges or primitive types such as uint"]
+#guard fmt "a = #6.<1 .. 3>( tstr )" == "a = #6.<1 .. 3>(tstr)\n"
+-- The other widths of argument; `#1.24` is -1 to -256.
+#guard check "a = #0.25" (.uint 65535) matches .ok true
+#guard check "a = #0.25" (.uint 65536) matches .ok false
+#guard check "a = #1.24" (.nint 255) matches .ok true
+#guard check "a = #1.24" (.nint 256) matches .ok false
+-- Lengths: `#3.1` is a text of one byte, `#4.2` an array of two items.
+#guard check "a = #3.1" (.text "x") matches .ok true
+#guard check "a = #3.1" (.text "é") matches .ok false
+#guard check "a = #4.2" (.array [0, "x"]) matches .ok true
+#guard check "a = #5.1" (.map [(0, 0)]) matches .ok true
+-- `#7` is any simple value or float; `#7.24` excludes the floats.
+#guard checkEncoded "a = #7" "f8ff" matches .ok true
+#guard checkEncoded "a = #7" "fb3ff0000000000000" matches .ok true
+#guard checkEncoded "a = #7.24" "f93c00" matches .ok false
+-- Reserved additional information.
+#guard problems "a = #0.28" == ["1:5: error: #0.28 isn't a value: the additional information 28 is reserved"]
+#guard problems "a = #7.31" == ["1:5: error: #7.31 isn't a value: the additional information 31 is reserved"]
+#guard (problems "a = #9").length == 1
 
 end Rfc.Representation

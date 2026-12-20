@@ -62,6 +62,9 @@ inductive Ty where
   /-- A value equal to `c`, as `.eq` compares (RFC 8610 §3.8.6): numbers by value,
   and inside arrays, maps and tags also by kind (integer or float). -/
   | eqVal (c : CBOR)
+  /-- A simple value numbered `lo` to `hi`: `#7.n`, and `#7.24` for 32 to 255.
+  `false`, `true`, `null` and `undefined` are 20 to 23. -/
+  | simpleIn (lo hi : Nat)
   /-- Matches nothing: an empty choice, such as a socket with nothing plugged in
   (RFC 8610 §3.9) or `&()`. `name` is what it stands for, for explanations. -/
   | nothing (name : String)
@@ -103,6 +106,10 @@ inductive Ty where
   | map (g : Group)
   /-- `#6.n(t)` -/
   | tag (n : Nat) (t : Ty)
+  /-- A tag whose number matches `num`, holding a `t`: `#6(t)` (any number) and
+  RFC 9682's `#6.<num>(t)`. `num` is a primitive type, matched against the
+  number as a `uint`. -/
+  | tagIn (num t : Ty)
   /-- `a .and b` (and `a .within b`): both (RFC 8610 §3.8.5). -/
   | and (a b : Ty)
   /-- A number (integer or float) compared, by value, with `n`: what `.lt n`
@@ -163,6 +170,7 @@ def Ty.subst (σ : List Ty) : Ty → Ty
   | .array g => .array (g.subst σ)
   | .map g => .map (g.subst σ)
   | .tag n t => .tag n (t.subst σ)
+  | .tagIn num t => .tagIn num (t.subst σ)
   | .and a b => .and (a.subst σ) (b.subst σ)
   | .bits t c => .bits (t.subst σ) (c.subst σ)
   | t => t

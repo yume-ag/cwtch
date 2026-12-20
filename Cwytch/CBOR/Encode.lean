@@ -45,6 +45,7 @@ def encode : CBOR → List UInt8
   | .bool true => [0xf5]
   | .null => [0xf6]
   | .undefined => [0xf7]
+  | .simple n => if n < 24 then [initial 7 n] else [0xf8, n.toUInt8]
 
 def encodeList : List CBOR → List UInt8
   | [] => []
@@ -70,6 +71,7 @@ def encodable : CBOR → Bool
   | .tag t v => t < 2 ^ 64 && encodable v
   | .float w bits => bits < 2 ^ (8 * w.bytes)
   | .bool _ | .null | .undefined => true
+  | .simple n => n < 20 || (32 ≤ n && n < 256)
 
 def encodableList : List CBOR → Bool
   | [] => true

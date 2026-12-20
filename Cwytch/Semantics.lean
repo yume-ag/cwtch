@@ -50,7 +50,7 @@ decreasing_by omega
 
 /-- The types that are matched without looking inside the item. -/
 def Ty.isPrim : Ty → Bool
-  | .any | .nothing _ | .eqVal _ | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
+  | .any | .nothing _ | .eqVal _ | .simpleIn .. | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
   | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
   | .cmp _ _ | .notLit _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
   | _ => false
@@ -73,6 +73,7 @@ def CBOR.eqNested : Nat → CBOR → CBOR → Bool
     | .text x, .text y => x == y
     | .bool x, .bool y => x == y
     | .null, .null | .undefined, .undefined => true
+    | .simple x, .simple y => x == y
     | .array xs, .array ys =>
       xs.length == ys.length && (xs.zip ys).all fun (x, y) => CBOR.eqNested fuel x y
     | .map ps, .map qs =>
@@ -80,6 +81,15 @@ def CBOR.eqNested : Nat → CBOR → CBOR → Bool
         ps.all fun (k, v) => qs.any fun (k', v') => CBOR.eqNested fuel k k' && CBOR.eqNested fuel v v'
     | .tag n x, .tag m y => n == m && CBOR.eqNested fuel x y
     | _, _ => false
+
+/-- The number of a simple value (RFC 8949 §3.3). -/
+def CBOR.simpleNum? : CBOR → Option Nat
+  | .bool false => some 20
+  | .bool true => some 21
+  | .null => some 22
+  | .undefined => some 23
+  | .simple n => some n
+  | _ => none
 
 /-- Whether `v` equals `c` as `.eq` compares them (RFC 8610 §3.8.6): two numbers
 by value, whether integers or floats; anything else as `eqNested` does. The
@@ -101,6 +111,9 @@ def litMatch : Ty → CBOR → Bool
 /-- Whether `v` matches a type for which `isPrim` holds. -/
 def primMatch : Ty → CBOR → Bool
   | .any, _ => true
+  | .simpleIn lo hi, v => match v.simpleNum? with
+    | some n => lo ≤ n && n ≤ hi
+    | none => false
   | .eqVal c, v => c.eqValue v
   | .uint, .uint _ => true
   | .nint, .nint _ => true
@@ -225,6 +238,9 @@ inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
   | tag : Matches S t v r → Matches S (.tag n t) (.tag n v) r
   | tagOther : n ≠ m → Matches S (.tag n t) (.tag m v) false
   | tagNot : (∀ m w, v ≠ .tag m w) → Matches S (.tag n t) v false
+  | tagIn : primMatch num (.uint n) = true → Matches S t v r → Matches S (.tagIn num t) (.tag n v) r
+  | tagInOther : primMatch num (.uint n) = false → Matches S (.tagIn num t) (.tag n v) false
+  | tagInNot : (∀ m w, v ≠ .tag m w) → Matches S (.tagIn num t) v false
   | andL : Matches S a v false → Matches S (.and a b) v false
   | and : Matches S a v true → Matches S b v r → Matches S (.and a b) v r
   | bitsBase : Matches S t v false → Matches S (.bits t ctl) v false

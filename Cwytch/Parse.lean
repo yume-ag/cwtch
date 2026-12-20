@@ -495,6 +495,14 @@ partial def type2 : P Type2 := do
         if isDigit d then
           bump
           let mt := d.toNat - '0'.toNat
+          if mt == 6 && (← isChar '.') && (← peekAt 1) == some (b '<') then
+            bump; sym "<"
+            let num ← type0
+            sym ">"
+            sym "("
+            let t ← type0
+            sym ")"
+            return .tagOf num t pos
           let ai ← if (← isChar '.') && (← peekAt 1).any isDigit then
               bump; pure (some (← uintRaw).1)
             else pure none
