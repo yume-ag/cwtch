@@ -110,8 +110,12 @@ nothing; bounds may be hex; array entry keys are documentation only. -/
 -- A keyless entry can only match arrays, not maps (App C).
 #guard check "a = {uint}" (.map [(1, 2)]) matches .ok false
 -- A valid map has distinct keys (§3.2 / CBOR), so two `x`s never match.
--- Known gap: Maps with duplicate keys never match
-#xfail check "a = {* x: uint}" (.map [("x", 1), ("x", 2)]) matches .ok false
+#guard check "a = {* x: uint}" (.map [("x", 1), ("x", 2)]) matches .ok false
+-- Integer and float keys of the same value are different keys; floats of
+-- different widths and the same value are the same key.
+#guard check "a = {* any => any}" (.map [(1, 0), (.float .half 0x3c00, 0)]) matches .ok true
+#guard check "a = {* any => any}" (.map [(.float .half 0x3c00, 0), (.float .double 0x3ff0000000000000, 0)]) matches .ok false
+#guard check "a = {* any => any}" (.map [(.array [1, .map [("a", 0)]], 0), (.array [1, .map [("a", 0)]], 1)]) matches .ok false
 -- §3.5.3's pathological example, resolved first-in-map-order (ADR 0004).
 #guard check "a = {int => int, int => 6}" (.map [(3, 5), (4, 6)]) matches .ok true
 -- Reversed member order fails: the first pick takes `(4, 6)`, leaving 5 ≠ 6.

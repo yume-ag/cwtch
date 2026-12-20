@@ -228,9 +228,11 @@ theorem mono (S : Schema) : ∀ fuel,
         cases v with
         | map kvs =>
           simp only [checkTy] at h ⊢
+          cases hk : CBOR.keysDistinct kvs
+          · simpa [hk] using h
           cases hg : mapG S fuel g kvs with
-          | none => simp [hg] at h
-          | some o => simp [hg] at h; simp [ihM m hle _ _ _ hg, h]
+          | none => simp [hk, hg] at h
+          | some o => simp [hk, hg] at h; simp [hk, ihM m hle _ _ _ hg, h]
         | _ => simpa [checkTy] using h
       | tag n t =>
         cases v with
@@ -442,9 +444,10 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     obtain ⟨n, hn⟩ := arrMatch_complete d
     exact ⟨n + 1, by simp [checkTy, hn]⟩
   | _, v, _, .arrayOther hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
-  | _, _, _, .map d => by
+  | _, _, _, .map hk d => by
     obtain ⟨n, hn⟩ := mapMatch_complete d
-    exact ⟨n + 1, by simp [checkTy, hn]⟩
+    exact ⟨n + 1, by simp [checkTy, hk, hn]⟩
+  | _, _, _, .mapDup hk => ⟨1, by simp [checkTy, hk]⟩
   | _, v, _, .mapOther hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
   | _, _, _, .tag d => by
     obtain ⟨n, hn⟩ := matches_complete d

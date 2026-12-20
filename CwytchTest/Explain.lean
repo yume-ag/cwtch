@@ -103,6 +103,10 @@ info: ✓ $ […] (2 items) : tx = [inputs: [* input], fee: coin, ? memo: {* tst
 #guard_msgs in
 #eval IO.println (annotate Tx (.array [.array [input], 5])).render
 
+-- A map with a duplicate key says so.
+#guard first "meta" (.map [("kind", "a"), ("kind", "b")]) ==
+  "$: the key \"kind\" appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
+
 end ExplainTest
 
 namespace ExplainTest

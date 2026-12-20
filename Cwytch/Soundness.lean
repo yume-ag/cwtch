@@ -231,9 +231,11 @@ theorem sound (S : Schema) : ∀ fuel,
         cases v with
         | map kvs =>
           simp only [checkTy] at h
+          cases hk : CBOR.keysDistinct kvs
+          · simp [hk] at h; subst h; exact .mapDup hk
           cases hg : mapG S fuel g kvs with
-          | none => simp [hg] at h
-          | some o => simp [hg] at h; subst h; exact .map (ihM _ _ _ hg)
+          | none => simp [hk, hg] at h
+          | some o => simp [hk, hg] at h; subst h; exact .map hk (ihM _ _ _ hg)
         | _ => simp [checkTy] at h; subst h; exact .mapOther (by simp)
       | tag n t =>
         cases v with

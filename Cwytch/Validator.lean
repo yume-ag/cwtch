@@ -259,7 +259,7 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
       | _ => some false
     | .map g =>
       match v with
-      | .map kvs => MapOut.done <$> mapG S fuel g kvs
+      | .map kvs => if CBOR.keysDistinct kvs then MapOut.done <$> mapG S fuel g kvs else some false
       | _ => some false
     | .tag n t =>
       match v with

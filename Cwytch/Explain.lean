@@ -295,6 +295,14 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
         let msg := if extra.isEmpty then "" else s!"{plural extra.length "item"} left over, from item {k}"
         node t rules msg (r.items ++ extra)
     | .map g, .map kvs =>
+      if !CBOR.keysDistinct kvs then
+        let dup := (kvs.zipIdx.find? fun ((k, _), i) =>
+          (kvs.drop (i + 1)).any fun (k', _) => !CBOR.keysDistinct [(k, .null), (k', .null)]).map (·.1.1)
+        let what := match dup with
+          | some k => s!"the key {CBOR.toDiag k} appears more than once"
+          | none => "two of its keys are equal"
+        node t rules s!"{what}: a map's keys must be distinct (RFC 8949 §5.6)" []
+      else
       let (members, rest, err) := annotMap S fuel g kvs
       match err with
       | some e => node t rules e (members ++ rest.map fun (k, v) => unchecked (keyLabel k) v)

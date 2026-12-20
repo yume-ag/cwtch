@@ -91,6 +91,15 @@ def CBOR.simpleNum? : CBOR → Option Nat
   | .simple n => some n
   | _ => none
 
+/-- Whether the keys of a map are distinct, as data items (RFC 8949 §5.6):
+numbers of different kinds are different keys, floats compare by value. -/
+def CBOR.keysDistinct (kvs : List (CBOR × CBOR)) : Bool :=
+  go ((CBOR.encode (.map kvs)).length + 1) kvs
+where
+  go (fuel : Nat) : List (CBOR × CBOR) → Bool
+    | [] => true
+    | (k, _) :: rest => rest.all (fun (k', _) => !CBOR.eqNested fuel k k') && go fuel rest
+
 /-- Whether `v` equals `c` as `.eq` compares them (RFC 8610 §3.8.6): two numbers
 by value, whether integers or floats; anything else as `eqNested` does. The
 encoding of `c` is longer than it is deep, so it is fuel enough. -/
@@ -233,7 +242,10 @@ inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
   | altR : Matches S a v false → Matches S b v r → Matches S (.alt a b) v r
   | array : ArrMatch S g xs o → Matches S (.array g) (.array xs) (arrDone o)
   | arrayOther : (∀ xs, v ≠ .array xs) → Matches S (.array g) v false
-  | map : MapMatch S g kvs r → Matches S (.map g) (.map kvs) r.done
+  | map : CBOR.keysDistinct kvs = true → MapMatch S g kvs r → Matches S (.map g) (.map kvs) r.done
+  /-- A map with two equal keys is not valid CBOR (RFC 8949 §5.6), so it matches
+  no map type. -/
+  | mapDup : CBOR.keysDistinct kvs = false → Matches S (.map g) (.map kvs) false
   | mapOther : (∀ kvs, v ≠ .map kvs) → Matches S (.map g) v false
   | tag : Matches S t v r → Matches S (.tag n t) (.tag n v) r
   | tagOther : n ≠ m → Matches S (.tag n t) (.tag m v) false
