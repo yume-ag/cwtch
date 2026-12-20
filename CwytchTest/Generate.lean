@@ -33,6 +33,25 @@ def allValid (S : Schema) (count : Nat) (seed := 7) : Bool :=
 #guard allValid (schema "f = float16 / float32 / float64 / 1.5" "f") 20
 #guard allValid (schema "s = #7.0 / #7.19 / #7.22 / #7.23" "s") 4
 
+/-! Controls -/
+
+#guard allValid (schema "a = tstr .size (3..5)" "a") 10
+#guard allValid (schema "a = uint .size 2" "a") 10
+#guard allValid (schema "a = int .lt 10" "a") 10
+#guard allValid (schema "a = (int .gt -5) .and (int .lt 5)" "a") 6
+#guard allValid (schema "a = bstr .cbor [uint, tstr]" "a") 10
+#guard allValid (schema "a = bstr .cborseq [* uint]" "a") 10
+#guard allValid (schema "a = tstr .regexp \"[a-z]+@[a-z]+\\\\.com\"" "a") 10
+#guard allValid (schema "a = tstr .regexp \"[0-9]{4}-[0-9]{2}\"" "a") 10
+#guard allValid (schema "a = tstr .regexp \"\\\\p{Lu}\\\\p{Nd}?(x|y)*\"" "a") 10
+#guard allValid (schema "a = uint .ne 0" "a") 10
+#guard allValid (schema "a = float .lt 1.5" "a") 10
+#guard allValid (schema "a = -1.5..2.5" "a") 9
+-- Exactly the values there are: 0 to 3, and the eight sets of three flags.
+#guard allValid (schema "a = uint .le 3" "a") 4
+#guard allValid (schema "a = uint .bits flags\nflags = &(r: 0, w: 1, x: 2)" "a") 8
+#guard allValid (schema "a = bstr .bits (0..15)" "a") 10
+
 -- The same seed gives the same values; another seed, others.
 #guard run (schema "a = [* (uint, tstr)]" "a") 3 10 == run (schema "a = [* (uint, tstr)]" "a") 3 10
 #guard run (schema "a = [* (uint, tstr)]" "a") 3 10 != run (schema "a = [* (uint, tstr)]" "a") 4 10

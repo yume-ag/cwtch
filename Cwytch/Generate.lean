@@ -160,6 +160,52 @@ def anyScalar : Gen CBOR := do
   | 6 => floatOf .double
   | _ => return .undefined
 
+/-- Characters to try for a class that isn't a range: printable ASCII, and a few
+from further out (a letter, a digit, a symbol, an emoji). -/
+def charPool : List Char :=
+  (List.range 95).map (fun i => Char.ofNat (i + 32)) ++ ['é', 'ß', 'Ω', '中', '١', 'Ⅻ', '€', '😀']
+
+/-- A character that may be in class `c`: one from a range of it, or from
+`charPool`. -/
+def charCandidate : CharClass → Gen Char
+  | .ranges rs => do
+    if rs.isEmpty then failure
+    let (lo, hi) := rs[← below rs.length]!
+    return Char.ofNat (lo.toNat + (← below (hi.toNat - lo.toNat + 1)))
+  | .union a b => do if ← oneIn 2 then charCandidate a else charCandidate b
+  | .diff a _ => charCandidate a
+  | _ => oneOf charPool
+
+/-- A character in class `c`. -/
+def charIn (c : CharClass) : Gen Char :=
+  retry 16 do
+    let ch ← charCandidate c
+    if c.matches ch then return ch else failure
+
+/-- A string `r` matches: each repetition 0 to 3 times. -/
+def regexText : Regex → Gen String
+  | .empty => return ""
+  | .chars c => (·.toString) <$> charIn c
+  | .seq a b => return (← regexText a) ++ (← regexText b)
+  | .alt a b => do if ← oneIn 2 then regexText a <|> regexText b else regexText b <|> regexText a
+  | .star r => do
+    let mut s := ""
+    for _ in [0:← below 4] do s := s ++ (← regexText r)
+    return s
+
+/-- The greatest integer at most `n`. -/
+def numFloor (n : Num) : Int :=
+  let up := n.s * 2 ^ n.p.toNat * 5 ^ n.q.toNat
+  up / (2 ^ (-n.p).toNat * 5 ^ (-n.q).toNat)
+
+/-- A double near `[lo, hi]`: an end, or an integer or a half in between. -/
+def floatNear (lo hi : Num) : Gen CBOR := do
+  let x ← match ← below 3 with
+    | 0 => oneOf [lo, hi]
+    | 1 => Num.ofInt <$> intIn (numFloor lo) (numFloor hi + 1)
+    | _ => do pure { s := 2 * (← intIn (numFloor lo) (numFloor hi)) + 1, p := -1 : Num }
+  return .float .double x.toDoubleBits
+
 /-- A candidate for a primitive type: not always one it matches (`.ne`, say),
 so `prim` checks it. -/
 def primCandidate : Ty → Gen CBOR
@@ -188,14 +234,18 @@ def primCandidate : Ty → Gen CBOR
     | 0 => .text <$> (String.ofList <$> (List.range (← (Int.toNat <$> intIn lo hi))).mapM fun _ => oneOf textChars)
     | 1 => .bytes <$> (bytesOf (← (Int.toNat <$> intIn lo hi)))
     | _ => .uint <$> (Int.toNat <$> intIn 0 (2 ^ (8 * hi) - 1))
-  | .cmp _ n => match n.toInt? with
-    | some k => CBOR.ofInt <$> intIn (k - 65536) (k + 65536)
-    | none => return .float .double n.toDoubleBits
+  -- From the side of `n` the comparison allows.
+  | .cmp op n => match n.toInt?, op with
+    | some k, .lt => CBOR.ofInt <$> intIn (k - 65536) (k - 1)
+    | some k, .le => CBOR.ofInt <$> intIn (k - 65536) k
+    | some k, .gt => CBOR.ofInt <$> intIn (k + 1) (k + 65536)
+    | some k, .ge => CBOR.ofInt <$> intIn k (k + 65536)
+    | none, _ => floatNear { n with s := n.s - 2 ^ 20 } { n with s := n.s + 2 ^ 20 }
   | .neVal _ => anyScalar
-  | .regexp _ _ => do return .text (← textOf (← shortLen))
+  | .regexp _ r => .text <$> regexText r
   | .floatW w => floatOf w
   | .floatLit n => return .float .double n.toDoubleBits
-  | .rangeF lo hi _ => do return .float .double (← oneOf [lo, hi]).toDoubleBits
+  | .rangeF lo hi _ => floatNear lo hi
   | _ => failure
 
 /-- A value of a primitive type: candidates until one matches. -/
@@ -263,6 +313,17 @@ def ty : Nat → Ty → Gen CBOR
     | .tagIn num t => do
       let .uint n ← prim num | failure
       .tag n <$> ty d t
+    -- Bits numbered by values of `ctl`, set in a uint or in a byte string
+    -- (bit `n` is bit `n % 8` of byte `n / 8`, from the low end).
+    | .bitsOf ctl => do
+      let mut ns : List Nat := []
+      for _ in [0:← below 4] do
+        let .uint n ← ty d ctl | failure
+        if n < 4096 then ns := n :: ns
+      if ← oneIn 2 then return .uint (ns.eraseDups.foldl (fun acc n => acc + 2 ^ n) 0)
+      let len := ns.foldl (fun m n => max m (n / 8 + 1)) 0 + (← below 2)
+      return .bytes ((List.range len).map fun i =>
+        (ns.eraseDups.filter (· / 8 == i)).foldl (fun b n => b ||| (1 <<< (n % 8)).toUInt8) 0)
     | .cborOf inner seq => do
       let v ← ty d inner
       if seq then
