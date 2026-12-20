@@ -272,3 +272,16 @@ namespace Rfc.Controls
   ["1:18: error: this is not a regular expression .regexp accepts: a class subtraction must come last in the class"]
 
 end Rfc.Controls
+
+namespace Rfc.Controls
+
+-- Targets that can't be what a control needs, built from tags and simple values.
+#guard problems "a = #6(any) .lt 5" == ["1:14: error: .lt is only defined for numbers"]
+#guard problems "a = #7.1 .size 1" ==
+  ["1:11: error: .size is only defined for text strings, byte strings and unsigned integers"]
+-- A number compared with .eq can be any kind of number, so it may be a target.
+#guard problems "a = (int .eq 1) .lt 5" == []
+#guard problems "a = (uint .and tstr) .size 1" ==
+  ["1:23: error: .size is only defined for text strings, byte strings and unsigned integers"]
+
+end Rfc.Controls

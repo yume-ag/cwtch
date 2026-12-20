@@ -325,37 +325,48 @@ where
 
 /-! ## Lowering -/
 
-/-- Whether some value of `t` could be of a kind that `no` doesn't rule out,
-looking through choices and intersections. Rules and parameters aren't looked
-into, so they may be anything (ADR 0006). -/
-def _root_.Cwytch.Ty.mayBe (no : Ty → Bool) : Ty → Bool
-  | .alt a b => a.mayBe no || b.mayBe no
-  | .and a b => a.mayBe no && b.mayBe no
+/-- The kinds of data item: the major types of RFC 8949, with floats apart from
+the other simple values. -/
+inductive DataKind where
+  | uint | nint | bytes | text | array | map | tag | simple | float
+  deriving DecidableEq, Inhabited
 
-  | t => !no t
+def DataKind.all : List DataKind := [.uint, .nint, .bytes, .text, .array, .map, .tag, .simple, .float]
 
-/-- The types the ordering controls aren't defined for: not numbers (RFC 8610
-§3.8.6). -/
-def notNumeric : Ty → Bool
-  | .tstr | .bstr | .textLit _ | .bytesLit _ | .array _ | .map _ | .tagIn .. | .bool | .boolLit _
-  | .null | .undefined | .regexp .. | .nothing _ => true
-  | _ => false
+/-- The numbers: what `.lt` and the other ordering controls are defined for. -/
+def DataKind.numbers : List DataKind := [.uint, .nint, .float]
 
-/-- The types `.size` isn't defined for: neither strings nor unsigned integers
-(RFC 8610 §3.8.1). -/
-def notSizeable : Ty → Bool
-  | .nint | .array _ | .map _ | .tagIn .. | .bool | .boolLit _ | .null | .undefined
-  | .floatW _ | .floatLit _ | .rangeF .. | .nothing _ => true
-  | .intLit i => i < 0
-  | .range _ hi => hi < 0
-  | _ => false
+def DataKind.of : CBOR → DataKind
+  | .uint _ => .uint | .nint _ => .nint | .bytes _ => .bytes | .text _ => .text
+  | .array _ => .array | .map _ => .map | .tag .. => .tag | .float .. => .float
+  | .bool _ | .null | .undefined | .simple _ => .simple
 
-/-- The types that are not byte strings, for `.cbor` and `.cborseq` (RFC 8610
-§3.8.4). -/
-def notBytes : Ty → Bool
-  | .bstr | .bytesLit _ | .any | .ref .. | .param _ | .cbor .. | .neVal _ => false
-  | .alt .. | .and .. => false
-  | _ => true
+/-- The kinds of data item `t` may match. It may say more than `t` matches, but
+never less: a rule or a parameter isn't looked into, so it may be anything
+(ADR 0006). -/
+def _root_.Cwytch.Ty.kinds : Ty → List DataKind
+  | .any | .ref .. | .param _ | .neVal _ => DataKind.all
+  | .nothing _ => []
+  | .uint => [.uint]
+  | .nint => [.nint]
+  | .tstr | .textLit _ | .regexp .. => [.text]
+  | .bstr | .bytesLit _ | .cborOf .. => [.bytes]
+  | .bool | .boolLit _ | .null | .undefined | .simpleIn .. => [.simple]
+  | .intLit i => if i < 0 then [.nint] else [.uint]
+  | .range lo hi => (if lo < 0 then [.nint] else []) ++ (if 0 ≤ hi then [.uint] else [])
+  | .rangeOf .. => [.uint, .nint]
+  | .floatW _ | .floatLit _ | .rangeF .. => [.float]
+  | .cmp .. => DataKind.numbers
+  -- A number equals numbers of every kind (RFC 8610 §3.8.6).
+  | .eqVal c => if c.numValue?.isSome then DataKind.numbers else [DataKind.of c]
+  | .sizeIn .. => [.uint, .bytes, .text]
+  | .bitsOf _ => [.uint, .bytes]
+  | .array _ => [.array]
+  | .map _ => [.map]
+  | .tagIn .. => [.tag]
+  | .alt a b => a.kinds ++ b.kinds
+  | .and a b => a.kinds.filter b.kinds.contains
+
 
 structure Ctx where
   infos : Std.HashMap String Info
@@ -390,6 +401,13 @@ def bind (i : Info) (args : List (Ty ⊕ Group)) (n : String) (c : Ctx) : Ctx :=
 
 def err {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg }
 def unsupported {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg, unsupported := true }
+
+/-- Check that a control is used on a target it is defined for, one that may
+be of one of the kinds `allowed` (ADR 0006). -/
+def checkTarget (pos : Pos) (op : String) (target : Ty) (allowed : List DataKind) (what : String) :
+    M Unit := do
+  unless target.kinds.any allowed.contains do
+    err pos s!".{op} is only defined for {what}"
 
 def altAll : List Ty → Ty
   | [] => .any  -- not reached: a choice has at least one alternative
@@ -514,8 +532,7 @@ partial def ty1 : Type1 → M Ty
     match op.str with
     | "size" =>
       let base ← ty2 t
-      unless base.mayBe notSizeable do
-        err op.pos ".size is only defined for text strings, byte strings and unsigned integers"
+      checkTarget op.pos "size" base [.uint, .bytes, .text] "text strings, byte strings and unsigned integers"
       let nat (i : Int) : M Nat := do
         if i < 0 then err op.pos ".size can't be negative" else pure i.toNat
       -- The controller is a type: a choice of sizes and ranges of sizes. Each
@@ -536,8 +553,7 @@ partial def ty1 : Type1 → M Ty
       return .and base (altAll (spans.map fun (l, h) => .sizeIn l h))
     | "cbor" | "cborseq" =>
       let base ← ty2 t
-      unless base.mayBe notBytes do
-        err op.pos s!".{op.str} is only defined for byte strings"
+      checkTarget op.pos op.str base [.bytes] "byte strings"
       return .cbor base (← ty2 arg) (op.str == "cborseq")
     -- RFC 8610 §3.8.5: both have the semantics of an intersection.
     | "and" | "within" => return .and (← ty2 t) (← ty2 arg)
@@ -559,8 +575,7 @@ partial def ty1 : Type1 → M Ty
       let cmp : CmpOp := match op.str with
         | "lt" => .lt | "le" => .le | "gt" => .gt | _ => .ge
       let base ← ty2 t
-      unless base.mayBe notNumeric do
-        err op.pos s!".{op.str} is only defined for numbers"
+      checkTarget op.pos op.str base DataKind.numbers "numbers"
       let n ← match arg with
         | .value (.float src) pos => floatLit pos src
         | _ => pure (Num.ofInt (← bound arg))
