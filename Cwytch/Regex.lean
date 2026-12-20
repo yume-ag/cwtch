@@ -110,29 +110,29 @@ def Regex.compile : Regex → Nat → Nat → List Regex.Node × Nat
     let (nr, sr) := r.compile base (base + 1)
     (.split sr next :: nr, base)
 
-/-- The states reachable from `todo` without reading, added to `seen`.
-`fuel` bounds the steps; each state is expanded once, so twice the number of
-states, plus `todo`, is enough. -/
-def Regex.closure (nodes : Array Regex.Node) : Nat → List Nat → List Nat → List Nat
+/-- The states reachable from `todo` without reading, added to the set `seen`
+(one flag per state). `fuel` bounds the steps; each state is expanded once, so
+twice the number of states, plus `todo`, is enough. -/
+def Regex.closure (nodes : Array Regex.Node) : Nat → List Nat → Array Bool → Array Bool
   | 0, _, seen => seen
   | _ + 1, [], seen => seen
   | fuel + 1, s :: todo, seen =>
-    if seen.contains s then closure nodes fuel todo seen
+    if seen.getD s true then closure nodes fuel todo seen
     else match (nodes[s]? : Option Regex.Node) with
-      | some (.split a b) => closure nodes fuel (a :: b :: todo) (s :: seen)
-      | _ => closure nodes fuel todo (s :: seen)
+      | some (.split a b) => closure nodes fuel (a :: b :: todo) (seen.set! s true)
+      | _ => closure nodes fuel todo (seen.set! s true)
 
 /-- Whether the whole of `s` matches `r`. -/
 def Regex.matches (r : Regex) (s : String) : Bool :=
   let (ns, start) := r.compile 0 1
   let nodes : Array Regex.Node := (Regex.Node.accept :: ns).toArray
-  let fuel := 2 * nodes.size + 2
-  let close (states : List Nat) := closure nodes (fuel + states.length) states []
-  let step (states : List Nat) (ch : Char) : List Nat :=
-    close (states.filterMap fun st => match (nodes[st]? : Option Regex.Node) with
-      | some (.char c next) => if c.matches ch then some next else none
+  let close (todo : List Nat) := closure nodes (2 * nodes.size + todo.length + 2) todo
+    (Array.replicate nodes.size false)
+  let step (states : Array Bool) (ch : Char) : Array Bool :=
+    close (nodes.zipIdx.toList.filterMap fun (n, i) => match n with
+      | .char c next => if states.getD i false && c.matches ch then some next else none
       | _ => none)
-  (s.toList.foldl step (close [start])).contains 0
+  (s.toList.foldl step (close [start])).getD 0 false
 
 /-! ## Parsing -/
 
