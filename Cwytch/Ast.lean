@@ -227,13 +227,18 @@ namespace Schema
 
 def lookup (S : Schema) (n : String) : Option Rule := S.rules.lookup n
 
-/-- The body of type rule `n`, instantiated with `args`. -/
+/-- The body of type rule `n`, instantiated with `args` (a rule that isn't
+generic is used as it is, without copying it). -/
 def type? (S : Schema) (n : String) (args : List Ty) : Option Ty :=
-  match S.lookup n with | some (.type _ t) => some (t.subst args) | _ => none
+  match S.lookup n with
+  | some (.type _ t) => some (if args.isEmpty then t else t.subst args)
+  | _ => none
 
 /-- The body of group rule `n`, instantiated with `args`. -/
 def group? (S : Schema) (n : String) (args : List Ty) : Option Group :=
-  match S.lookup n with | some (.group _ g) => some (g.subst args) | _ => none
+  match S.lookup n with
+  | some (.group _ g) => some (if args.isEmpty then g else g.subst args)
+  | _ => none
 
 end Schema
 end Cwytch

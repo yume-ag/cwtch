@@ -72,18 +72,18 @@ def take (n : Nat) (bs : List UInt8) : Except Failure (List UInt8 × List UInt8)
   else fail bs s!"a string of {n} bytes runs past the end of the input"
 
 /-- The chunks of an indefinite-length string of major type `mt`, up to the
-break, after `acc`. -/
-def chunks (mt : Nat) : Nat → List UInt8 → List UInt8 → Except Failure (List UInt8 × List UInt8)
+break, after the chunks `acc` (kept in reverse, and joined at the end). -/
+def chunks (mt : Nat) : Nat → List (List UInt8) → List UInt8 → Except Failure (List UInt8 × List UInt8)
   | 0, _, bs => fail bs "an indefinite-length string has no break"
   | _ + 1, _, [] => fail [] "an indefinite-length string has no break"
   | budget + 1, acc, b :: bs =>
-    if b = 0xff then .ok (acc, bs)
+    if b = 0xff then .ok (acc.reverse.flatten, bs)
     else if (b >>> 5).toNat ≠ mt || (b &&& 31) = 31 then
       fail (b :: bs) "a chunk of an indefinite-length string must be a definite-length string of the same type"
     else do
       let (n, bs) ← argument (b :: bs) (b &&& 31).toNat bs
       let (c, bs) ← take (n.getD 0) bs
-      chunks mt budget (acc ++ c) bs
+      chunks mt budget (c :: acc) bs
 
 /-- A simple value in the initial byte (below 20). -/
 def simple0 (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (CBOR × List UInt8) :=

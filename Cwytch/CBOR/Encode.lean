@@ -36,7 +36,7 @@ def encode : CBOR → List UInt8
   | .uint n => head 0 n
   | .nint n => head 1 n
   | .bytes b => head 2 b.length ++ b
-  | .text s => head 3 s.toUTF8.size ++ s.toUTF8.data.toList
+  | .text s => let u := s.toUTF8; head 3 u.size ++ u.data.toList
   | .array xs => head 4 xs.length ++ encodeList xs
   | .map kvs => head 5 kvs.length ++ encodePairs kvs
   | .tag t v => head 6 t ++ encode v
