@@ -42,6 +42,10 @@ def opts (args : List String) : String :=
 
 #guard hex [0x00, 0x0f, 0xa5, 0xff] == "000fa5ff"
 #guard fileNumber 7 == "00007" && fileNumber 123456 == "123456"
+#guard (match parseOpts ["--invalid", "--coverage"] {} with
+  | .ok o => o.invalid && o.coverage
+  | .error _ => false)
+#guard columns [["a", "bb", "c"], ["ccc", "d", ""]] == ["a    bb  c", "ccc  d"]
 
 /-! ## Checking inputs, as JSON Lines -/
 

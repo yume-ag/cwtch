@@ -48,7 +48,7 @@ and the kind of target. -/
 def siteList (S : Schema) (seed := 1) : List (String × String) :=
   match (Gen.generate S {} seed 1).valid[0]? with
   | some v => (sites S v.1).map fun s => (s.path.label, match s.target with
-    | .kind _ => "kind" | .prim _ => "prim" | .bits _ => "bits" | .cbor _ => "cbor"
+    | .kind _ => "kind" | .prim _ => "prim" | .control .. => "control" | .bits _ => "bits" | .cbor _ => "cbor"
     | .tag _ => "tag" | .arrRun .. => "arrRun" | .repRun .. => "repRun" | .arrEnd _ => "arrEnd"
     | .mapEntry .. => "mapEntry" | .mapEnd => "mapEnd")
   | none => []

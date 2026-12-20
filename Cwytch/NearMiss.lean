@@ -126,6 +126,9 @@ inductive Target where
   /-- The part matched the primitive type or control `t`: a value just
   outside it should fail. -/
   | prim (t : Ty)
+  /-- The part matched `whole`, a type with a control `c` that is primitive
+  (`.size`, `.lt`, `.regexp`, ...): a value just outside `c` should fail. -/
+  | control (whole c : Ty)
   /-- The part is a `.bits` value whose bits matched `ctl`. -/
   | bits (ctl : Ty)
   /-- The part is a byte string holding CBOR: bytes that aren't should fail. -/
@@ -180,7 +183,8 @@ partial def _root_.Cwytch.Matches.sites {S : Schema} {t : Ty} {v : CBOR} {b : Bo
     sites ++ [site (.arrEnd xs.length)]
   | _, .map kvs, .map _ dm => dm.sites path rule kvs ++ [site .mapEnd]
   | .tagIn num _, .tag n _, .tagIn _ dw => site (.tag num) :: dw.sites (path ++ [.tagged n]) rule true
-  | _, _, .and d1 d2 => d1.sites path rule false ++ d2.sites path rule false
+  | .and _ c, _, .and d1 d2 =>
+    d1.sites path rule false ++ if c.isPrim then [site (.control t c)] else d2.sites path rule false
   | .bitsOf ctl, _, .bits _ _ => [site (.bits ctl)]
   | _, _, _ => []
 
@@ -271,6 +275,7 @@ def sites (S : Schema) (v : CBOR) (fuel := defaultFuel) : List Site :=
 def Target.describe : Target → String
   | .kind t => t.brief
   | .prim t => t.brief
+  | .control whole _ => whole.brief
   | .bits ctl => s!".bits {ctl.brief}"
   | .cbor seq => if seq then ".cborseq" else ".cbor"
   | .tag num => s!"tag {num.describe}"
@@ -419,7 +424,7 @@ def mutations (root : CBOR) (s : Site) : Gen (List Mutation) := do
   let put (kind : String) (w : CBOR) := edit kind fun _ => some w
   match s.target with
   | .kind _ => return put "kind" (nearKind here) ++ put "kind" (← oneOf (kindPool.filter (kindOf · != kindOf here)))
-  | .prim t => return (outside t here).filter (!primMatch t ·) |>.flatMap fun w => put (outsideKind t w) w
+  | .prim t | .control _ t => return (outside t here).filter (!primMatch t ·) |>.flatMap fun w => put (outsideKind t w) w
   | .bits ctl =>
     let top := (bitsSet here).foldl max 0 + 8
     let bad := (List.range (top + 1)).filter fun n => !(bitsSet here).contains n && !accepts S cfg ctl (.uint n)

@@ -7,6 +7,7 @@ import Cwytch.CBOR.Decode
 import Cwytch.Explain
 import Cwytch.Json
 import Cwytch.Generate
+import Cwytch.NearMiss
 
 /-!
 # The `cwytch` command
@@ -18,7 +19,7 @@ cwytch rules    SCHEMA...
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 (--cbor DATA)... [--cbor-list FILE] SCHEMA...
 cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                [--format text|json] [--out DIR] SCHEMA...
+                [--invalid [--coverage]] [--format text|json] [--out DIR] SCHEMA...
 ```
 
 A schema can be split over several files, which are read as one, in order.
@@ -44,9 +45,12 @@ Usage:
                               that failed. Each input is checked in turn
                               against the same schema.
   cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                  [--format text|json] [--out DIR] SCHEMA...
+                  [--invalid [--coverage]] [--format text|json] [--out DIR]
+                  SCHEMA...
                               Generate data that matches a rule, at random
                               from a seed: the same seed gives the same data.
+                              With --invalid, data that doesn't: valid data
+                              with one thing changed.
   cwytch help | --help        Show this message.
   cwytch --version            Show the version.
 
@@ -84,6 +88,21 @@ Options for generate:
                     or json: one JSON object a value (JSON Lines), with the
                     fields index, rule, result (valid or refused), hex, diag,
                     and for a refused one, failure (path and reason).
+      --invalid     Generate near misses instead: valid data with one change
+                    aimed at one part, such as a number just outside its
+                    range, an item too many, or a required member removed.
+                    Each is checked: one the validator still accepts is
+                    dropped. Each is shown with the change and where the
+                    validator says it fails; in json, with the fields
+                    result (invalid), change (kind, path and target) and
+                    failure (path and reason, and relation: at, inside,
+                    above or elsewhere, from the change).
+      --coverage    With --invalid, show on standard error, for each rule,
+                    part and kind of change, how many changes were offered,
+                    tried, kept and absorbed (still valid). A change of a
+                    kind that is always absorbed (marked never kept) can
+                    show a choice that decides nothing, as the upper end of
+                    0..10 in 0..10 / uint.
       --out DIR     Also write each value to DIR/NNNNN.cbor (refused ones to
                     DIR/refused/NNNNN.cbor).
   -r and --fuel are as for validate. A summary goes to standard error. Exit
@@ -114,6 +133,8 @@ structure Opts where
   seed : Nat := 0
   depth : Nat := 48
   refused : Bool := false
+  invalid : Bool := false
+  coverage : Bool := false
   out : Option String := none
   files : Array String := #[]
 
@@ -136,6 +157,8 @@ def parseOpts : List String → Opts → Except String Opts
   | "--seed" :: n :: rest, o => do parseOpts rest { o with seed := ← number "--seed" n }
   | "--depth" :: n :: rest, o => do parseOpts rest { o with depth := ← number "--depth" n }
   | "--refused" :: rest, o => parseOpts rest { o with refused := true }
+  | "--invalid" :: rest, o => parseOpts rest { o with invalid := true }
+  | "--coverage" :: rest, o => parseOpts rest { o with coverage := true }
   | "--out" :: d :: rest, o => parseOpts rest { o with out := some d }
   | "--hex" :: rest, o => parseOpts rest { o with hex := true }
   | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o with annotate := true }
@@ -329,14 +352,69 @@ def fileNumber (n : Nat) : String :=
   let s := toString n
   String.ofList (List.replicate (5 - s.length) '0') ++ s
 
+/-- Write `bytes` to `path`. -/
+def writeOut (path : String) (bytes : List UInt8) : CliM Unit := do
+  match ← (IO.FS.writeBinFile path ⟨bytes.toArray⟩).toBaseIO with
+  | .ok () => pure ()
+  | .error e => failWith s!"cwytch: can't write {path}: {e}"
+
+def makeDir (dir : String) : CliM Unit := do
+  match ← (IO.FS.createDirAll dir).toBaseIO with
+  | .ok () => pure ()
+  | .error e => failWith s!"cwytch: can't create {dir}: {e}"
+
+/-- Rows of text in columns, each as wide as its widest cell. -/
+def columns (rows : List (List String)) : List String :=
+  let widths := rows.foldl (fun ws r => (r.zipIdx.map fun (c, i) => max c.length (ws.getD i 0))) []
+  rows.map fun r =>
+    let r := (r.reverse.dropWhile (·.isEmpty)).reverse
+    -- The last cell isn't padded, so that lines don't end in spaces.
+    let pad (c : String) (i : Nat) : String :=
+      if i + 1 == r.length then c else c ++ String.ofList (List.replicate (widths.getD i 0 - c.length) ' ')
+    "  ".intercalate (r.zipIdx.map fun (c, i) => pad c i)
+
+/-- `cwytch generate --invalid`. -/
+def generateInvalid (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Config) : CliM Unit := do
+  let n := NearMiss.nearMisses schema cfg o.seed o.count
+  if let some dir := o.out then makeDir dir
+  for (c, i) in n.cases.toList.zipIdx 1 do
+    let c := c.1
+    let (fp, reason) := c.failure
+    match o.format with
+    | .text => IO.println s!"{CBOR.toDiag c.value}  ({c.kind} at {c.site.path.label}; fails at {fp}: {reason})"
+    | .json =>
+      IO.println (Json.obj [("index", .num i), ("rule", .str root), ("result", .str "invalid"),
+        ("hex", .str (hex (CBOR.encode c.value))), ("diag", .str (CBOR.toDiag c.value)),
+        ("change", .obj [("kind", .str c.kind), ("path", .str c.site.path.label),
+          ("target", .str c.site.target.describe)]),
+        ("failure", .obj [("path", .str fp), ("reason", .str reason), ("relation", .str c.relation.name)])]).render
+    if let some dir := o.out then writeOut s!"{dir}/{fileNumber i}.cbor" (CBOR.encode c.value)
+  let t := n.tally
+  let missed := n.missed
+  let more := if n.cases.size < o.count then s!" (asked for {o.count})" else ""
+  let elsewhere := if t.elsewhere == 0 then "" else
+    s!", {t.elsewhere} of them failing at another part than the one changed"
+  IO.eprintln (s!"cwytch: {plural n.cases.size "near miss" "near misses"}{more}{elsewhere}, " ++
+    s!"from {plural n.from_ "valid value"}; {plural t.tried "change"} tried, {t.absorbed} absorbed " ++
+    s!"(still valid), {t.unknown} out of fuel; {plural missed.length "kind"} of change never kept" ++
+    (if o.coverage || missed.isEmpty then "" else " (see --coverage)"))
+  if o.coverage then
+    let rows := n.aims.map fun (a, c) =>
+      [if a.rule.isEmpty then "-" else a.rule, a.target, a.kind, toString c.offered, toString c.tried,
+       toString c.kept, toString c.absorbed, if 0 < c.tried && c.kept == 0 then "never kept" else ""]
+    for l in columns ([["rule", "part", "change", "offered", "tried", "kept", "absorbed", ""]] ++ rows) do
+      IO.eprintln l
+  if n.cases.isEmpty then throw { msg := "", code := 1 }
+
 def generate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
   let cfg : Gen.Config := { depth := o.depth, fuel := o.fuel }
+  if o.invalid then
+    if o.refused then failWith "cwytch: --refused and --invalid don't go together"
+    return ← generateInvalid o root schema cfg
+  if o.coverage then failWith "cwytch: --coverage goes with --invalid"
   let g := Gen.generate schema cfg o.seed o.count
-  if let some dir := o.out then
-    match ← (IO.FS.createDirAll (if o.refused then s!"{dir}/refused" else dir)).toBaseIO with
-    | .ok () => pure ()
-    | .error e => failWith s!"cwytch: can't create {dir}: {e}"
+  if let some dir := o.out then makeDir (if o.refused then s!"{dir}/refused" else dir)
   let emit (i : Nat) (v : CBOR) (refused : Bool) : CliM Unit := do
     let bytes := CBOR.encode v
     let failure := if refused then (annotate schema v o.fuel).firstFailure else none
@@ -350,10 +428,7 @@ def generate (o : Opts) : CliM Unit := do
         ("hex", some (.str (hex bytes))), ("diag", some (.str (CBOR.toDiag v))),
         ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]).render
     if let some dir := o.out then
-      let path := s!"{dir}/{if refused then "refused/" else ""}{fileNumber i}.cbor"
-      match ← (IO.FS.writeBinFile path ⟨bytes.toArray⟩).toBaseIO with
-      | .ok () => pure ()
-      | .error e => failWith s!"cwytch: can't write {path}: {e}"
+      writeOut s!"{dir}/{if refused then "refused/" else ""}{fileNumber i}.cbor" bytes
   for (v, i) in g.valid.toList.zipIdx 1 do emit i v.1 false
   if o.refused then
     for (v, i) in g.refused.toList.zipIdx 1 do emit i v true

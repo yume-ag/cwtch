@@ -41,6 +41,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
 | `Cwytch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
 | `Cwytch/Generate.lean` | Generating data for a rule from a seed; kept values come with a derivation |
+| `Cwytch/NearMiss.lean` | Near misses: valid data with one change, aimed by its derivation; kept values are proved not valid |
 | `Cwytch/Json.lean` | JSON output for other programs, without the `Lean` package |
 | `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
@@ -154,7 +155,7 @@ cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usabl
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 (--cbor DATA)... [--cbor-list FILE] SCHEMA...
 cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                [--format text|json] [--out DIR] SCHEMA...
+                [--invalid [--coverage]] [--format text|json] [--out DIR] SCHEMA...
 ```
 
 `example/` has small specs and CBOR files, valid and not, to try these on;
@@ -227,6 +228,35 @@ refused: [255, 104]  (refused at $: the array ends after 2 items, but expected 1
 
 `--format json` writes one object per value, with its hex and diagnostic
 notation. `--out DIR` also writes each value to its own file.
+
+`generate --invalid` makes near misses: valid data with one thing changed
+(`Cwytch/NearMiss.lean`). A valid value's derivation says what each part of
+it matched, so it says where a change should make it fail: a number just
+outside its range, text just too long, a literal one letter off, an item
+too many, a required member removed, a key repeated, another tag. Each
+changed value is validated again: one the validator still accepts is
+dropped, and the rest are shown with the change and where the validator
+says it fails.
+
+```
+$ cwytch generate --invalid --count 2 --seed 2 example/person.cddl
+{"name": " pxJ3GiJ-q", "age": 112, …, 0: null}  (not-allowed at $; fails at $[0]: not allowed: …)
+{"nam": "", "age": 100}  (key at $; fails at $: missing name: tstr)
+```
+
+With `--coverage`, a table on standard error says, for each rule, part and
+kind of change, how many changes were tried, kept and absorbed. A kind of
+change that is always absorbed can show a part of a choice that decides
+nothing:
+
+```
+$ cwytch generate --invalid --coverage --count 10 a.cddl    # a = 0..10 / uint
+rule  part   change       offered  tried  kept  absorbed
+-     a      kind         20       7      7     0
+a     0..10  above-range  4        1      0     1         never kept
+a     0..10  below-range  4        1      1     0
+a     uint   kind         6        2      2     0
+```
 
 `format` keeps comments before and after each rule and each group entry, and
 moves comments from anywhere else (inside a type choice, say) to the nearest
