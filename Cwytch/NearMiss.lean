@@ -269,7 +269,7 @@ def sites (S : Schema) (v : CBOR) (fuel := defaultFuel) : List Site :=
 
 /-- What a target is, for reports. -/
 def Target.describe : Target → String
-  | .kind t => s!"a {t.brief}"
+  | .kind t => t.brief
   | .prim t => t.brief
   | .bits ctl => s!".bits {ctl.brief}"
   | .cbor seq => if seq then ".cborseq" else ".cbor"
@@ -356,14 +356,28 @@ def outside (t : Ty) (v : CBOR) : List CBOR :=
   | .rangeF lo hi _, _ => doublesAround lo ++ doublesAround hi
   | _, _ => []
 
-/-- What changing an item to one just outside `t` breaks. -/
-def outsideKind : Ty → String
-  | .range .. | .rangeOf .. | .simpleIn .. => "range"
+/-- What changing an item to `w`, just outside `t`, breaks: for a range or
+size, on which side. -/
+def outsideKind (t : Ty) (w : CBOR) : String :=
+  let side (below : Bool) := if below then "below-range" else "above-range"
+  match t with
+  | .range lo _ | .rangeOf (.intLit lo) _ _ => side ((w.toInt?.getD lo) < lo)
+  | .simpleIn lo _ => side ((w.simpleNum?.getD lo) < lo)
+  | .rangeF lo _ _ => match w with
+    | .float wd bits => side ((wd.value bits).compare (.num lo) == some .lt)
+    | _ => "range"
+  | .rangeOf .. => "range"
+  | .sizeIn lo _ =>
+    let n := match w with
+      | .bytes b => b.length
+      | .text s => s.utf8ByteSize
+      | .uint n => byteLen n
+      | _ => lo
+    if n < lo then "too-short" else "too-long"
   | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .eqVal _ | .neVal _ | .floatLit _ => "literal"
-  | .sizeIn .. => "size"
   | .cmp .. => "comparison"
   | .regexp .. => "regexp"
-  | .floatW _ | .rangeF .. => "float"
+  | .floatW _ => "float"
   | _ => "kind"
 
 /-- A change to a valid value, made at one site to break it there: the kind
@@ -405,7 +419,7 @@ def mutations (root : CBOR) (s : Site) : Gen (List Mutation) := do
   let put (kind : String) (w : CBOR) := edit kind fun _ => some w
   match s.target with
   | .kind _ => return put "kind" (nearKind here) ++ put "kind" (← oneOf (kindPool.filter (kindOf · != kindOf here)))
-  | .prim t => return (outside t here).filter (!primMatch t ·) |>.flatMap (put (outsideKind t))
+  | .prim t => return (outside t here).filter (!primMatch t ·) |>.flatMap fun w => put (outsideKind t w) w
   | .bits ctl =>
     let top := (bitsSet here).foldl max 0 + 8
     let bad := (List.range (top + 1)).filter fun n => !(bitsSet here).contains n && !accepts S cfg ctl (.uint n)
@@ -537,13 +551,46 @@ structure Tally where
   repeated : Nat := 0
   deriving Inhabited, Repr
 
+/-- A kind of change at a kind of site: the rule the site is in, what it
+matched (`Target.describe`), and the kind of change. -/
+structure Aim where
+  rule : String
+  target : String
+  kind : String
+  deriving BEq, Hashable, Inhabited, Repr, Ord
+
+def Mutation.aim (m : Mutation) : Aim :=
+  { rule := m.site.rule.getD "", target := m.site.target.describe, kind := m.kind }
+
+/-- What happened to the mutations with one aim. -/
+structure Counts where
+  /-- Made from the values' sites, whether tried or not. -/
+  offered : Nat := 0
+  tried : Nat := 0
+  kept : Nat := 0
+  absorbed : Nat := 0
+  deriving Inhabited, Repr, BEq
+
 /-- Near misses of the valid values of `S`, and what happened to the
 mutations tried. -/
 structure NearMisses (S : Schema) (fuel : Nat) where
   cases : Array { c : Case // checkTy S fuel (.ref S.root []) c.value = some false } := #[]
   tally : Tally := {}
+  /-- For each aim, what happened to its mutations. -/
+  coverage : Std.HashMap Aim Counts := {}
   /-- How many valid values the near misses were made from. -/
   from_ : Nat := 0
+
+/-- The aims, in order, with what happened to their mutations. -/
+def NearMisses.aims {S : Schema} {fuel : Nat} (n : NearMisses S fuel) : List (Aim × Counts) :=
+  n.coverage.toList.mergeSort fun a b => compare a.1 b.1 != .gt
+
+/-- The aims some mutation was tried for, none of which was kept: each change
+was absorbed, as when an item just outside a range matches another choice.
+Some can't be helped (any value is a `tstr / any`); others show a choice or
+an entry that never decides anything. -/
+def NearMisses.missed {S : Schema} {fuel : Nat} (n : NearMisses S fuel) : List (Aim × Counts) :=
+  n.aims.filter fun (_, c) => 0 < c.tried && c.kept == 0
 
 theorem NearMisses.not_valid {S : Schema} {fuel : Nat} (n : NearMisses S fuel) (i : Fin n.cases.size) :
     ¬ Valid S n.cases[i].1.value := not_valid_of_refused n.cases[i].2
@@ -557,18 +604,26 @@ structure Run (S : Schema) (fuel : Nat) where
   first. -/
   byKind : Std.HashMap String Nat := {}
 
+/-- Count `m` for its aim. -/
+def Run.count {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) (f : Counts → Counts) : Run S fuel :=
+  { r with out.coverage := r.out.coverage.alter m.aim fun c => some (f (c.getD {})) }
+
 /-- Try the mutation `m`: whether it was kept. -/
 def Run.try {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) : Run S fuel × Bool :=
   let bytes := CBOR.encode m.value
   if r.seen.contains bytes then ({ r with out.tally.repeated := r.out.tally.repeated + 1 }, false) else
   let r := { r with seen := r.seen.insert bytes, out.tally.tried := r.out.tally.tried + 1 }
+  let r := r.count m fun c => { c with tried := c.tried + 1 }
   match h : checkTy S fuel (.ref S.root []) m.value with
-  | some true => ({ r with out.tally.absorbed := r.out.tally.absorbed + 1 }, false)
+  | some true =>
+    let r := r.count m fun c => { c with absorbed := c.absorbed + 1 }
+    ({ r with out.tally.absorbed := r.out.tally.absorbed + 1 }, false)
   | none => ({ r with out.tally.unknown := r.out.tally.unknown + 1 }, false)
   | some false =>
     let failure := (annotate S m.value fuel).firstFailure.getD ("$", "")
     let rel := relation m.site.path.label failure.1
     let r := if rel == .elsewhere then { r with out.tally.elsewhere := r.out.tally.elsewhere + 1 } else r
+    let r := r.count m fun c => { c with kept := c.kept + 1 }
     let c : Case := { value := m.value, kind := m.kind, site := m.site, failure, relation := rel }
     ({ r with out.cases := r.out.cases.push ⟨c, h⟩, out.tally.kept := r.out.tally.kept + 1,
               byKind := r.byKind.insert m.kind (r.byKind.getD m.kind 0 + 1) }, true)
@@ -588,6 +643,9 @@ def nearMisses (S : Schema) (cfg : Config) (seed count : Nat) : NearMisses S cfg
     rng := st.rng
     queues := queues.push (ms.getD [])
   let mut r : Run S cfg.fuel := { out.from_ := valid.size }
+  for ms in queues do
+    for m in ms do
+      r := r.count m fun c => { c with offered := c.offered + 1 }
   while r.out.cases.size < count && queues.any (!·.isEmpty) do
     for i in [0:queues.size] do
       let mut ms := queues[i]!.mergeSort fun a b => r.byKind.getD a.kind 0 ≤ r.byKind.getD b.kind 0

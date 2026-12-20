@@ -99,7 +99,7 @@ def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
 #guard has (schema "r = [2*3 (uint, bool)]" "r") ["too-few", "too-many"]
 #guard has (schema "m = {1: uint, ? 2: tstr}" "m") ["missing", "not-allowed", "duplicate-key", "key"]
 #guard has (schema "a = [0..9, \"x\", -1.5..2.5, int .lt 10, tstr .size (2..4)]" "a")
-  ["range", "literal", "float", "comparison", "size"]
+  ["below-range", "above-range", "literal", "comparison", "too-short", "too-long"]
 #guard has (schema "a = tstr .regexp \"[a-c]+\"" "a") ["regexp"]
 #guard has (schema "a = uint .bits (0..3)" "a") ["bits"]
 #guard has (schema "a = float16" "a") ["float"]
@@ -118,5 +118,18 @@ def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
 -- The same seed gives the same near misses.
 #guard let S := schema "p = {name: tstr, age: 0..150}" "p"
   ((nearMisses S {} 4 10).cases.map (CBOR.encode ·.1.value)) == ((nearMisses S {} 4 10).cases.map (CBOR.encode ·.1.value))
+
+/-! ## Coverage -/
+
+-- Only the lower end of `0..10` decides anything: above it, `uint` matches.
+#guard let n := nearMisses (schema "a = 0..10 / uint" "a") {} 1 50
+  n.missed.map (fun (a, _) => (a.rule, a.target, a.kind)) == [("a", "0..10", "above-range")] &&
+  n.aims.any fun (a, c) => a.kind == "below-range" && 0 < c.kept
+
+-- The counts add up to the run's.
+#guard let n := nearMisses (schema "p = {name: tstr, age: 0..150, ? email: tstr, * tstr => any}" "p") {} 1 60
+  let sum (f : Counts → Nat) := n.aims.foldl (· + f ·.2) 0
+  sum (·.kept) == n.cases.size && sum (·.tried) == n.tally.tried && sum (·.absorbed) == n.tally.absorbed &&
+  n.aims.all fun (_, c) => c.tried ≤ c.offered && c.kept + c.absorbed ≤ c.tried
 
 end NearMissTest
