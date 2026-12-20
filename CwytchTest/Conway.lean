@@ -1,4 +1,5 @@
 import CwytchTest.Crypto
+import CwytchTest.Util
 
 /-!
 # A slice of the Conway ledger CDDL
@@ -9,7 +10,7 @@ of fixed values. The crypto rules and the generic `set<a>` come from
 `CwytchTest.Crypto`, through an ordinary Lean import.
 -/
 
-open Cwytch
+open Cwytch CwytchTest
 
 open Crypto in
 /-- Part of the Conway block and transaction body. -/
@@ -72,12 +73,6 @@ cddl conway where
 cddl_schema txBodySchema := conway.transaction_body
 
 /-! ## Some data -/
-
-def bytesN (n : Nat) (b : UInt8 := 0) : CBOR := .bytes (List.replicate n b)
-
-/-- Check `v` against the rule `rule` of `S` rather than its root. -/
-def validateAt (S : Schema) (rule : String) (v : CBOR) : Bool :=
-  validate { S with root := rule } v
 
 def header : CBOR := .array
   [ .array [ 42, 1000, bytesN 32, bytesN 32, bytesN 32

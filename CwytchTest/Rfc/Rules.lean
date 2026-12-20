@@ -30,7 +30,7 @@ layer of the value. -/
 /-! A group can't be a root (§2.2.4). -/
 
 #guard check "a = (uint, tstr)" (.array [1, "x"]) matches
-  .error "[1:1: error: a is a group, so data can't be checked against it; use a type]"
+  .error "1:1: error: a is a group, so data can't be checked against it; use a type"
 
 /-! ## Extension choices keep source order (App C)
 

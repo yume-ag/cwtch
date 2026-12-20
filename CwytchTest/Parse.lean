@@ -1,22 +1,10 @@
-import Cwytch
+import CwytchTest.Util
 
 /-!
 # Parsing, formatting and resolving CDDL text
 -/
 
-open Cwytch
-
-/-- Parse and format, or the parse error. -/
-def fmt (s : String) : String :=
-  match Parse.parseFile s with
-  | .ok f => Format.file f
-  | .error e => s!"error: {e}"
-
-/-- The problems found in `s`. -/
-def problems (s : String) : List String :=
-  match Parse.parseFile s with
-  | .ok f => (Resolve.resolve f.rules).problems.toList.map toString
-  | .error e => [s!"parse error: {e}"]
+open Cwytch CwytchTest
 
 /-! ## Layout -/
 

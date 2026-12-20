@@ -1,4 +1,4 @@
-import Cwytch
+import CwytchTest.Util
 
 /-!
 # Annotated data, and why it fails
@@ -7,7 +7,7 @@ Each kind of failure, by the first failure it reports (a path into the data
 and a reason), and one whole tree.
 -/
 
-open Cwytch
+open Cwytch CwytchTest
 
 namespace ExplainTest
 
@@ -26,12 +26,7 @@ def h (n : Nat) : CBOR := .bytes (List.replicate n 0)
 def input (n : Nat := 32) (i : Nat := 0) : CBOR := .array [h n, .uint i]
 
 /-- The first failure for `v` against rule `rule`, as `path: reason`. -/
-def first (rule : String) (v : CBOR) : String :=
-  match explain { Tx with root := rule } v with
-  | none => "valid"
-  | some a => match a.firstFailure with
-    | some (p, m) => s!"{p}: {m}"
-    | none => "no failure found"
+def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := rule } v
 
 -- Valid data has no explanation (and `explain_eq_none` says so in general).
 #guard first "tx" (.array [.array [input], 5]) == "valid"
@@ -134,12 +129,7 @@ cddl Reading where
 def gain (v : CBOR) : CBOR := .map [("gain", v)]
 
 /-- The first failure for `v` against `Reading`. -/
-def firstR (v : CBOR) : String :=
-  match explain Reading v with
-  | none => "valid"
-  | some a => match a.firstFailure with
-    | some (p, m) => s!"{p}: {m}"
-    | none => "no failure found"
+def firstR (v : CBOR) : String := firstFailure Reading v
 
 #guard firstR (gain (.float .double 0x3ff199999999999a)) == "valid"
 #guard firstR (gain (.float .single 0x3f8ccccd)) ==

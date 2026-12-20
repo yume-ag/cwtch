@@ -1,6 +1,7 @@
 import Cwytch.Parse
 import Cwytch.Format
 import Cwytch.Resolve
+import Cwytch.Load
 import Cwytch.Validator
 import Cwytch.CBOR.Decode
 import Cwytch.Explain
@@ -154,11 +155,7 @@ def validate (o : Opts) : CliM Unit := do
       failWith (s!"cwytch: rule {root} can't be used for validation:\n" ++
         "\n".intercalate (ds.toList.map toString)) 1
   let raw ← readBytes dataPath
-  let bytes ← if o.hex then
-      match (String.fromUTF8? raw).bind Parse.decodeHex with
-      | some b => pure (ByteArray.mk b.toArray)
-      | none => failWith s!"cwytch: {dataPath} is not hex"
-    else pure raw
+  let some bytes := cborBytes raw o.hex | failWith s!"cwytch: {dataPath} is not hex"
   let v ← match CBOR.decode bytes with
     | .ok v => pure v
     | .error e => failWith s!"cwytch: {dataPath} is not CBOR the validator can read: {e}"

@@ -67,9 +67,9 @@ that exactly, whatever width it was encoded with. -/
 #guard check "a = 1.10000000000000000001" (double 0x3ff199999999999a) matches .ok true
 -- A literal beyond the range of doubles is an error, not an infinity.
 #guard check "a = 1e400" (double 0x7ff0000000000000) matches
-  .error "[1:5: error: 1e400 is beyond the range of a double-precision float]"
+  .error "1:5: error: 1e400 is beyond the range of a double-precision float"
 #guard check "a = float .lt 1e400" (double 0) matches
-  .error "[1:15: error: 1e400 is beyond the range of a double-precision float]"
+  .error "1:15: error: 1e400 is beyond the range of a double-precision float"
 -- Ranges of floats.
 #guard check "a = 0.0 .. 1.0" (half 0x3800) matches .ok true
 #guard check "a = 0.0 .. 1.0" (half 0x3e00) matches .ok false

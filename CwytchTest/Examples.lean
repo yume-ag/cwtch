@@ -15,19 +15,9 @@ namespace ExamplesTest
 /-- Validate `example/data` against the first rule of `example/spec`. -/
 def verdict (spec data : String) (hex := false) : IO Bool := do
   let src ← IO.FS.readFile s!"example/{spec}"
-  let f ← match Parse.parseFile src spec with
-    | .ok f => pure f
-    | .error e => throw (IO.userError s!"{e}")
-  let r := Resolve.resolve f.rules
-  let S ← match r.schema (r.firstRule?.getD "") with
-    | .ok S => pure S
-    | .error ds => throw (IO.userError s!"{spec}: {ds.toList.map toString}")
+  let S ← IO.ofExcept ((schemaOfText src spec).mapError (s!"{spec}: " ++ ·))
   let raw ← IO.FS.readBinFile s!"example/{data}"
-  let bytes ← if hex then
-      match (String.fromUTF8? raw).bind Parse.decodeHex with
-      | some b => pure (ByteArray.mk b.toArray)
-      | none => throw (IO.userError s!"{data} is not hex")
-    else pure raw
+  let some bytes := cborBytes raw hex | throw (IO.userError s!"{data} is not hex")
   match CBOR.decode bytes with
   | .ok v => return validate S v
   | .error e => throw (IO.userError s!"{data}: {e}")

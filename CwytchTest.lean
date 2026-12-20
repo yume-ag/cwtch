@@ -1,3 +1,4 @@
+import CwytchTest.Util
 import CwytchTest.Blocks
 import CwytchTest.CBOR
 import CwytchTest.Conway

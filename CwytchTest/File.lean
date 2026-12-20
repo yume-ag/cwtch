@@ -1,4 +1,4 @@
-import Cwytch
+import CwytchTest.Util
 
 /-!
 # Reading `.cddl` files
@@ -7,16 +7,11 @@ import Cwytch
 compiles, and the result behaves like a `cddl` block.
 -/
 
-open Cwytch
+open Cwytch CwytchTest
 
 namespace FileTest
 
 cddl_file Example "cddl/example.cddl"
-
-def bytesN (n : Nat) (b : UInt8 := 0) : CBOR := .bytes (List.replicate n b)
-
-def validateAt (S : Schema) (rule : String) (v : CBOR) : Bool :=
-  validate { S with root := rule } v
 
 /-! The root is `message`. -/
 #guard validate Example (.map [("kind", "ping")])
