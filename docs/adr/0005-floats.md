@@ -24,6 +24,11 @@ ranges over floats (`0.0 .. 1.0`), and controls such as `number .ge 0`.
   literal is `n * 10^k`; both are `s * 2^p * 5^q` (`Num`), and comparing two
   of them is integer arithmetic. Infinities compare beyond every number; NaN
   is unordered (it matches no comparison but `.ne`); `-0.0` equals `0.0`.
+* A decimal literal compared with a float stands for the float of that
+  float's width nearest to it (ties to even), as an encoder would write it:
+  `1.1` is not exact in binary, but the encoding of 1.1 matches `1.1`, and lies
+  within `0.0 .. 1.1`. After that rounding, comparisons are exact. Integers
+  are compared with integers exactly.
 * Numeric types are not mixed: an integer literal or range matches integers,
   a float literal or range matches floats (RFC 8610 §3.8.6: numbers are equal
   only if "they are both integers or both floating-point values"). The

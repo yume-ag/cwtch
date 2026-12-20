@@ -65,20 +65,6 @@ def FloatWidth.value (w : FloatWidth) (bits : Nat) : FloatVal :=
   else if exp = 0 then .num { s := sign frac, p := 1 - (bias : Int) - f }
   else .num { s := sign (2 ^ f + frac), p := (exp : Int) - bias - f }
 
-/-- How a value compares with a number: `none` when they are unordered (NaN). -/
-def FloatVal.cmp (v : FloatVal) (n : Num) : Option Ordering :=
-  match v with
-  | .nan => none
-  | .inf neg => some (if neg then .lt else .gt)
-  | .num m => some (if m.eq n then .eq else if m.lt n then .lt else .gt)
-
-/-- The numeric value of a data item, if it is a number. -/
-def CBOR.numVal : CBOR → Option FloatVal
-  | .uint n => some (.num (.ofInt n))
-  | .nint n => some (.num (.ofInt (-1 - n)))
-  | .float w bits => some (w.value bits)
-  | _ => none
-
 /-! ## Printing -/
 
 /-- `s * 2^p` in decimal, exactly. -/
@@ -111,5 +97,108 @@ def CBOR.floatDiag (w : FloatWidth) (bits : Nat) : String :=
       if n.s = 0 && bits / 2 ^ (e + f) % 2 == 1 then "-0.0"
       else Num.decimalBinary n.s n.p
   value ++ width
+
+end Cwytch
+
+namespace Cwytch
+
+/-- A number as CDDL writes it, exactly: a decimal (`-1.5e3`) or a hex float
+(`0x1.8p3`). -/
+def Num.parse (src : String) : Option Num := do
+  let (neg, cs) := match src.toList with
+    | '-' :: cs => (true, cs)
+    | cs => (false, cs)
+  let sign (m : Nat) : Int := if neg then -(m : Int) else m
+  let digitsOf (base : Nat) (ds : List Char) : Option Nat :=
+    ds.foldlM (fun acc c => do
+      let d ← if c.isDigit then some (c.toNat - '0'.toNat)
+        else if base == 16 && 'a' ≤ c.toLower && c.toLower ≤ 'f' then some (c.toLower.toNat - 'a'.toNat + 10)
+        else none
+      return acc * base + d) 0
+  let expOf (ds : List Char) : Option Int := match ds with
+    | '-' :: ds => do return -((← digitsOf 10 ds) : Int)
+    | '+' :: ds => do return ((← digitsOf 10 ds) : Int)
+    | ds => do return ((← digitsOf 10 ds) : Int)
+  match cs with
+  | '0' :: x :: rest =>
+    if x == 'x' || x == 'X' then
+      -- A hex float: mantissa digits, an optional fraction, and a binary exponent.
+      let (mant, expPart) := rest.span (fun c => c != 'p' && c != 'P')
+      let (intPart, fracPart) := mant.span (· != '.')
+      let frac := fracPart.drop 1
+      let m ← digitsOf 16 (intPart ++ frac)
+      let e ← match expPart with
+        | _ :: ds => expOf ds
+        | [] => some 0
+      return { s := sign m, p := e - 4 * frac.length }
+    else decimal cs sign digitsOf expOf
+  | _ => decimal cs sign digitsOf expOf
+where
+  decimal (cs : List Char) (sign : Nat → Int) (digitsOf : Nat → List Char → Option Nat)
+      (expOf : List Char → Option Int) : Option Num := do
+    let (mant, expPart) := cs.span (fun c => c != 'e' && c != 'E')
+    let (intPart, fracPart) := mant.span (· != '.')
+    let frac := fracPart.drop 1
+    if intPart.isEmpty then none
+    let n ← digitsOf 10 (intPart ++ frac)
+    let e ← match expPart with
+      | _ :: ds => expOf ds
+      | [] => some 0
+    return Num.ofDecimal (sign n) (e - frac.length)
+
+/-- A number in decimal, exactly. -/
+def Num.toDecimal (n : Num) : String :=
+  -- s * 2^p * 5^q = N / 10^k, with k large enough for N to be whole.
+  let k := (max 0 (max (-n.p) (-n.q))).toNat
+  let whole := n.s.natAbs * 2 ^ (n.p + k).toNat * 5 ^ (n.q + k).toNat
+  let digits := toString whole
+  let digits := "".pushn '0' (k + 1 - min digits.length (k + 1)) ++ digits
+  let intPart := (digits.take (digits.length - k)).toString
+  let frac := String.ofList ((digits.drop (digits.length - k)).toString.toList.reverse.dropWhile (· == '0')).reverse
+  (if n.s < 0 then "-" else "") ++ (if frac.isEmpty then intPart else s!"{intPart}.{frac}")
+
+
+/-! ## Rounding to a float -/
+
+/-- The number of bits of `n` (0 for 0). `fuel` bounds the steps; `n + 1` is
+plenty, as each step halves `n`. Structural, so the kernel can evaluate it. -/
+def Nat.bitLen : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, n => if n = 0 then 0 else Nat.bitLen fuel (n / 2) + 1
+
+/-- The float of width `w` nearest to `x` (ties to even), as an encoder would
+write `x`: what a CDDL decimal literal stands for when it is compared with a
+float of that width. Too large a value rounds to an infinity. -/
+def Num.roundTo (w : FloatWidth) (x : Num) : FloatVal :=
+  let (_, f, bias) := w.layout
+  if x.s = 0 then .num { s := 0 } else
+  let neg := x.s < 0
+  -- x = a / b, with a and b positive.
+  let a : Nat := x.s.natAbs * 2 ^ x.p.toNat * 5 ^ x.q.toNat
+  let b : Nat := 2 ^ (-x.p).toNat * 5 ^ (-x.q).toNat
+  -- e = ⌊log₂ (a / b)⌋: from the bit lengths, less one if that overshoots.
+  let e0 : Int := (Nat.bitLen (a + 1) a : Int) - Nat.bitLen (b + 1) b
+  let atLeast (e : Int) : Bool :=
+    if 0 ≤ e then b * 2 ^ e.toNat ≤ a else b ≤ a * 2 ^ (-e).toNat
+  let e := if atLeast e0 then e0 else e0 - 1
+  -- The unit in the last place: normal numbers keep `f` bits after the
+  -- leading one; subnormal ones share the smallest exponent.
+  let t := max e (1 - (bias : Int)) - f
+  let (num, den) := if 0 ≤ t then (a, b * 2 ^ t.toNat) else (a * 2 ^ (-t).toNat, b)
+  let q := num / den
+  let r := num % den
+  let m := if 2 * r > den || (2 * r == den && q % 2 == 1) then q + 1 else q
+  -- Too large for the width: m * 2^t ≥ 2^(bias + 1).
+  let overflow := if t ≤ (bias : Int) + 1 then m ≥ 2 ^ ((bias : Int) + 1 - t).toNat else m > 0
+  if overflow then .inf neg
+  else .num { s := if neg then -(m : Int) else m, p := t }
+
+/-- How two values compare: `none` if either is NaN. -/
+def FloatVal.compare : FloatVal → FloatVal → Option Ordering
+  | .nan, _ | _, .nan => none
+  | .inf a, .inf b => some (if a == b then .eq else if a then .lt else .gt)
+  | .inf a, .num _ => some (if a then .lt else .gt)
+  | .num _, .inf b => some (if b then .gt else .lt)
+  | .num m, .num n => some (if m.eq n then .eq else if m.lt n then .lt else .gt)
 
 end Cwytch

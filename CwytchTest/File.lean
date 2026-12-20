@@ -82,8 +82,6 @@ theorem ping_valid : Valid Example (.map [("kind", "ping")]) :=
 /--
 warning: cddl/unsupported.cddl:3:25: not supported yet: .regexp with \p{…} (Unicode categories)
 ---
-warning: cddl/unsupported.cddl:5:10: not supported yet: float32: floats aren't in the data model yet
----
 warning: left out, as they use rules that can't be used: top
 ---
 warning: no schema Partial is defined, since its first rule top can't be used; use cddl_schema to make one from another rule

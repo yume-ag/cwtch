@@ -245,3 +245,49 @@ def nai : String := "nai = tstr .regexp \"[A-Za-z0-9]+@[A-Za-z0-9]+(\\\\.[A-Za-z
 #guard check "a = tstr .regexp \"a+\"" (.bytes [0x61]) matches .ok false
 
 end PegTest
+
+namespace PegTest
+
+/-! ## Floats (ADR 0005) -/
+
+def half (bits : Nat) : CBOR := .float .half bits
+def single (bits : Nat) : CBOR := .float .single bits
+def double (bits : Nat) : CBOR := .float .double bits
+
+-- The prelude's float types are encoding widths.
+#guard check "a = float16" (half 0x3e00) matches .ok true
+#guard check "a = float16" (single 0x3fc00000) matches .ok false
+#guard check "a = float" (double 0x3ff8000000000000) matches .ok true
+#guard check "a = number" 3 matches .ok true
+#guard check "a = number" "3" matches .ok false
+-- A literal matches a float with its value, whatever the width; not an int.
+#guard check "a = 1.5" (half 0x3e00) matches .ok true
+#guard check "a = 1.5" (double 0x3ff8000000000000) matches .ok true
+#guard check "a = 1.5" 1 matches .ok false
+#guard check "a = 1" (half 0x3c00) matches .ok false
+-- A decimal stands for the float of that width nearest to it: 1.1 is not
+-- exact in binary, but the encoding of 1.1 matches it.
+#guard check "a = 1.1" (double 0x3ff199999999999a) matches .ok true
+#guard check "a = 1.1" (single 0x3f8ccccd) matches .ok true
+#guard check "a = 0.0 .. 1.1" (double 0x3ff199999999999a) matches .ok true
+-- Ranges of floats.
+#guard check "a = 0.0 .. 1.0" (half 0x3800) matches .ok true
+#guard check "a = 0.0 .. 1.0" (half 0x3e00) matches .ok false
+#guard check "a = 0.5 ... 1.0" (half 0x3c00) matches .ok false
+#guard check "a = 0.0 .. 1.0" (half 0x7e00) matches .ok false
+-- RFC 8610's `speed = number .ge 0`.
+def speed : String := "speed = number .ge 0"
+#guard check speed 3 matches .ok true
+#guard check speed (half 0x3800) matches .ok true
+#guard check speed (half 0xb800) matches .ok false
+#guard check speed (half 0x7c00) matches .ok true
+#guard check speed (half 0x7e00) matches .ok false
+#guard check speed (half 0x8000) matches .ok true
+-- NaN satisfies only `.ne`.
+#guard check "a = float .ne 1.5" (half 0x7e00) matches .ok true
+#guard check "a = float .ne 1.5" (half 0x3e00) matches .ok false
+#guard check "a = float .lt 2.5" (half 0x4000) matches .ok true
+-- `time` is a tagged number.
+#guard check "a = time" (.tag 1 (double 0x41d8b0a2b7c00000)) matches .ok true
+
+end PegTest

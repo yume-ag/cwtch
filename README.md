@@ -65,16 +65,19 @@ See `docs/adr/` for the reasoning behind the larger decisions.
 
 ## Covered so far
 
-* Types: prelude types (`uint`, `nint`, `int`, `tstr`, `bstr`, `bool`, `null`, ...),
-  integer, text and byte string literals, ranges (bounds can name integer
-  rules), `/`, arrays, maps, `#6.n(t)` tags, `.size`, and `.cbor` and
-  `.cborseq` (byte strings holding encoded items).
-* Groups: sequences, `//`, `?`, `*`, `+`, `n*m`, bareword and literal keys,
-  `=>`, cuts (`^ =>`, and the cut of `:` keys), and references to group
-  rules.
+* Types: prelude types (`uint`, `nint`, `int`, `tstr`, `bstr`, `bool`, `null`,
+  `float16` … `float64`, `number`, ...), integer, float, text and byte string
+  literals, ranges of integers or floats (bounds can name integer rules), `/`,
+  arrays, maps, `#6.n(t)` tags, choices from groups (`&`), and the control
+  operators `.size`, `.bits`, `.regexp`, `.cbor`, `.cborseq`, `.and`,
+  `.within`, `.lt`, `.le`, `.gt`, `.ge`, `.eq`, `.ne` and `.default`.
+* Groups: sequences, `//`, `?`, `*`, `+`, `n*m` (on entries and on groups),
+  bareword and literal keys, `=>`, cuts (`^ =>`, and the cut of `:` keys),
+  unwrapping (`~`), and references to group rules.
 * Generics: `set<a> = #6.258([* a]) / [* a]` and `set<transaction_input>`.
   Generic rules stay generic in the AST (`Ty.param`), and arguments are
-  substituted when a reference is unfolded.
+  substituted when a reference is unfolded. Parameters can bound ranges, and
+  arguments can be groups (the rule is then instantiated by the resolver).
 * Names are checked when the file compiles: an unknown name, a group used as a
   type, a duplicate rule and the wrong number of generic arguments are errors
   at that name.
@@ -84,11 +87,9 @@ Also:
 * sockets and other rules extended with `/=` and `//=`;
 * names with `-`, `.`, `$` and `@`;
 * optional commas between entries, and `;` comments;
-* the rest of the prelude that doesn't need floats (`tdate`, `biguint`,
-  `bigint`, `encoded-cbor`, ...);
+* the rest of the prelude (`tdate`, `biguint`, `bigint`, `encoded-cbor`,
+  `float16` … `float64`, `number`, `time`, ...);
 * `#0` to `#5`, `#7.20` to `#7.23` and `#`;
-* `.default` (dropped, as it doesn't change what matches), and `.le` and
-  `.lt` on `uint` (as ranges).
 
 ## CDDL blocks in Lean
 
@@ -219,15 +220,13 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 
 ## Not yet
 
-* Unwrapping (`~`), choices from groups (`&`), and occurrence indicators on
-  parenthesised groups.
-* Control operators other than `.size`, `.cbor`, `.cborseq`, `.default`,
-  and `.le` and `.lt` on `uint`.
+* `.regexp` with Unicode categories (`\p{…}`), XML name characters (`\i`,
+  `\c`) or class subtraction; `\d` and `\w` are ASCII approximations.
+* `~` and `&` on rules from other `cddl` blocks or modules, and group
+  arguments to them.
 * Proofs by `decide +kernel` over schemas that reach `.cbor`: the kernel
   can't unfold the decoder, which uses well-founded recursion. Validation
   at run time, and `validate_sound`, are unaffected.
-* Floats.
-* Generic arguments that are groups, and generic parameters as range bounds.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
 * Map keys aren't checked for uniqueness.
 

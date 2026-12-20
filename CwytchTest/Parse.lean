@@ -208,3 +208,4 @@ def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map
 #guard problems "a = w<pair>  w<g> = g  pair = (uint, uint)" ==
   ["1:21: error: g is bound to a group, so it can't be used as a type"]
 #guard problems "a = tstr .regexp \"a{\"" == ["1:18: error: this is not a regular expression .regexp accepts: expected a number in {…}"]
+#guard problems "a = 0 .. 1.5" == ["1:10: error: a range can't mix an integer and a float bound"]

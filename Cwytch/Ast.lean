@@ -1,4 +1,5 @@
 import Cwytch.Regex
+import Cwytch.CBOR.Float
 
 /-!
 # The core CDDL fragment
@@ -13,9 +14,8 @@ parameter `i` is `Ty.param i`, and a reference carries its arguments, which
 are substituted when the reference is unfolded (`Ty.subst`). Arguments are
 types, as in RFC 8610.
 
-Left out for now: control operators other than `.size`, `.cbor` and
-`.cborseq`, floats, occurrence indicators on parenthesised groups, and unwrapping
-(`~`).
+Unwrapping (`~`), choices from groups (`&`) and group arguments to generic
+rules are handled by the resolver, so the core doesn't have them.
 -/
 
 namespace Cwytch
@@ -45,13 +45,15 @@ inductive CmpOp where
   | lt | le | gt | ge | eq | ne
   deriving Repr, DecidableEq, Inhabited
 
-def CmpOp.eval : CmpOp → Int → Int → Bool
-  | .lt, i, n => decide (i < n)
-  | .le, i, n => decide (i ≤ n)
-  | .gt, i, n => decide (i > n)
-  | .ge, i, n => decide (i ≥ n)
-  | .eq, i, n => decide (i = n)
-  | .ne, i, n => decide (i ≠ n)
+/-- Whether a number that compares with the controller as `o` satisfies the
+comparison. -/
+def CmpOp.holds : CmpOp → Ordering → Bool
+  | .lt, o => o == .lt
+  | .le, o => o != .gt
+  | .gt, o => o == .gt
+  | .ge, o => o != .lt
+  | .eq, o => o == .eq
+  | .ne, o => o != .eq
 
 mutual
 /-- CDDL types: each denotes a set of CBOR data items. -/
@@ -97,8 +99,15 @@ inductive Ty where
   | tag (n : Nat) (t : Ty)
   /-- `a .and b` (and `a .within b`): both (RFC 8610 §3.8.5). -/
   | and (a b : Ty)
-  /-- An integer compared with `n`: what `.lt n` and friends add to a type. -/
-  | cmp (op : CmpOp) (n : Int)
+  /-- A number (integer or float) compared, by value, with `n`: what `.lt n`
+  and friends add to a type. NaN satisfies only `.ne`. -/
+  | cmp (op : CmpOp) (n : Num)
+  /-- A float encoded with width `w` (`float16`, `float32`, `float64`). -/
+  | floatW (w : FloatWidth)
+  /-- A float whose value is `n`: a float literal such as `1.5`. -/
+  | floatLit (n : Num)
+  /-- A float in `lo .. hi`, or `lo ... hi` (not `inclusive`). -/
+  | rangeF (lo hi : Num) (inclusive : Bool)
   /-- Anything but the literal `t`: what `.ne t` adds to a type, for a text,
   byte string or boolean literal. -/
   | notLit (t : Ty)

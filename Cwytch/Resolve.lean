@@ -180,6 +180,7 @@ def prelude (n : String) : Option Ty :=
   let bignint := Ty.tag 3 .bstr
   let int := Ty.alt .uint .nint
   let integer := Ty.alt int (.alt biguint bignint)
+  let float := Ty.alt (.floatW .half) (.alt (.floatW .single) (.floatW .double))
   let pair (a b : String) := Ty.array (.seq (.entry .one (some a) int) (.entry .one (some b) integer))
   match n with
   | "tdate" => some (.tag 0 .tstr)
@@ -200,11 +201,17 @@ def prelude (n : String) : Option Ty :=
   | "regexp" => some (.tag 35 .tstr)
   | "mime-message" => some (.tag 36 .tstr)
   | "cbor-any" => some (.tag 55799 .any)
+  -- Floats, by the width of their encoding (`#7.25`, `#7.26`, `#7.27`).
+  | "float16" => some (.floatW .half)
+  | "float32" => some (.floatW .single)
+  | "float64" => some (.floatW .double)
+  | "float16-32" => some (.alt (.floatW .half) (.floatW .single))
+  | "float32-64" => some (.alt (.floatW .single) (.floatW .double))
+  | "float" => some float
+  | "number" => some (.alt int float)
+  | "time" => some (.tag 1 (.alt int float))
   | _ => none
 
-/-- Prelude names that involve floats, which the data model lacks. -/
-def floatPrelude : List String :=
-  ["float16", "float32", "float64", "float16-32", "float32-64", "float", "number", "time"]
 
 /-! ## Byte string literals -/
 
@@ -357,7 +364,9 @@ def intRule? (infos : Std.HashMap String Info) (extern : Std.HashMap String Exte
 def valueTy (pos : Pos) : Value → M Ty
   | .int i _ => pure (.intLit i)
   | .text s _ => pure (.textLit s)
-  | .float src => unsupported pos s!"floating-point values such as {src}"
+  | .float src => match Num.parse src with
+    | some n => pure (.floatLit n)
+    | none => err pos s!"{src} is not a number"
   | .bytes .utf8 src => pure (.bytesLit (decodeQuoted src))
   | .bytes .hex src => match decodeHex src with
     | some b => pure (.bytesLit b)
@@ -370,7 +379,7 @@ def valueTy (pos : Pos) : Value → M Ty
 def bound (t : Type2) : M Int := do
   match t with
   | .value (.int i _) _ => return i
-  | .value (.float _) pos => unsupported pos "floating-point range bounds"
+  | .value (.float _) pos => err pos "a range can't mix an integer and a float bound"
   | .ref n [] =>
     let ctx ← read
     match intRule? ctx.infos ctx.extern (ctx.infos.size + 1) n.str with
@@ -390,6 +399,11 @@ partial def ty1 : Type1 → M Ty
     let paramOf : Type2 → M (Option Nat) := fun
       | .ref n [] => return (← read).params.idxOf? n.str
       | _ => return none
+    -- Float bounds make a range of floats.
+    let floatOf : Type2 → Option Num := fun
+      | .value (.float src) _ => Num.parse src
+      | _ => none
+    if let (some l, some h) := (floatOf lo, floatOf hi) then return .rangeF l h incl
     match ← paramOf lo, ← paramOf hi with
     | none, none =>
       let l ← bound lo
@@ -436,7 +450,12 @@ partial def ty1 : Type1 → M Ty
     | "lt" | "le" | "gt" | "ge" =>
       let cmp : CmpOp := match op.str with
         | "lt" => .lt | "le" => .le | "gt" => .gt | _ => .ge
-      return .and (← ty2 t) (.cmp cmp (← bound arg))
+      let n ← match arg with
+        | .value (.float src) pos => match Num.parse src with
+          | some n => pure n
+          | none => err pos s!"{src} is not a number"
+        | _ => pure (Num.ofInt (← bound arg))
+      return .and (← ty2 t) (.cmp cmp n)
     -- `.default` implies `.ne` (§3.8.6): the default value isn't sent.
     | "eq" | "ne" | "default" =>
       let base ← ty2 t
@@ -447,17 +466,17 @@ partial def ty1 : Type1 → M Ty
           match arg with
           | .ref n [] =>
             if n.str == "true" || n.str == "false" then pure (some (.boolLit (n.str == "true")))
-            else pure (some (.cmp (if eq then .eq else .ne) (← bound arg)))
-          | _ => pure (some (.cmp (if eq then .eq else .ne) (← bound arg)))
+            else pure (some (.cmp (if eq then .eq else .ne) (Num.ofInt (← bound arg))))
+          | _ => pure (some (.cmp (if eq then .eq else .ne) (Num.ofInt (← bound arg))))
         | .value v pos =>
           match ← valueTy pos v with
-          | t@(.textLit _) | t@(.bytesLit _) => pure (some (if eq then t else .notLit t))
+          | t@(.textLit _) | t@(.bytesLit _) | t@(.floatLit _) => pure (some (if eq then t else .notLit t))
           | _ => pure none
         | _ => pure none
       match lit with
       | some (.boolLit b) => return .and base (if eq then .boolLit b else .notLit (.boolLit b))
       | some l => return .and base l
-      | none => unsupported op.pos s!".{op.str} with a controller that isn't a single integer, text, byte string or boolean"
+      | none => unsupported op.pos s!".{op.str} with a controller that isn't a single number, text, byte string or boolean"
     | o => unsupported op.pos s!"the control operator .{o}"
 
 /-- A generic argument, which must be a type. -/
@@ -494,8 +513,6 @@ partial def ref (n : Name) (args : List Type1) : M Ty := do
   if let some t := primitive n.str <|> prelude n.str then
     unless args.isEmpty do err n.pos s!"{n.str} is not generic"
     return t
-  if floatPrelude.contains n.str then
-    unsupported n.pos s!"{n.str}: floats aren't in the data model yet"
   if n.str.startsWith "$" then
     err n.pos s!"unknown socket {n.str}: nothing is defined for it with = or /="
   err n.pos s!"unknown rule {n.str}"

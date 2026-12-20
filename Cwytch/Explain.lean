@@ -104,7 +104,10 @@ partial def Ty.describe : Ty → String
   | .cmp op n =>
     let o := match op with
       | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge" | .eq => "eq" | .ne => "ne"
-    s!"(int .{o} {n})"
+    s!"(number .{o} {n.toDecimal})"
+  | .floatW w => match w with | .half => "float16" | .single => "float32" | .double => "float64"
+  | .floatLit n => if n.p ≥ 0 && n.q ≥ 0 then s!"{n.toDecimal}.0" else n.toDecimal
+  | .rangeF lo hi incl => s!"{lo.toDecimal}{if incl then ".." else "..."}{hi.toDecimal}"
   | .notLit t => s!"(any .ne {t.describe})"
   | .regexp p _ => s!"(tstr .regexp {p.quote})"
   | .bits t c => s!"{t.describe} .bits {c.describe}"

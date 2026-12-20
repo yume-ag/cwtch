@@ -51,14 +51,20 @@ decreasing_by omega
 def Ty.isPrim : Ty → Bool
   | .any | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
   | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
-  | .cmp _ _ | .notLit _ | .regexp _ _ => true
+  | .cmp _ _ | .notLit _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
   | _ => false
+
+/-- Whether the float `w bits` is the literal `n`: the float of its width
+nearest to `n` (ADR 0005). -/
+def floatEq (w : FloatWidth) (bits : Nat) : Num → Bool := fun n =>
+  (w.value bits).compare (n.roundTo w) == some .eq
 
 /-- Whether `v` is the literal `t` (a text, byte string or boolean literal). -/
 def litMatch : Ty → CBOR → Bool
   | .textLit s, .text s' => s == s'
   | .bytesLit b, .bytes b' => b == b'
   | .boolLit b, .bool b' => b == b'
+  | .floatLit n, .float w bits => floatEq w bits n
   | _, _ => false
 
 /-- Whether `v` matches a type for which `isPrim` holds. -/
@@ -81,9 +87,21 @@ def primMatch : Ty → CBOR → Bool
   | .rangeOf (.intLit lo) (.intLit hi) incl, v => match v.toInt? with
     | some i => decide (lo ≤ i) && (if incl then decide (i ≤ hi) else decide (i < hi))
     | none => false
+  -- A float is compared with the controller rounded to its width; an
+  -- integer exactly.
+  | .cmp op n, .float w bits => match (w.value bits).compare (n.roundTo w) with
+    | some o => op.holds o
+    | none => op == .ne
   | .cmp op n, v => match v.toInt? with
-    | some i => op.eval i n
+    | some i => op.holds ((FloatVal.num (.ofInt i)).compare (.num n) |>.getD .eq)
     | none => false
+  | .floatW w, .float w' _ => w == w'
+  | .floatLit n, .float w bits => floatEq w bits n
+  | .rangeF lo hi incl, .float w bits =>
+    let v := w.value bits
+    match v.compare (lo.roundTo w), v.compare (hi.roundTo w) with
+    | some l, some h => l != .lt && (if incl then h != .gt else h == .lt)
+    | _, _ => false
   | .notLit t, v => !litMatch t v
   | .regexp _ r, .text s => r.matches s
   | _, _ => false
