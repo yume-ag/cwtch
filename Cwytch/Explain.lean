@@ -94,8 +94,6 @@ partial def Ty.describe : Ty → String
   | .boolLit b => toString b
   | .range lo hi => s!"{lo}..{hi}"
   | .rangeOf lo hi incl => s!"{lo.describe}{if incl then ".." else "..."}{hi.describe}"
-  | .size t lo hi => s!"{t.describe} .size {if lo == hi then toString lo else s!"({lo}..{hi})"}"
-  | .cbor b i seq => s!"{b.describe} .{if seq then "cborseq" else "cbor"} {i.describe}"
   | .ref n [] => n
   | .ref n args => n ++ "<" ++ ", ".intercalate (args.map Ty.describe) ++ ">"
   | .param i => s!"(parameter {i})"
@@ -104,19 +102,29 @@ partial def Ty.describe : Ty → String
   | .map g => "{" ++ g.describe ++ "}"
   | .tag n t => s!"#6.{n}({t.describe})"
   | .tagIn num t => s!"#6.<{num.describe}>({t.describe})"
-  | .and a b => s!"{a.describe} .and {b.describe}"
-  | .cmp op n =>
-    let o := match op with
-      | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge" | .eq => "eq" | .ne => "ne"
-    -- An integer controller prints as one; a float one as the shortest decimal
-    -- for its double.
-    s!"(number .{o} {if n.p ≥ 0 && n.q ≥ 0 then n.toDecimal else n.shortest .double})"
+  -- A control prints as what it adds to its target: `uint .size 3`.
+  | .and a c => match c.controlText? with
+    | some s => s!"{a.describe} {s}"
+    | none => s!"{a.describe} .and {c.describe}"
+  | c@(.cmp ..) => s!"(number {c.controlText?.getD ""})"
+  | c@(.regexp ..) => s!"(tstr {c.controlText?.getD ""})"
+  | c@(.sizeIn ..) | c@(.cborOf ..) | c@(.bitsOf ..) | c@(.neVal _) => s!"(any {c.controlText?.getD ""})"
   | .floatW w => match w with | .half => "float16" | .single => "float32" | .double => "float64"
   | .floatLit n => n.shortest .double
   | .rangeF lo hi incl => s!"{lo.shortest .double}{if incl then ".." else "..."}{hi.shortest .double}"
-  | .notLit t => s!"(any .ne {t.describe})"
-  | .regexp p _ => s!"(tstr .regexp {p.quote})"
-  | .bits t c => s!"{t.describe} .bits {c.describe}"
+
+/-- What a control adds to its target, such as `.size 3`, if `t` is one. -/
+partial def Ty.controlText? : Ty → Option String
+  | .sizeIn lo hi => some s!".size {if lo == hi then toString lo else s!"({lo}..{hi})"}"
+  | .cborOf i seq => some s!".{if seq then "cborseq" else "cbor"} {i.describe}"
+  | .bitsOf c => some s!".bits {c.describe}"
+  -- An integer controller prints as one; a float one as the shortest decimal
+  -- for its double.
+  | .cmp op n => some s!".{op.name} {if n.p ≥ 0 && n.q ≥ 0 then n.toDecimal else n.shortest .double}"
+  | .regexp p _ => some s!".regexp {p.quote}"
+  | .eqVal c => some s!".eq {CBOR.toDiag c}"
+  | .neVal c => some s!".ne {CBOR.toDiag c}"
+  | _ => none
 
 partial def Group.describe : Group → String
   | .empty => ""
@@ -153,7 +161,7 @@ partial def shapeMatches (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Bool :=
     | none => false
   | _, .array _, .array _ => true
   | _, .map _, .map _ => true
-  | _, .tag n _, .tag m _ => n == m
+  | _, .tagIn num _, .tag m _ => primMatch num (.uint m)
   | _, .cbor .., .bytes _ => true
   | fuel + 1, .size t _ _, v => shapeMatches S fuel t v
   | _, _, _ => false
@@ -311,14 +319,10 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
           { unchecked (keyLabel k) v with status := .fail "not allowed: no entry of the map's group picks it" }
         let msg := if extra.isEmpty then "" else s!"{plural extra.length "member"} not allowed"
         node t rules msg (members ++ extra)
-    | .tag n t', .tag m w =>
-      if n = m then node t rules "the tagged item doesn't match" [annotateTy S fuel s!"#6.{n}" [] t' w]
-      else node t rules s!"expected tag {n}, found tag {m}"
-    | .and a b, v =>
-      -- The side that failed.
-      let a' := if checkTy S fuel a v == some true then b else a
-      let inner := annotateTy S fuel label rules a' v
-      { inner with ty := some t.brief, status := if ok then .ok else inner.status }
+    | .tagIn num t', .tag m w =>
+      if primMatch num (.uint m) then
+        node t rules "the tagged item doesn't match" [annotateTy S fuel s!"#6.{m}" [] t' w]
+      else node t rules s!"expected tag {num.describe}, found tag {m}"
     | .bits t' ctl, v =>
       if checkTy S fuel t' v == some true then
         match setBits v with
@@ -330,6 +334,11 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
       else
         let a := annotateTy S fuel label rules t' v
         { a with ty := some t.brief }
+    | .and a b, v =>
+      -- The side that failed.
+      let a' := if checkTy S fuel a v == some true then b else a
+      let inner := annotateTy S fuel label rules a' v
+      { inner with ty := some t.brief, status := if ok then .ok else inner.status }
     | .param i, _ => node t rules s!"generic parameter {i} has no argument"
     | t, _ => mismatch t rules
 

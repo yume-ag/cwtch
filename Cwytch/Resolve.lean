@@ -331,20 +331,20 @@ into, so they may be anything (ADR 0006). -/
 def _root_.Cwytch.Ty.mayBe (no : Ty → Bool) : Ty → Bool
   | .alt a b => a.mayBe no || b.mayBe no
   | .and a b => a.mayBe no && b.mayBe no
-  | .size t _ _ | .bits t _ => t.mayBe no
+
   | t => !no t
 
 /-- The types the ordering controls aren't defined for: not numbers (RFC 8610
 §3.8.6). -/
 def notNumeric : Ty → Bool
-  | .tstr | .bstr | .textLit _ | .bytesLit _ | .array _ | .map _ | .tag .. | .bool | .boolLit _
+  | .tstr | .bstr | .textLit _ | .bytesLit _ | .array _ | .map _ | .tagIn .. | .bool | .boolLit _
   | .null | .undefined | .regexp .. | .nothing _ => true
   | _ => false
 
 /-- The types `.size` isn't defined for: neither strings nor unsigned integers
 (RFC 8610 §3.8.1). -/
 def notSizeable : Ty → Bool
-  | .nint | .array _ | .map _ | .tag .. | .bool | .boolLit _ | .null | .undefined
+  | .nint | .array _ | .map _ | .tagIn .. | .bool | .boolLit _ | .null | .undefined
   | .floatW _ | .floatLit _ | .rangeF .. | .nothing _ => true
   | .intLit i => i < 0
   | .range _ hi => hi < 0
@@ -353,8 +353,8 @@ def notSizeable : Ty → Bool
 /-- The types that are not byte strings, for `.cbor` and `.cborseq` (RFC 8610
 §3.8.4). -/
 def notBytes : Ty → Bool
-  | .bstr | .bytesLit _ | .any | .ref .. | .param _ | .cbor .. | .notLit _ => false
-  | .alt .. | .and .. | .size .. | .bits .. => false
+  | .bstr | .bytesLit _ | .any | .ref .. | .param _ | .cbor .. | .neVal _ => false
+  | .alt .. | .and .. => false
   | _ => true
 
 structure Ctx where
@@ -533,7 +533,7 @@ partial def ty1 : Type1 → M Ty
         | t2 => [.plain t2]
       let spans := (← alts.mapM span).filterMap id
       if spans.isEmpty then return .nothing ".size with no sizes"
-      return altAll (spans.map fun (l, h) => .size base l h)
+      return .and base (altAll (spans.map fun (l, h) => .sizeIn l h))
     | "cbor" | "cborseq" =>
       let base ← ty2 t
       unless base.mayBe notBytes do
@@ -571,10 +571,7 @@ partial def ty1 : Type1 → M Ty
       let eq := op.str == "eq"
       let some c ← controllerValue arg |
         err op.pos s!".{op.str} needs a single value as its controller: a number, a text or byte string, true, false, null, undefined, or an array, map or tag of them"
-      -- Numbers compare by value, whether integers or floats.
-      return .and base <| match c.numValue? with
-        | some (.num n) => .cmp (if eq then .eq else .ne) n
-        | _ => if eq then .eqVal c else .notLit (.eqVal c)
+      return .and base (if eq then .eqVal c else .neVal c)
     | o => unsupported op.pos s!"the control operator .{o}"
 
 /-- The single value the controller of `.eq`, `.ne` or `.default` stands for, as

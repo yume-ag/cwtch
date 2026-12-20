@@ -52,7 +52,7 @@ decreasing_by omega
 def Ty.isPrim : Ty → Bool
   | .any | .nothing _ | .eqVal _ | .simpleIn .. | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
   | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
-  | .cmp _ _ | .notLit _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
+  | .sizeIn _ _ | .cmp _ _ | .neVal _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
   | _ => false
 
 /-- Whether the float `w bits` has the value `n`. A float literal is resolved to
@@ -108,14 +108,13 @@ def CBOR.eqValue (c v : CBOR) : Bool :=
   | some x, some y => x.compare y == some .eq
   | _, _ => CBOR.eqNested ((CBOR.encode c).length + 1) c v
 
-/-- Whether `v` is the literal `t` (a text, byte string or boolean literal). -/
-def litMatch : Ty → CBOR → Bool
-  | .textLit s, .text s' => s == s'
-  | .bytesLit b, .bytes b' => b == b'
-  | .eqVal c, v => c.eqValue v
-  | .boolLit b, .bool b' => b == b'
-  | .floatLit n, .float w bits => floatEq w bits n
-  | _, _ => false
+/-- The size condition of `.size (lo .. hi)`: for a string its length in bytes, and
+for a `uint` the number of bytes it fits in (at most `hi`). -/
+def sizeOk (lo hi : Nat) : CBOR → Bool
+  | .bytes b => lo ≤ b.length && b.length ≤ hi
+  | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
+  | .uint n => lo ≤ hi && byteLen n ≤ hi
+  | _ => false
 
 /-- Whether `v` matches a type for which `isPrim` holds. -/
 def primMatch : Ty → CBOR → Bool
@@ -124,6 +123,7 @@ def primMatch : Ty → CBOR → Bool
     | some n => lo ≤ n && n ≤ hi
     | none => false
   | .eqVal c, v => c.eqValue v
+  | .neVal c, v => !c.eqValue v
   | .uint, .uint _ => true
   | .nint, .nint _ => true
   | .tstr, .text _ => true
@@ -141,13 +141,13 @@ def primMatch : Ty → CBOR → Bool
   | .rangeOf (.intLit lo) (.intLit hi) incl, v => match v.toInt? with
     | some i => decide (lo ≤ i) && (if incl then decide (i ≤ hi) else decide (i < hi))
     | none => false
-  -- Numbers are compared by value, exactly; NaN satisfies only `.ne`.
+  -- Numbers are compared by value, exactly; NaN satisfies none of these.
   | .cmp op n, .float w bits => match (w.value bits).compare (.num n) with
     | some o => op.holds o
-    | none => op == .ne
+    | none => false
   | .cmp op n, v => match v.toInt? with
     | some i => op.holds ((FloatVal.num (.ofInt i)).compare (.num n) |>.getD .eq)
-    | none => op == .ne
+    | none => false
   | .floatW w, .float w' bits => (w'.value bits).fits w
   | .floatLit n, .float w bits => floatEq w bits n
   | .rangeF lo hi incl, .float w bits =>
@@ -155,7 +155,7 @@ def primMatch : Ty → CBOR → Bool
     match v.compare (.num lo), v.compare (.num hi) with
     | some l, some h => l != .lt && (if incl then h != .gt else h == .lt)
     | _, _ => false
-  | .notLit t, v => !litMatch t v
+  | .sizeIn lo hi, v => sizeOk lo hi v
   | .regexp _ r, .text s => r.matches s
   | _, _ => false
 
@@ -173,14 +173,6 @@ def setBits : CBOR → Option (List Nat)
   | .uint n => some (natBits (n + 1) n 0)
   | .bytes b => some ((b.zipIdx 0).flatMap fun (x, i) => natBits 8 x.toNat (8 * i))
   | _ => none
-
-/-- The size condition of `.size lo hi`: for a string its length in bytes, and
-for a `uint` the number of bytes it fits in (at most `hi`). -/
-def checkPrim (lo hi : Nat) : CBOR → Bool
-  | .bytes b => lo ≤ b.length && b.length ≤ hi
-  | .text s => lo ≤ s.utf8ByteSize && s.utf8ByteSize ≤ hi
-  | .uint n => lo ≤ hi && byteLen n ≤ hi
-  | _ => false
 
 /-- What is left of a repetition's upper bound after one more item. -/
 def Occ.dec : Option Nat → Option Nat
@@ -227,14 +219,11 @@ def repsOut (o : Occ) : Option (Nat × List (CBOR × CBOR)) → MapOut
 mutual
 inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
   | prim : t.isPrim = true → Matches S t v (primMatch t v)
-  | size : Matches S t v b → Matches S (.size t lo hi) v (b && checkPrim lo hi v)
   /-- What a `.cbor` byte string holds is what the decoder reads from it. -/
-  | cbor : Matches S base (.bytes b) true → CBOR.decodeContent seq b = some w →
-      Matches S inner w r → Matches S (.cbor base inner seq) (.bytes b) r
-  | cborUndecodable : Matches S base (.bytes b) true → CBOR.decodeContent seq b = none →
-      Matches S (.cbor base inner seq) (.bytes b) false
-  | cborBase : Matches S base (.bytes b) false → Matches S (.cbor base inner seq) (.bytes b) false
-  | cborOther : (∀ b, v ≠ .bytes b) → Matches S (.cbor base inner seq) v false
+  | cbor : CBOR.decodeContent seq b = some w → Matches S inner w r →
+      Matches S (.cborOf inner seq) (.bytes b) r
+  | cborUndecodable : CBOR.decodeContent seq b = none → Matches S (.cborOf inner seq) (.bytes b) false
+  | cborOther : (∀ b, v ≠ .bytes b) → Matches S (.cborOf inner seq) v false
   | ref : S.type? n args = some t → Matches S t v r → Matches S (.ref n args) v r
   | refNone : S.type? n args = none → Matches S (.ref n args) v false
   | param : Matches S (.param i) v false
@@ -247,18 +236,13 @@ inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
   no map type. -/
   | mapDup : CBOR.keysDistinct kvs = false → Matches S (.map g) (.map kvs) false
   | mapOther : (∀ kvs, v ≠ .map kvs) → Matches S (.map g) v false
-  | tag : Matches S t v r → Matches S (.tag n t) (.tag n v) r
-  | tagOther : n ≠ m → Matches S (.tag n t) (.tag m v) false
-  | tagNot : (∀ m w, v ≠ .tag m w) → Matches S (.tag n t) v false
   | tagIn : primMatch num (.uint n) = true → Matches S t v r → Matches S (.tagIn num t) (.tag n v) r
   | tagInOther : primMatch num (.uint n) = false → Matches S (.tagIn num t) (.tag n v) false
   | tagInNot : (∀ m w, v ≠ .tag m w) → Matches S (.tagIn num t) v false
   | andL : Matches S a v false → Matches S (.and a b) v false
   | and : Matches S a v true → Matches S b v r → Matches S (.and a b) v r
-  | bitsBase : Matches S t v false → Matches S (.bits t ctl) v false
-  | bitsOther : Matches S t v true → setBits v = none → Matches S (.bits t ctl) v false
-  | bits : Matches S t v true → setBits v = some ns → BitsOk S ctl ns r →
-      Matches S (.bits t ctl) v r
+  | bitsOther : setBits v = none → Matches S (.bitsOf ctl) v false
+  | bits : setBits v = some ns → BitsOk S ctl ns r → Matches S (.bitsOf ctl) v r
 
 /-- `BitsOk S ctl ns r`: whether each of the bit numbers `ns` matches `ctl`. -/
 inductive BitsOk (S : Schema) : Ty → List Nat → Bool → Prop

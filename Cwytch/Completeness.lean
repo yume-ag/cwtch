@@ -179,26 +179,13 @@ theorem mono (S : Schema) : ∀ fuel,
       fun x b h => ihT m hle _ _ _ h
     · intro t v b h
       cases t with
-      | size t lo hi =>
-        simp only [checkTy, Option.bind_eq_bind] at h ⊢
-        cases ht : checkTy S fuel t v with
-        | none => simp [ht] at h
-        | some b' => simp [ht] at h; simp [ihT m hle _ _ _ ht, h]
-      | cbor base inner seq =>
+      | cborOf inner seq =>
         cases v with
         | bytes bs =>
-          simp only [checkTy, Option.bind_eq_bind] at h ⊢
-          cases hb : checkTy S fuel base (.bytes bs) with
-          | none => simp [hb] at h
-          | some ok =>
-            rw [ihT m hle _ _ _ hb]
-            cases ok with
-            | false => simpa [hb] using h
-            | true =>
-              simp only [hb, Option.bind_some, ite_true] at h ⊢
-              cases hd : CBOR.decodeContent seq bs with
-              | none => simpa [hd] using h
-              | some w => simp only [hd] at h ⊢; exact ihT m hle _ _ _ h
+          simp only [checkTy] at h ⊢
+          cases hd : CBOR.decodeContent seq bs with
+          | none => simpa [hd] using h
+          | some w => simp only [hd] at h ⊢; exact ihT m hle _ _ _ h
         | _ => simpa [checkTy] using h
       | ref n args =>
         simp only [checkTy] at h ⊢
@@ -234,14 +221,6 @@ theorem mono (S : Schema) : ∀ fuel,
           | none => simp [hk, hg] at h
           | some o => simp [hk, hg] at h; simp [ihM m hle _ _ _ hg, h]
         | _ => simpa [checkTy] using h
-      | tag n t =>
-        cases v with
-        | tag k w =>
-          simp only [checkTy] at h ⊢
-          split at h
-          · rename_i heq; simp only [heq, ite_true]; exact ihT m hle _ _ _ h
-          · rename_i heq; simpa [heq] using h
-        | _ => simpa [checkTy] using h
       | tagIn num t =>
         cases v with
         | tag k w =>
@@ -259,19 +238,11 @@ theorem mono (S : Schema) : ∀ fuel,
           cases ra with
           | false => simpa [ha] using h
           | true => simp only [ha, Option.bind_some, ite_true] at h ⊢; exact ihT m hle _ _ _ h
-      | bits t ctl =>
-        simp only [checkTy, Option.bind_eq_bind] at h ⊢
-        cases ht : checkTy S fuel t v with
-        | none => simp [ht] at h
-        | some rt =>
-          rw [ihT m hle _ _ _ ht]
-          cases rt with
-          | false => simpa [ht] using h
-          | true =>
-            simp only [ht, Option.bind_some, ite_true] at h ⊢
-            cases hs : setBits v with
-            | none => simpa [hs] using h
-            | some ns => simp only [hs] at h ⊢; exact allBits_mono (hext ctl) h
+      | bitsOf ctl =>
+        simp only [checkTy] at h ⊢
+        cases hs : setBits v with
+        | none => simpa [hs] using h
+        | some ns => simp only [hs] at h ⊢; exact allBits_mono (hext ctl) h
       | _ => simpa [checkTy] using h
     · intro g xs r h
       cases g with
@@ -412,20 +383,10 @@ theorem mapPick_found_length {fk fv : CBOR → Option Bool} {cut : Bool} :
 mutual
 theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, checkTy S n t v = some b
   | t, v, _, .prim h => ⟨1, by cases t <;> simp_all [Ty.isPrim, checkTy]⟩
-  | _, _, _, .size d => by
+  | _, _, _, .cbor hd d => by
     obtain ⟨n, hn⟩ := matches_complete d
-    exact ⟨n + 1, by simp [checkTy, hn]⟩
-  | _, _, _, .cbor d1 hd d2 => by
-    obtain ⟨n1, h1⟩ := matches_complete d1
-    obtain ⟨n2, h2⟩ := matches_complete d2
-    refine ⟨n1 + n2 + 1, ?_⟩
-    simp [checkTy, checkTy_le h1 (by omega : n1 ≤ n1 + n2), hd, checkTy_le h2 (by omega : n2 ≤ n1 + n2)]
-  | _, _, _, .cborUndecodable d1 hd => by
-    obtain ⟨n, hn⟩ := matches_complete d1
-    exact ⟨n + 1, by simp [checkTy, hn, hd]⟩
-  | _, _, _, .cborBase d1 => by
-    obtain ⟨n, hn⟩ := matches_complete d1
-    exact ⟨n + 1, by simp [checkTy, hn]⟩
+    exact ⟨n + 1, by simp [checkTy, hd, hn]⟩
+  | _, _, _, .cborUndecodable hd => ⟨1, by simp [checkTy, hd]⟩
   | _, v, _, .cborOther hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
   | _, _, _, .ref hty d => by
     obtain ⟨n, hn⟩ := matches_complete d
@@ -449,11 +410,6 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     exact ⟨n + 1, by simp [checkTy, hk, hn]⟩
   | _, _, _, .mapDup hk => ⟨1, by simp [checkTy, hk]⟩
   | _, v, _, .mapOther hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
-  | _, _, _, .tag d => by
-    obtain ⟨n, hn⟩ := matches_complete d
-    exact ⟨n + 1, by simp [checkTy, hn]⟩
-  | _, _, _, .tagOther hne => ⟨1, by simp [checkTy, hne]⟩
-  | _, v, _, .tagNot hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
   | _, _, _, .tagIn hp d => by
     obtain ⟨n, hn⟩ := matches_complete d
     exact ⟨n + 1, by simp [checkTy, hp, hn]⟩
@@ -467,18 +423,10 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     obtain ⟨n2, h2⟩ := matches_complete d2
     refine ⟨n1 + n2 + 1, ?_⟩
     simp [checkTy, checkTy_le h1 (by omega : n1 ≤ n1 + n2), checkTy_le h2 (by omega : n2 ≤ n1 + n2)]
-  | _, _, _, .bitsBase d => by
-    obtain ⟨n, hn⟩ := matches_complete d
-    exact ⟨n + 1, by simp [checkTy, hn]⟩
-  | _, _, _, .bitsOther d hs => by
-    obtain ⟨n, hn⟩ := matches_complete d
-    exact ⟨n + 1, by simp [checkTy, hn, hs]⟩
-  | _, _, _, .bits d hs db => by
-    obtain ⟨n1, h1⟩ := matches_complete d
-    obtain ⟨n2, h2⟩ := bitsOk_complete db
-    refine ⟨n1 + n2 + 1, ?_⟩
-    simp [checkTy, checkTy_le h1 (by omega : n1 ≤ n1 + n2), hs,
-      allBits_mono (extends_le _ (by omega : n2 ≤ n1 + n2)) h2]
+  | _, _, _, .bitsOther hs => ⟨1, by simp [checkTy, hs]⟩
+  | _, _, _, .bits hs db => by
+    obtain ⟨n, hn⟩ := bitsOk_complete db
+    exact ⟨n + 1, by simp [checkTy, hs, hn]⟩
 
 theorem bitsOk_complete {S : Schema} : ∀ {ctl ns r}, BitsOk S ctl ns r →
     ∃ n, allBits (checkTy S n ctl) ns = some r

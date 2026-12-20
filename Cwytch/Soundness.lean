@@ -185,25 +185,13 @@ theorem sound (S : Schema) : ∀ fuel,
     refine ⟨?_, ?_, ?_⟩
     · intro t v b h
       cases t with
-      | size t lo hi =>
-        simp only [checkTy, Option.bind_eq_bind] at h
-        cases ht : checkTy S fuel t v with
-        | none => simp [ht] at h
-        | some b' => simp [ht] at h; subst h; exact .size (ihT _ _ _ ht)
-      | cbor base inner seq =>
+      | cborOf inner seq =>
         cases v with
         | bytes bs =>
-          simp only [checkTy, Option.bind_eq_bind] at h
-          cases hb : checkTy S fuel base (.bytes bs) with
-          | none => simp [hb] at h
-          | some ok =>
-            cases ok with
-            | false => simp [hb] at h; subst h; exact .cborBase (ihT _ _ _ hb)
-            | true =>
-              simp only [hb, Option.bind_some, ite_true] at h
-              cases hd : CBOR.decodeContent seq bs with
-              | none => simp [hd] at h; subst h; exact .cborUndecodable (ihT _ _ _ hb) hd
-              | some w => simp [hd] at h; exact .cbor (ihT _ _ _ hb) hd (ihT _ _ _ h)
+          simp only [checkTy] at h
+          cases hd : CBOR.decodeContent seq bs with
+          | none => simp [hd] at h; subst h; exact .cborUndecodable hd
+          | some w => simp [hd] at h; exact .cbor hd (ihT _ _ _ h)
         | _ => simp [checkTy] at h; subst h; exact .cborOther (by simp)
       | ref n args =>
         simp only [checkTy] at h
@@ -237,14 +225,6 @@ theorem sound (S : Schema) : ∀ fuel,
           | none => simp [hk, hg] at h
           | some o => simp [hk, hg] at h; subst h; exact .map hk (ihM _ _ _ hg)
         | _ => simp [checkTy] at h; subst h; exact .mapOther (by simp)
-      | tag n t =>
-        cases v with
-        | tag m w =>
-          simp only [checkTy] at h
-          split at h
-          · subst_vars; exact .tag (ihT _ _ _ h)
-          · simp at h; subst h; exact .tagOther ‹_›
-        | _ => simp [checkTy] at h; subst h; exact .tagNot (by simp)
       | tagIn num t =>
         cases v with
         | tag m w =>
@@ -261,20 +241,11 @@ theorem sound (S : Schema) : ∀ fuel,
           cases ra with
           | false => simp [ha] at h; subst h; exact .andL (ihT _ _ _ ha)
           | true => simp only [ha, Option.bind_some, ite_true] at h; exact .and (ihT _ _ _ ha) (ihT _ _ _ h)
-      | bits t ctl =>
-        simp only [checkTy, Option.bind_eq_bind] at h
-        cases ht : checkTy S fuel t v with
-        | none => simp [ht] at h
-        | some rt =>
-          cases rt with
-          | false => simp [ht] at h; subst h; exact .bitsBase (ihT _ _ _ ht)
-          | true =>
-            simp only [ht, Option.bind_some, ite_true] at h
-            cases hs : setBits v with
-            | none => simp [hs] at h; subst h; exact .bitsOther (ihT _ _ _ ht) hs
-            | some ns =>
-              simp only [hs] at h
-              exact .bits (ihT _ _ _ ht) hs (allBits_sound (fun _ _ hx => ihT _ _ _ hx) h)
+      | bitsOf ctl =>
+        simp only [checkTy] at h
+        cases hs : setBits v with
+        | none => simp [hs] at h; subst h; exact .bitsOther hs
+        | some ns => simp only [hs] at h; exact .bits hs (allBits_sound (fun _ _ hx => ihT _ _ _ hx) h)
       | _ => simp [checkTy] at h; subst h; exact .prim rfl
     · intro g xs r h
       cases g with

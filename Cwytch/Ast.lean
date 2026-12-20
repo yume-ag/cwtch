@@ -40,10 +40,15 @@ def allows (o : Occ) (k : Nat) : Bool :=
   o.lo ≤ k && match o.hi with | some h => k ≤ h | none => true
 end Occ
 
-/-- A comparison of `.lt`, `.le`, `.gt`, `.ge`, `.eq` or `.ne` (RFC 8610 §3.8.6). -/
+/-- An ordering control: `.lt`, `.le`, `.gt` or `.ge` (RFC 8610 §3.8.6). `.eq`
+and `.ne` are `Ty.eqVal` and `Ty.neVal`. -/
 inductive CmpOp where
-  | lt | le | gt | ge | eq | ne
+  | lt | le | gt | ge
   deriving Repr, DecidableEq, Inhabited
+
+/-- The control's name, without the dot. -/
+def CmpOp.name : CmpOp → String
+  | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
 
 /-- Whether a number that compares with the controller as `o` satisfies the
 comparison. -/
@@ -52,8 +57,6 @@ def CmpOp.holds : CmpOp → Ordering → Bool
   | .le, o => o != .gt
   | .gt, o => o == .gt
   | .ge, o => o != .lt
-  | .eq, o => o == .eq
-  | .ne, o => o != .eq
 
 mutual
 /-- CDDL types: each denotes a set of CBOR data items. -/
@@ -86,16 +89,16 @@ inductive Ty where
   /-- A range whose bounds are generic parameters (`0 .. d`): it matches once
   they are replaced by integer literals; `inclusive` is false for `...`. -/
   | rangeOf (lo hi : Ty) (inclusive : Bool)
-  /-- `t .size (lo .. hi)`, and `t .size n` as `size t n n` (RFC 8610
-  §3.8.1). For a byte or text string, its length in bytes is between `lo`
-  and `hi`, so `.size n` means exactly `n` bytes. For a `uint`, it fits in
-  some number of bytes between `lo` and `hi`, which means at most `hi`
+  /-- What `.size (lo .. hi)` adds to a type, and `.size n` as `sizeIn n n` (RFC
+  8610 §3.8.1). For a byte or text string, its length in bytes is between
+  `lo` and `hi`, so `.size n` means exactly `n` bytes. For a `uint`, it fits
+  in some number of bytes between `lo` and `hi`, which means at most `hi`
   bytes: `uint .size n` is `0 ... 256^n`. -/
-  | size (t : Ty) (lo hi : Nat)
-  /-- `base .cbor inner`: a byte string matching `base` that holds a CBOR-encoded
-  item matching `inner`. With `seq`, `base .cborseq inner`: it holds a
+  | sizeIn (lo hi : Nat)
+  /-- What `.cbor inner` adds to a type: a byte string holding a CBOR-encoded
+  item matching `inner`. With `seq`, what `.cborseq inner` adds: it holds a
   sequence of items, which as an array match `inner`. -/
-  | cbor (base inner : Ty) (seq : Bool)
+  | cborOf (inner : Ty) (seq : Bool)
   /-- A reference to a type rule, with arguments if the rule is generic. -/
   | ref (name : String) (args : List Ty)
   /-- The `i`th parameter of the generic rule this type appears in. -/
@@ -104,16 +107,15 @@ inductive Ty where
   | alt (a b : Ty)
   | array (g : Group)
   | map (g : Group)
-  /-- `#6.n(t)` -/
-  | tag (n : Nat) (t : Ty)
-  /-- A tag whose number matches `num`, holding a `t`: `#6(t)` (any number) and
-  RFC 9682's `#6.<num>(t)`. `num` is a primitive type, matched against the
-  number as a `uint`. -/
+  /-- A tag whose number matches `num`, holding a `t`: `#6.n(t)` (as `Ty.tag`),
+  `#6(t)` (any number) and RFC 9682's `#6.<num>(t)`. `num` is a primitive
+  type, matched against the number as a `uint`. -/
   | tagIn (num t : Ty)
   /-- `a .and b` (and `a .within b`): both (RFC 8610 §3.8.5). -/
   | and (a b : Ty)
   /-- A number (integer or float) compared, by value, with `n`: what `.lt n`
-  and friends add to a type. NaN satisfies only `.ne`. -/
+  and friends add to a type. NaN satisfies none of them. -/
+
   | cmp (op : CmpOp) (n : Num)
   /-- A float whose value a float of width `w` can hold exactly, however it was
   encoded (`float16`, `float32`, `float64`; RFC 8610 §2.2.3). -/
@@ -123,15 +125,15 @@ inductive Ty where
   | floatLit (n : Num)
   /-- A float in `lo .. hi`, or `lo ... hi` (not `inclusive`). -/
   | rangeF (lo hi : Num) (inclusive : Bool)
-  /-- Anything but the literal `t`: what `.ne t` adds to a type, for a text,
-  byte string or boolean literal. -/
-  | notLit (t : Ty)
+  /-- Anything not equal to `c`, as `.eq` compares: what `.ne c` adds to a type.
+  -/
+  | neVal (c : CBOR)
   /-- Text matching a regular expression, as `.regexp` adds to a type (RFC 8610
   §3.8.3). `pattern` is the expression as written, for messages. -/
   | regexp (pattern : String) (r : Regex)
-  /-- `t .bits ctl`: a uint or byte string whose set bits are all numbered by
-  `ctl` (RFC 8610 §3.8.2). -/
-  | bits (t ctl : Ty)
+  /-- What `.bits ctl` adds to a type: a uint or byte string whose set bits are
+  all numbered by `ctl` (RFC 8610 §3.8.2). -/
+  | bitsOf (ctl : Ty)
 
 /-- CDDL groups: each denotes a set of sequences (in arrays) or of entry
 collections (in maps). -/
@@ -155,6 +157,18 @@ end
 
 deriving instance Repr for Ty, Group
 
+/-- `#6.n(t)`: tag `n` holding a `t`. -/
+@[match_pattern] abbrev Ty.tag (n : Nat) (t : Ty) : Ty := .tagIn (.intLit (Int.ofNat n)) t
+
+/-! A control adds a condition to its target, as `.and`: these name the pairs. -/
+
+/-- `t .size (lo .. hi)` -/
+@[match_pattern] abbrev Ty.size (t : Ty) (lo hi : Nat) : Ty := .and t (.sizeIn lo hi)
+/-- `base .cbor inner`, or `base .cborseq inner` with `seq`. -/
+@[match_pattern] abbrev Ty.cbor (base inner : Ty) (seq : Bool) : Ty := .and base (.cborOf inner seq)
+/-- `t .bits ctl` -/
+@[match_pattern] abbrev Ty.bits (t ctl : Ty) : Ty := .and t (.bitsOf ctl)
+
 /-! ## Substitution -/
 
 mutual
@@ -164,15 +178,13 @@ def Ty.subst (σ : List Ty) : Ty → Ty
   | .param i => σ.getD i (.param i)
   | .ref n args => .ref n (Ty.substList σ args)
   | .alt a b => .alt (a.subst σ) (b.subst σ)
-  | .size t lo hi => .size (t.subst σ) lo hi
   | .rangeOf lo hi incl => .rangeOf (lo.subst σ) (hi.subst σ) incl
-  | .cbor b i seq => .cbor (b.subst σ) (i.subst σ) seq
+  | .cborOf i seq => .cborOf (i.subst σ) seq
   | .array g => .array (g.subst σ)
   | .map g => .map (g.subst σ)
-  | .tag n t => .tag n (t.subst σ)
   | .tagIn num t => .tagIn num (t.subst σ)
   | .and a b => .and (a.subst σ) (b.subst σ)
-  | .bits t c => .bits (t.subst σ) (c.subst σ)
+  | .bitsOf c => .bitsOf (c.subst σ)
   | t => t
 
 def Ty.substList (σ : List Ty) : List Ty → List Ty

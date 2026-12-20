@@ -237,15 +237,12 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
   | 0, _, _ => none
   | fuel + 1, t, v =>
     match t with
-    | .size t lo hi => do return (← checkTy S fuel t v) && checkPrim lo hi v
-    | .cbor base inner seq =>
+    | .cborOf inner seq =>
       match v with
-      | .bytes b => do
-        if ← checkTy S fuel base (.bytes b) then
-          match CBOR.decodeContent seq b with
-          | some w => checkTy S fuel inner w
-          | none => return false
-        else return false
+      | .bytes b =>
+        match CBOR.decodeContent seq b with
+        | some w => checkTy S fuel inner w
+        | none => some false
       | _ => some false
     | .ref n args =>
       match S.type? n args with
@@ -261,21 +258,15 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
       match v with
       | .map kvs => if CBOR.keysDistinct kvs then MapOut.done <$> mapG S fuel g kvs else some false
       | _ => some false
-    | .tag n t =>
-      match v with
-      | .tag m w => if n = m then checkTy S fuel t w else some false
-      | _ => some false
     | .tagIn num t =>
       match v with
       | .tag m w => if primMatch num (.uint m) then checkTy S fuel t w else some false
       | _ => some false
     | .and a b => do if ← checkTy S fuel a v then checkTy S fuel b v else return false
-    | .bits t ctl => do
-      if ← checkTy S fuel t v then
-        match setBits v with
-        | some ns => allBits (checkTy S fuel ctl) ns
-        | none => return false
-      else return false
+    | .bitsOf ctl =>
+      match setBits v with
+      | some ns => allBits (checkTy S fuel ctl) ns
+      | none => some false
     | t => some (primMatch t v)
 
 /-- The outcome of matching `g` against the start of `xs`. -/
