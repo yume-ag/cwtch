@@ -177,8 +177,10 @@ its own line (JSON Lines):
 {"file":"c.cbor","rule":"pairs","result":"error","error":"it is not CBOR the validator can read: byte 2: the input ends in the middle of an item"}
 ```
 
-`result` is `valid` or `invalid`, or `error` when the input couldn't be read
-as CBOR, so there is no verdict. With `--annotate`, each object also has a
+`result` is `valid` or `invalid`; `unknown` when the validator ran out of
+fuel (deeply nested data may need more `--fuel`; more never changes a
+verdict); or `error` when the input couldn't be read as CBOR. The last two
+have no verdict. With `--annotate`, each object also has a
 `tree`: the annotated data shown below, as nested objects with the fields
 `label`, `value`, `key` (for a map member), `rules`, `ty`, `status` (`ok`,
 `fail` or `unchecked`), `reason` and `children`.

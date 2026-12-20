@@ -57,12 +57,16 @@ Options:
                     matched (✓), failed (✗) or wasn't checked against (·).
       --format F    text (the default), or json: one JSON object per input,
                     on its own line (JSON Lines), with the fields file, rule,
-                    result (valid, invalid or error), failure (path and
-                    reason) or error, and with --annotate the tree.
+                    result (valid, invalid, unknown or error), failure (path
+                    and reason) or error, and with --annotate the tree.
+      --fuel N      How far the validator may go before giving up (default
+                    256). Deeply nested data may need more; a run that
+                    gives up has no verdict (result unknown, exit status 2),
+                    and more fuel never changes a verdict.
 
 Exit status: 0 for success, 1 if a schema has errors or data is not valid,
-2 if an input couldn't be read (with several inputs, the others are still
-checked).
+2 if an input couldn't be read or got no verdict (with several inputs, the
+others are still checked).
 
 Not everything in RFC 8610 is supported yet; `check` and `rules` say what
 isn't. `format` keeps comments before and after rules and group entries, and
@@ -80,6 +84,7 @@ structure Opts where
   hex : Bool := false
   annotate : Bool := false
   format : OutFormat := .text
+  fuel : Nat := defaultFuel
   files : Array String := #[]
 
 def parseOpts : List String → Opts → Except String Opts
@@ -90,12 +95,16 @@ def parseOpts : List String → Opts → Except String Opts
   | "--format" :: "text" :: rest, o => parseOpts rest { o with format := .text }
   | "--format" :: "json" :: rest, o => parseOpts rest { o with format := .json }
   | "--format" :: f :: _, _ => .error s!"unknown format {f}: use text or json"
+  | "--fuel" :: n :: rest, o =>
+    match n.toNat? with
+    | some k => parseOpts rest { o with fuel := k }
+    | none => .error s!"--fuel needs a number, not {n}"
   | "--hex" :: rest, o => parseOpts rest { o with hex := true }
   | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o with annotate := true }
   | "--" :: rest, o => .ok { o with files := o.files ++ rest.toArray }
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
-      if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format"].contains a then .error s!"{a} needs a value"
+      if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format", "--fuel"].contains a then .error s!"{a} needs a value"
       else .error s!"unknown option {a}"
     else parseOpts rest { o with files := o.files.push a }
 
@@ -175,13 +184,16 @@ inductive Outcome where
   | valid (tree : Option Annot)
   /-- It doesn't match: the first failure (path and reason), and the tree. -/
   | invalid (failure : Option (String × String)) (tree : Annot)
+  /-- The validator ran out of fuel, so there is no verdict: more fuel may give one. -/
+  | unknown
   /-- It couldn't be read as CBOR, so there is no verdict. -/
   | error (msg : String)
 
-/-- Check the data in `path` (or standard input, for `-`) against `schema`.
-`full` keeps the whole tree; otherwise an invalid one is pruned to its
-failures. -/
-def checkInput (schema : Schema) (hex full : Bool) (path : String) : IO Outcome := do
+/-- Check the data in `path` (or standard input, for `-`) against `schema`,
+within `fuel`. `full` keeps the whole tree; otherwise an invalid one is pruned
+to its failures. -/
+def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defaultFuel) :
+    IO Outcome := do
   let read : IO ByteArray := if path == "-" then do readAll (← IO.getStdin) else IO.FS.readBinFile path
   let raw ← match ← read.toBaseIO with
     | .ok b => pure b
@@ -191,9 +203,12 @@ def checkInput (schema : Schema) (hex full : Bool) (path : String) : IO Outcome 
   match CBOR.decode bytes with
   | .error e => return .error s!"it is not CBOR the validator can read: {e}"
   | .ok v =>
-    match explain schema v with
-    | none => return .valid (if full then some (annotate schema v) else none)
-    | some a => return .invalid a.firstFailure (if full then a else a.prune)
+    match checkTy schema fuel (.ref schema.root []) v with
+    | some true => return .valid (if full then some (annotate schema v fuel) else none)
+    | some false =>
+      let a := annotate schema v fuel
+      return .invalid a.firstFailure (if full then a else a.prune)
+    | none => return .unknown
 
 /-- One input's outcome as a line of JSON Lines, with its tree if `full`. -/
 def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
@@ -204,6 +219,9 @@ def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
     Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "invalid")),
       ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)]),
       ("tree", if full then some tree.toJson else none)]
+  | .unknown =>
+    .obj [("file", .str path), ("rule", .str root), ("result", .str "unknown"),
+      ("error", .str outOfFuelMsg)]
   | .error msg =>
     .obj [("file", .str path), ("rule", .str root), ("result", .str "error"), ("error", .str msg)]
 
@@ -236,7 +254,7 @@ def validate (o : Opts) : CliM Unit := do
         "\n".intercalate (ds.toList.map toString)) 1
   let mut code : UInt32 := 0
   for path in paths do
-    let out ← checkInput schema o.hex o.annotate path
+    let out ← checkInput schema o.hex o.annotate path o.fuel
     match o.format with
     | .json => IO.println (out.toJson path root o.annotate).render
     | .text =>
@@ -251,8 +269,9 @@ def validate (o : Opts) : CliM Unit := do
         IO.println s!"invalid: {path} does not match {root}{first}\n\n{tree.render}"
         -- Set the next input apart from the tree.
         if paths.size > 1 then IO.println ""
+      | .unknown => IO.eprintln s!"cwytch: {path}: no verdict: {outOfFuelMsg} (try more --fuel)"
       | .error msg => IO.eprintln s!"cwytch: {path}: {msg}"
-    code := max code (match out with | .valid _ => 0 | .invalid .. => 1 | .error _ => 2)
+    code := max code (match out with | .valid _ => 0 | .invalid .. => 1 | _ => 2)
   -- The results are already written; only the exit status is left.
   if code != 0 then throw { msg := "", code }
 

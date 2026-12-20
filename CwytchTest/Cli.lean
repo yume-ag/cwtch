@@ -31,11 +31,13 @@ def opts (args : List String) : String :=
   "#[a, b] (some l) true"
 #guard opts ["--format", "xml"] == "unknown format xml: use text or json"
 #guard opts ["--cbor-list"] == "--cbor-list needs a value"
+#guard (match parseOpts ["--fuel", "4096"] {} with | .ok o => o.fuel | .error _ => 0) == 4096
+#guard opts ["--fuel", "lots"] == "--fuel needs a number, not lots"
 
 /-! ## Checking inputs, as JSON Lines -/
 
-def line (S : Schema) (hex : Bool) (file : String) : IO String := do
-  return ((← checkInput S hex false s!"example/{file}").toJson file "person" false).render
+def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO String := do
+  return ((← checkInput S hex false s!"example/{file}" fuel).toJson file "person" false).render
 
 #eval show IO Unit from do
   let .ok S := schemaOfText (← IO.FS.readFile "example/person.cddl")
@@ -52,6 +54,10 @@ def line (S : Schema) (hex : Bool) (file : String) : IO String := do
   -- No verdict: the input isn't hex, or isn't there.
   expect (← line S true "person.cddl")
     "{\"file\":\"person.cddl\",\"rule\":\"person\",\"result\":\"error\",\"error\":\"it is not hex\"}"
+  -- No verdict: the validator ran out of fuel, which is not a rejection.
+  expect (← line S false "person-valid.cbor" (fuel := 1))
+    ("{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"unknown\"," ++
+      s!"\"error\":\"{outOfFuelMsg}\"" ++ "}")
   let missing ← line S false "no-such-file.cbor"
   unless (missing.splitOn "\"result\":\"error\",\"error\":\"can't read it: ").length == 2 do
     throw (IO.userError s!"unexpected: {missing}")
