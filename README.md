@@ -40,6 +40,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwytch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
 | `Cwytch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
+| `Cwytch/Generate.lean` | Generating data for a rule from a seed; kept values come with a derivation |
 | `Cwytch/Json.lean` | JSON output for other programs, without the `Lean` package |
 | `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
@@ -152,6 +153,8 @@ cwytch format   SCHEMA...   # print a schema in a standard layout
 cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 (--cbor DATA)... [--cbor-list FILE] SCHEMA...
+cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
+                [--format text|json] [--out DIR] SCHEMA...
 ```
 
 `example/` has small specs and CBOR files, valid and not, to try these on;
@@ -207,6 +210,23 @@ invalid: tx.cbor does not match transaction
 `✓` or `✗` is the validator's own outcome for it, and an explanation comes
 exactly when data is rejected (`explain_eq_none`); the reasons given are best
 effort.
+
+`generate` makes data that matches a rule, at random from a seed (the same
+seed gives the same data). It builds each value the generative way, choosing
+an alternative and a number of repetitions and then the parts, favouring
+edges such as the ends of ranges and the points where an integer's encoding
+gets longer. It keeps a value only if the validator accepts it
+(`Cwytch/Generate.lean`), so every value it prints is valid. `--refused` also
+shows the values that the generative reading of the schema allows but its
+ordered choices and greedy repetitions don't, each with the reason:
+
+```
+$ cwytch generate --refused --count 1 a.cddl      # a = [* uint, uint]
+refused: [255, 104]  (refused at $: the array ends after 2 items, but expected 1 more uint)
+```
+
+`--format json` writes one object per value, with its hex and diagnostic
+notation. `--out DIR` also writes each value to its own file.
 
 `format` keeps comments before and after each rule and each group entry, and
 moves comments from anywhere else (inside a type choice, say) to the nearest

@@ -6,6 +6,7 @@ import Cwytch.Validator
 import Cwytch.CBOR.Decode
 import Cwytch.Explain
 import Cwytch.Json
+import Cwytch.Generate
 
 /-!
 # The `cwytch` command
@@ -16,6 +17,8 @@ cwytch format   SCHEMA...
 cwytch rules    SCHEMA...
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 (--cbor DATA)... [--cbor-list FILE] SCHEMA...
+cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
+                [--format text|json] [--out DIR] SCHEMA...
 ```
 
 A schema can be split over several files, which are read as one, in order.
@@ -40,6 +43,10 @@ Usage:
                               show where and why, on the parts of the data
                               that failed. Each input is checked in turn
                               against the same schema.
+  cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
+                  [--format text|json] [--out DIR] SCHEMA...
+                              Generate data that matches a rule, at random
+                              from a seed: the same seed gives the same data.
   cwytch help | --help        Show this message.
   cwytch --version            Show the version.
 
@@ -64,6 +71,24 @@ Options:
                     gives up has no verdict (result unknown, exit status 2),
                     and more fuel never changes a verdict.
 
+Options for generate:
+      --count N     How many different values to generate (default 10).
+      --seed N      The seed (default 0).
+      --depth N     How deep values may nest, counting each step down the
+                    schema (default 48).
+      --refused     Also show the candidates the validator refused: data built
+                    the generative way (an alternative, a number of
+                    repetitions, then the parts) that the schema's ordered
+                    choices and greedy repetitions don't match, with why.
+      --format F    text (the default): diagnostic notation, one value a line;
+                    or json: one JSON object a value (JSON Lines), with the
+                    fields index, rule, result (valid or refused), hex, diag,
+                    and for a refused one, failure (path and reason).
+      --out DIR     Also write each value to DIR/NNNNN.cbor (refused ones to
+                    DIR/refused/NNNNN.cbor).
+  -r and --fuel are as for validate. A summary goes to standard error. Exit
+  status 1 if no value was generated.
+
 Exit status: 0 for success, 1 if a schema has errors or data is not valid,
 2 if an input couldn't be read or got no verdict (with several inputs, the
 others are still checked).
@@ -85,7 +110,18 @@ structure Opts where
   annotate : Bool := false
   format : OutFormat := .text
   fuel : Nat := defaultFuel
+  count : Nat := 10
+  seed : Nat := 0
+  depth : Nat := 48
+  refused : Bool := false
+  out : Option String := none
   files : Array String := #[]
+
+/-- The value of a numeric option. -/
+def number (flag n : String) : Except String Nat :=
+  match n.toNat? with
+  | some k => .ok k
+  | none => .error s!"{flag} needs a number, not {n}"
 
 def parseOpts : List String → Opts → Except String Opts
   | [], o => .ok o
@@ -95,16 +131,19 @@ def parseOpts : List String → Opts → Except String Opts
   | "--format" :: "text" :: rest, o => parseOpts rest { o with format := .text }
   | "--format" :: "json" :: rest, o => parseOpts rest { o with format := .json }
   | "--format" :: f :: _, _ => .error s!"unknown format {f}: use text or json"
-  | "--fuel" :: n :: rest, o =>
-    match n.toNat? with
-    | some k => parseOpts rest { o with fuel := k }
-    | none => .error s!"--fuel needs a number, not {n}"
+  | "--fuel" :: n :: rest, o => do parseOpts rest { o with fuel := ← number "--fuel" n }
+  | "--count" :: n :: rest, o => do parseOpts rest { o with count := ← number "--count" n }
+  | "--seed" :: n :: rest, o => do parseOpts rest { o with seed := ← number "--seed" n }
+  | "--depth" :: n :: rest, o => do parseOpts rest { o with depth := ← number "--depth" n }
+  | "--refused" :: rest, o => parseOpts rest { o with refused := true }
+  | "--out" :: d :: rest, o => parseOpts rest { o with out := some d }
   | "--hex" :: rest, o => parseOpts rest { o with hex := true }
   | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o with annotate := true }
   | "--" :: rest, o => .ok { o with files := o.files ++ rest.toArray }
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
-      if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format", "--fuel"].contains a then .error s!"{a} needs a value"
+      if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format", "--fuel",
+          "--count", "--seed", "--depth", "--out"].contains a then .error s!"{a} needs a value"
       else .error s!"unknown option {a}"
     else parseOpts rest { o with files := o.files.push a }
 
@@ -243,15 +282,20 @@ def inputs (o : Opts) : CliM (Array String) := do
     failWith "cwytch: standard input can only be read once"
   return all
 
-def validate (o : Opts) : CliM Unit := do
-  let paths ← inputs o
+/-- The rule `--rule` names (by default the first), and the schema with it as
+the root, if it can be used. -/
+def ruleSchema (o : Opts) : CliM (String × Schema) := do
   let r ← resolveAll o.files
   let some root := o.rule <|> r.firstRule? | failWith "cwytch: the schema has no rules"
-  let schema ← match r.schema root with
-    | .ok s => pure s
-    | .error ds =>
-      failWith (s!"cwytch: rule {root} can't be used for validation:\n" ++
-        "\n".intercalate (ds.toList.map toString)) 1
+  match r.schema root with
+  | .ok s => return (root, s)
+  | .error ds =>
+    failWith (s!"cwytch: rule {root} can't be used for validation:\n" ++
+      "\n".intercalate (ds.toList.map toString)) 1
+
+def validate (o : Opts) : CliM Unit := do
+  let paths ← inputs o
+  let (root, schema) ← ruleSchema o
   let mut code : UInt32 := 0
   for path in paths do
     let out ← checkInput schema o.hex o.annotate path o.fuel
@@ -275,6 +319,50 @@ def validate (o : Opts) : CliM Unit := do
   -- The results are already written; only the exit status is left.
   if code != 0 then throw { msg := "", code }
 
+/-- Bytes in hex, lower case. -/
+def hex (b : List UInt8) : String :=
+  let digit (n : UInt8) : Char := "0123456789abcdef".toList[n.toNat]!
+  String.ofList (b.flatMap fun x => [digit (x / 16), digit (x % 16)])
+
+/-- `n` as five digits or more. -/
+def fileNumber (n : Nat) : String :=
+  let s := toString n
+  String.ofList (List.replicate (5 - s.length) '0') ++ s
+
+def generate (o : Opts) : CliM Unit := do
+  let (root, schema) ← ruleSchema o
+  let cfg : Gen.Config := { depth := o.depth, fuel := o.fuel }
+  let g := Gen.generate schema cfg o.seed o.count
+  if let some dir := o.out then
+    match ← (IO.FS.createDirAll (if o.refused then s!"{dir}/refused" else dir)).toBaseIO with
+    | .ok () => pure ()
+    | .error e => failWith s!"cwytch: can't create {dir}: {e}"
+  let emit (i : Nat) (v : CBOR) (refused : Bool) : CliM Unit := do
+    let bytes := CBOR.encode v
+    let failure := if refused then (annotate schema v o.fuel).firstFailure else none
+    match o.format with
+    | .text =>
+      let why := match failure with | some (p, m) => s!"  (refused at {p}: {m})" | none => ""
+      IO.println s!"{if refused then "refused: " else ""}{CBOR.toDiag v}{why}"
+    | .json =>
+      IO.println (Json.objOpt [("index", some (.num i)), ("rule", some (.str root)),
+        ("result", some (.str (if refused then "refused" else "valid"))),
+        ("hex", some (.str (hex bytes))), ("diag", some (.str (CBOR.toDiag v))),
+        ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]).render
+    if let some dir := o.out then
+      let path := s!"{dir}/{if refused then "refused/" else ""}{fileNumber i}.cbor"
+      match ← (IO.FS.writeBinFile path ⟨bytes.toArray⟩).toBaseIO with
+      | .ok () => pure ()
+      | .error e => failWith s!"cwytch: can't write {path}: {e}"
+  for (v, i) in g.valid.toList.zipIdx 1 do emit i v.1 false
+  if o.refused then
+    for (v, i) in g.refused.toList.zipIdx 1 do emit i v true
+  let more := if g.valid.size < o.count then
+      s!" (asked for {o.count}: the rule may have fewer values, or need more --depth)" else ""
+  IO.eprintln (s!"cwytch: {g.valid.size} valid{more}; {g.refused.size} refused by the validator, " ++
+    s!"{g.unknown.size} out of fuel, {g.failed} attempts built nothing")
+  if g.valid.isEmpty then throw { msg := "", code := 1 }
+
 def run (args : List String) : CliM Unit := do
   match args with
   | [] | ["help"] | ["--help"] | ["-h"] => IO.println usage
@@ -288,6 +376,7 @@ def run (args : List String) : CliM Unit := do
     | "format" => format o
     | "rules" => rules o
     | "validate" => validate o
+    | "generate" => generate o
     | _ => failWith s!"cwytch: unknown command {cmd} (see cwytch --help)"
 
 def main (args : List String) : IO UInt32 := do

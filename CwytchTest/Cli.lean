@@ -33,6 +33,15 @@ def opts (args : List String) : String :=
 #guard opts ["--cbor-list"] == "--cbor-list needs a value"
 #guard (match parseOpts ["--fuel", "4096"] {} with | .ok o => o.fuel | .error _ => 0) == 4096
 #guard opts ["--fuel", "lots"] == "--fuel needs a number, not lots"
+#guard (match parseOpts ["--count", "3", "--seed", "9", "--depth", "20", "--refused", "--out", "d"] {} with
+  | .ok o => (o.count, o.seed, o.depth, o.refused, o.out) == (3, 9, 20, true, some "d")
+  | .error _ => false)
+#guard opts ["--seed"] == "--seed needs a value"
+
+/-! ## Generating -/
+
+#guard hex [0x00, 0x0f, 0xa5, 0xff] == "000fa5ff"
+#guard fileNumber 7 == "00007" && fileNumber 123456 == "123456"
 
 /-! ## Checking inputs, as JSON Lines -/
 
