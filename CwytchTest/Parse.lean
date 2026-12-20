@@ -12,13 +12,6 @@ def fmt (s : String) : String :=
   | .ok f => Format.file f
   | .error e => s!"error: {e}"
 
-/-- Resolve `s` and check `v` against its first rule. -/
-def check (s : String) (v : CBOR) : Except String Bool := do
-  let f ← (Parse.parseFile s).mapError toString
-  let r := Resolve.resolve f.rules
-  let S ← (r.schema (r.firstRule?.getD "")).mapError fun ds => toString ds.toList
-  return validate S v
-
 /-- The problems found in `s`. -/
 def problems (s : String) : List String :=
   match Parse.parseFile s with
@@ -68,64 +61,11 @@ b = 1
 #guard fmt "a = [b c: d]" == "a = [b, c: d]\n"
 #guard fmt "a = [[b]: d]" == "error: 1:9: only a name or a value can come before ':'; use '=>' for other keys"
 
-/-! ## Resolving -/
+/-! ## Resolving: problems
 
-#guard check "a = [b, c]  b = uint  c = tstr" (.array [1, "x"]) matches .ok true
--- `name = other` is a group when `other` is.
-#guard check "a = [b]  b = c  c = (uint, tstr)" (.array [1, "x"]) matches .ok true
-#guard check "a = [b]  b = (c)  c = (uint, tstr)" (.array [1, "x"]) matches .ok true
--- Exclusive ranges.
-#guard check "a = 0 ... 10" 9 matches .ok true
-#guard check "a = 0 ... 10" 10 matches .ok false
--- `.default` permits nondefault values; its implied `.ne` rejects the default
--- itself, as covered in Rfc8610Compare.
-#guard check "a = uint .default 3" 4 matches .ok true
--- Byte strings in all three spellings.
-#guard check "a = h'6869'" (.bytes [0x68, 0x69]) matches .ok true
-#guard check "a = 'hi'" (.bytes [0x68, 0x69]) matches .ok true
-#guard check "a = b64'aGk'" (.bytes [0x68, 0x69]) matches .ok true
-#guard check "a = b64'aGVsbG8'" (.bytes "hello".toUTF8.toList) matches .ok true
-#guard check "a = b64'aGVsbG8h'" (.bytes "hello!".toUTF8.toList) matches .ok true
-#guard check "a = b64'aGVs bG8_'" (.bytes [0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x3f]) matches .ok true
--- Major types.
-#guard check "a = [#0, #3, #7.22]" (.array [1, "x", .null]) matches .ok true
--- `.size` (RFC 8610 §3.8.1): exactly `n` bytes for strings...
-#guard check "a = bstr .size 2" (.bytes [1, 2]) matches .ok true
-#guard check "a = bstr .size 2" (.bytes [1]) matches .ok false
-#guard check "a = bstr .size 2" (.bytes [1, 2, 3]) matches .ok false
-#guard check "a = tstr .size n  n = 3" "abc" matches .ok true
-#guard check "a = tstr .size n  n = 3" "ab" matches .ok false
-#guard check "a = bstr .size (1 .. 2)" (.bytes [1]) matches .ok true
-#guard check "a = bstr .size (1 .. 2)" (.bytes []) matches .ok false
-#guard check "a = bstr .size (1 ... 3)" (.bytes [1, 2, 3]) matches .ok false
--- ...and at most `n` bytes for a `uint`: `uint .size 1` is `0 ... 256`.
-#guard check "a = uint .size 1" 0 matches .ok true
-#guard check "a = uint .size 1" 255 matches .ok true
-#guard check "a = uint .size 1" 256 matches .ok false
-#guard check "a = uint .size 0" 0 matches .ok true
-#guard check "a = uint .size 0" 1 matches .ok false
--- With a range, a `uint` may fit in any size in it, so the upper bound counts.
-#guard check "a = uint .size (2 .. 3)" 1 matches .ok true
-#guard check "a = uint .size (2 .. 3)" 16777216 matches .ok false
--- `.cbor`: a byte string holding an encoded item (RFC 8610 §3.8.4).
-#guard check "a = bytes .cbor uint" (.bytes [0x18, 0x64]) matches .ok true
-#guard check "a = bytes .cbor uint" (.bytes [0x61, 0x61]) matches .ok false
-#guard check "a = bytes .cbor uint" (.bytes [0xff]) matches .ok false
-#guard check "a = bytes .cbor uint" (.bytes [0x01, 0x02]) matches .ok false
-#guard check "a = bytes .cbor uint" (.text "x") matches .ok false
-#guard check "a = #6.24(bytes .cbor [uint, tstr])"
-  (.tag 24 (.bytes (CBOR.encode (.array [1, "x"])))) matches .ok true
--- The byte string must also match the type `.cbor` is applied to.
-#guard check "a = two .cbor uint  two = bytes .size 2" (.bytes [0x18, 0x64]) matches .ok true
-#guard check "a = two .cbor uint  two = bytes .size 2" (.bytes [0x01]) matches .ok false
--- `.cborseq`: a sequence of items, matched as an array.
-#guard check "a = bytes .cborseq [uint, tstr]" (.bytes (CBOR.encode 1 ++ CBOR.encode "x")) matches .ok true
-#guard check "a = bytes .cborseq [uint, tstr]" (.bytes (CBOR.encode 1)) matches .ok false
-#guard check "a = bytes .cborseq [* uint]" (.bytes []) matches .ok true
+What each check means for data is in `Rfc/`; here, the diagnostics. -/
 
 #guard problems "a = b" == ["1:5: error: unknown rule b"]
--- An undefined socket is an empty choice, not an unknown-name error (§3.9).
-#guard problems "a = [b]  b = $s" == []
 #guard problems "a = tstr / b  b = (uint, tstr)" ==
   ["1:12: error: b is a group, but a type is expected here; wrap it as [b] or {b}"]
 #guard problems "a = uint  a /= tstr  a //= (x)" ==

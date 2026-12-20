@@ -53,10 +53,10 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `CwytchTest/Conway.lean` | A slice of the Conway ledger CDDL that imports them, with positive and negative examples |
 | `CwytchTest/Errors.lean` | Schema mistakes that are reported as compile errors |
 | `CwytchTest/File.lean` | Schemas read from `CwytchTest/cddl/*.cddl` |
-| `CwytchTest/Parse.lean` | Parsing, formatting, resolving and decoding |
+| `CwytchTest/Parse.lean` | Parsing, formatting, diagnostics and decoding |
 | `CwytchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
 | `CwytchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
-| `CwytchTest/Peg.lean` | Greedy repetition, ordered choice, map picks and cuts, with RFC 8610's examples |
+| `CwytchTest/Rfc/` | Conformance with RFC 8610 (as updated by RFC 9682), one module per area; known gaps are `#xfail` |
 | `CwytchTest/Explain.lean` | Annotations and explanations for each kind of failure |
 | `CwytchTest/Examples.lean` | The verdicts on the files in `example/` |
 | `example/` | Example CDDL specs and CBOR files for trying the `cwytch` command |
@@ -220,6 +220,10 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 
 ## Not yet
 
+* The gaps the conformance tests in `CwytchTest/Rfc/` mark as `#xfail`, each
+  labelled with the task that fixes it: floats as sets of values, `.eq` on
+  arrays, maps and tags, representation types such as `#0.24`, undefined
+  sockets, `~` on tags, and stricter lexical rules, among others.
 * `.regexp` with Unicode categories (`\p{…}`), XML name characters (`\i`,
   `\c`) or class subtraction; `\d` and `\w` are ASCII approximations.
 * `~` and `&` on rules from other `cddl` blocks or modules, and group
