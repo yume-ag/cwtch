@@ -248,6 +248,39 @@ where
 
 /-! ## Lowering -/
 
+mutual
+/-- The one data item `t` matches, if it matches exactly one, as `.eq` compares
+them: a literal, or an array, map or tag of literals. -/
+partial def _root_.Cwytch.Ty.singleton? : Ty → Option CBOR
+  | .intLit i => some (CBOR.ofInt i)
+  | .textLit s => some (.text s)
+  | .bytesLit b => some (.bytes b)
+  | .boolLit b => some (.bool b)
+  | .null => some .null
+  | .undefined => some .undefined
+  | .floatLit n => some (.float .double n.toDoubleBits)
+  | .eqVal c => some c
+  | .tag n t => (CBOR.tag n) <$> t.singleton?
+  | .array g => CBOR.array <$> g.arrayItems?
+  | .map g => CBOR.map <$> g.mapItems?
+  | _ => none
+
+/-- The items of an array group of single values, each occurring once. -/
+partial def _root_.Cwytch.Group.arrayItems? : Group → Option (List CBOR)
+  | .empty => some []
+  | .entry ⟨1, some 1⟩ _ t => ([·]) <$> t.singleton?
+  | .seq a b => (· ++ ·) <$> a.arrayItems? <*> b.arrayItems?
+  | _ => none
+
+/-- The members of a map group of single keys and values, each occurring once. -/
+partial def _root_.Cwytch.Group.mapItems? : Group → Option (List (CBOR × CBOR))
+  | .empty => some []
+  | .entry ⟨1, some 1⟩ (some l) t => (fun v => [(.text l, v)]) <$> t.singleton?
+  | .kv ⟨1, some 1⟩ k v _ => (fun a b => [(a, b)]) <$> k.singleton? <*> v.singleton?
+  | .seq a b => (· ++ ·) <$> a.mapItems? <*> b.mapItems?
+  | _ => none
+end
+
 /-- The kinds of data item: the major types of RFC 8949, with floats apart from
 the other simple values. -/
 inductive DataKind where
@@ -325,6 +358,24 @@ def bind (i : Info) (args : List (Ty ⊕ Group)) (n : String) (c : Ctx) : Ctx :=
 def err {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg }
 def unsupported {α : Type} (pos : Pos) (msg : String) : M α := throw { pos, msg, unsupported := true }
 
+/-- Check that rule `n`, which takes `arity` arguments, is given `nargs`. -/
+def checkArity (pos : Pos) (n : String) (arity nargs : Nat) : M Unit := do
+  unless arity == nargs do
+    if arity == 0 then err pos s!"{n} is not generic, but is given {nargs} argument(s)"
+    else err pos s!"{n} takes {arity} argument(s), but is given {nargs}"
+
+/-- Rule `n` of these files, used with `nargs` arguments somewhere it is
+spliced in (`~n`, `&n`, or with group arguments): `inOther` is what can't be
+done if it is in another block, `inItself` the error for using it inside
+itself. -/
+def ruleInfo (n : String) (pos : Pos) (nargs : Nat) (inOther inItself : String) : M Info := do
+  let ctx ← read
+  let some i := ctx.infos[n]? |
+    if ctx.extern.contains n then unsupported pos inOther else err pos s!"unknown rule {n}"
+  if ctx.splicing.contains n then err pos inItself
+  checkArity pos n i.params.length nargs
+  return i
+
 /-- Check that a control is used on a target it is defined for, one that may
 be of one of the kinds `allowed` (ADR 0006). -/
 def checkTarget (pos : Pos) (op : String) (target : Ty) (allowed : List DataKind) (what : String) :
@@ -332,26 +383,25 @@ def checkTarget (pos : Pos) (op : String) (target : Ty) (allowed : List DataKind
   unless target.kinds.any allowed.contains do
     err pos s!".{op} is only defined for {what}"
 
-def altAll : List Ty → Ty
-  | [] => .any  -- not reached: a choice has at least one alternative
-  | [t] => t
-  | t :: ts => .alt t (altAll ts)
+/-- `x₁ ⊕ (x₂ ⊕ (… ⊕ xₙ))` for `f = ⊕`, or `empty` for no `x`. -/
+def joinR {α : Type} (f : α → α → α) (empty : α) : List α → α
+  | [] => empty
+  | [x] => x
+  | x :: xs => f x (joinR f empty xs)
 
-def seqAll : List Group → Group
-  | [] => .empty
-  | [g] => g
-  | g :: gs => .seq g (seqAll gs)
-
-def altGAll : List Group → Group
-  | [] => .empty
-  | [g] => g
-  | g :: gs => .alt g (altGAll gs)
+/-- A type choice. A choice in CDDL has at least one alternative. -/
+def altAll : List Ty → Ty := joinR .alt .any
+def seqAll : List Group → Group := joinR .seq .empty
+def altGAll : List Group → Group := joinR .alt .empty
 
 def occ : Option Surface.Occ → Cwytch.Occ
   | none => .one
   | some .opt => .opt
   | some .plus => .some1
   | some (.star lo hi) => ⟨lo.getD 0, hi⟩
+
+/-- `g` repeated by the occurrence indicator `o`, if there is one. -/
+def repIf (o : Option Surface.Occ) (g : Group) : Group := if o.isSome then .rep (occ o) g else g
 
 def kindOf (n : String) : M (Option Kind) := do
   let ctx ← read
@@ -372,9 +422,7 @@ def useRule (n : Name) (nargs : Nat) : M String := do
     | some i, _ => pure (i.params.length, n.str)
     | none, some e => pure (e.arity, e.cddlName)
     | none, none => err n.pos s!"unknown rule {n.str}"
-  unless arity == nargs do
-    if arity == 0 then err n.pos s!"{n.str} is not generic, but is given {nargs} argument(s)"
-    else err n.pos s!"{n.str} takes {arity} argument(s), but is given {nargs}"
+  checkArity n.pos n.str arity nargs
   modify fun deps => if deps.contains n.str then deps else deps.push n.str
   return cddlName
 
@@ -507,44 +555,12 @@ partial def ty1 : Type1 → M Ty
     | o => unsupported op.pos s!"the control operator .{o}"
 
 /-- The single value the controller of `.eq`, `.ne` or `.default` stands for, as
-a data item, if it is one: a number, a text or byte string, `true`, `false`,
-`null`, `undefined`, the name of an integer rule, or an array, map or tag of
-such values. -/
-partial def controllerValue : Type2 → M (Option CBOR)
-  | .value (.float src) pos => do
-    return some (.float .double (← floatLit pos src).toDoubleBits)
-  | .value v pos => do
-    match ← valueTy pos v with
-    | .intLit i => return some (CBOR.ofInt i)
-    | .textLit s => return some (.text s)
-    | .bytesLit b => return some (.bytes b)
-    | _ => return none
-  | .ref n [] => do
-    match n.str with
-    | "true" => return some (.bool true)
-    | "false" => return some (.bool false)
-    | "null" | "nil" => return some .null
-    | "undefined" => return some .undefined
-    | _ => try return some (CBOR.ofInt (← bound (.ref n []))) catch _ => return none
-  | .paren (.choice [.plain t]) => controllerValue t
-  | .tag (some n) (.choice [.plain t]) _ => return (CBOR.tag n) <$> (← controllerValue t)
-  | .array (.choice [items]) => do
-    let vs ← items.mapM fun
-      | .mk _ (.member none none (.choice [.plain t])) _ => controllerValue t
-      | _ => return none
-    return (vs.mapM id).map CBOR.array
-  | .map (.choice [items]) => do
-    let kvs ← items.mapM fun
-      | .mk _ (.member none (some k) (.choice [.plain t])) _ => do
-        let key ← match k with
-          | .bare n => pure (some (CBOR.text n.str))
-          | .value v pos => controllerValue (.value v pos)
-          | .type (.plain kt) _ => controllerValue kt
-          | _ => pure none
-        return (·, ·) <$> key <*> (← controllerValue t)
-      | _ => return none
-    return (kvs.mapM id).map CBOR.map
-  | _ => return none
+a data item: its type, lowered, if that has one value (`Ty.singleton?`), or
+the value of an integer rule it names. -/
+partial def controllerValue (t : Type2) : M (Option CBOR) := do
+  if let .ref _ [] := t then
+    if let some i ← (try some <$> bound t catch _ => pure none) then return some (CBOR.ofInt i)
+  return (← ty2 t).singleton?
 
 /-- A generic argument, which must be a type. -/
 partial def arg (t : Type1) : M Ty := do
@@ -663,17 +679,13 @@ partial def grp : Group0 → M Group
 /-- The group of rule `n` of these files, with arguments `args`: with `unwrap`,
 the group inside its array or map; otherwise the group it defines. -/
 partial def ruleGroup (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) (unwrap : Bool) : M Group := do
-  let ctx ← read
   let what := if unwrap then s!"~{n}" else s!"&{n}"
-  let some i := ctx.infos[n]? |
-    -- A tag from the prelude, such as `time`, unwraps to the type inside it.
-    if let (true, some (.tag _ t)) := (unwrap, prelude n) then return .entry .one none t else
-    if ctx.extern.contains n then
-      unsupported pos s!"{what}: {n} is defined in another block or module, so its group isn't known here"
-    else err pos s!"unknown rule {n}"
-  if ctx.splicing.contains n then err pos s!"{what} refers to itself"
-  unless i.params.length == args.length do
-    err pos s!"{n} takes {i.params.length} argument(s), but is given {args.length}"
+  -- A tag from the prelude, such as `time`, unwraps to the type inside it.
+  if !(← read).infos.contains n then
+    if let (true, some (.tag _ t)) := (unwrap, prelude n) then return .entry .one none t
+  let i ← ruleInfo n pos args.length
+    s!"{what}: {n} is defined in another block or module, so its group isn't known here"
+    s!"{what} refers to itself"
   let g ← withReader (bind i args n) do
     if unwrap then
       -- `~` strips one layer: the group of an array or a map, or the type of a
@@ -685,10 +697,7 @@ partial def ruleGroup (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) (unw
         if i.params.isEmpty && (← isRule m.str) then ruleGroup m.str pos [] true
         else err pos s!"{n} is not an array, a map or a tag, so it can't be unwrapped"
       | _ => err pos s!"{n} is not an array, a map or a tag, so it can't be unwrapped"
-    else
-      return altGAll (← i.bodies.mapM fun
-        | .type t => entry (.member none none t)
-        | .group e => entry e)
+    else bodiesGroup i
   return g.subst (tyArgs args)
 
 /-- A generic argument: a type, or a group (a group rule, or a parameter bound
@@ -704,23 +713,25 @@ partial def argOf (t : Type1) : M (Ty ⊕ Group) := do
 with its parameters bound to the arguments, as if there were rules
 `parameter = argument` (RFC 8610 §3.10). -/
 partial def instantiate (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) : M (Ty ⊕ Group) := do
-  let ctx ← read
-  let some i := ctx.infos[n]? |
-    if ctx.extern.contains n then
-      unsupported pos s!"group arguments to {n}, which is defined in another block or module"
-    else err pos s!"unknown rule {n}"
-  if ctx.splicing.contains n then err pos s!"{n} is used with group arguments inside itself"
-  unless i.params.length == args.length do
-    err pos s!"{n} takes {i.params.length} argument(s), but is given {args.length}"
+  let i ← ruleInfo n pos args.length
+    s!"group arguments to {n}, which is defined in another block or module"
+    s!"{n} is used with group arguments inside itself"
+  let isGroup := (← read).kinds[n]? == some .group
   withReader (bind i args n) do
-    if ctx.kinds[n]? == some .group then
-      return .inr ((altGAll (← i.bodies.mapM fun
-        | .type t => entry (.member none none t)
-        | .group e => entry e)).subst (tyArgs args))
-    else
-      return .inl ((altAll (← i.bodies.mapM fun
-        | .type t => ty0 t
-        | .group _ => err i.pos s!"{n} is a type, but this definition is a group")).subst (tyArgs args))
+    if isGroup then return .inr ((← bodiesGroup i).subst (tyArgs args))
+    else return .inl ((← bodiesType i).subst (tyArgs args))
+
+/-- The definitions of rule `i`, as a group choice. -/
+partial def bodiesGroup (i : Info) : M Group := do
+  return altGAll (← i.bodies.mapM fun
+    | .type t => entry (.member none none t)
+    | .group e => entry e)
+
+/-- The definitions of rule `i`, as a type choice. -/
+partial def bodiesType (i : Info) : M Ty := do
+  return altAll (← i.bodies.mapM fun
+    | .type t => ty0 t
+    | .group _ => err i.pos s!"{i.name} is a type, but this definition is a group")
 
 /-- The type choice of the values of the entries of `g`, for `&`. -/
 partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
@@ -741,13 +752,13 @@ partial def entry : Entry → M Group
     -- `~name` splices in the group inside an array or map.
     if let .choice [.plain (.unwrap n args)] := t then
       let g ← ruleGroup n.str n.pos (← args.mapM argOf) true
-      return if o.isSome then .rep (occ o) g else g
+      return repIf o g
     -- The name of a group rule (or of a parameter bound to a group) splices
     -- that group in.
     if let some (n, args) := t.asRef? then
       if let some g := (← read).groupParams.lookup n.str then
         unless args.isEmpty do err n.pos s!"{n.str} is a generic parameter, so it takes no arguments"
-        return if o.isSome then .rep (occ o) g else g
+        return repIf o g
       if (← kindOf n.str) == some .group then
         let as ← args.mapM argOf
         let g ← if as.all (·.isLeft) then do
@@ -756,7 +767,7 @@ partial def entry : Entry → M Group
           else match ← instantiate n.str n.pos as with
             | .inr g => pure g
             | .inl _ => err n.pos s!"{n.str} is a type, but a group is expected here"
-        return if o.isSome then .rep (occ o) g else g
+        return repIf o g
       -- A group socket with nothing plugged in is an empty group choice
       -- (RFC 8610 §3.9): an entry that matches nothing, in an array or a map.
       if n.str.startsWith "$$" && !(← isRule n.str) then
@@ -772,16 +783,8 @@ end
 def lowerRule (i : Info) (k : Kind) : M Cwytch.Rule := do
   let arity := i.params.length
   match k with
-  | .type =>
-    let ts ← i.bodies.mapM fun
-      | .type t => ty0 t
-      | .group _ => err i.pos s!"{i.name} is a type, but this definition is a group"
-    return .type arity (altAll ts)
-  | .group =>
-    let gs ← i.bodies.mapM fun
-      | .type t => entry (.member none none t)
-      | .group e => entry e
-    return .group arity (altGAll gs)
+  | .type => return .type arity (← bodiesType i)
+  | .group => return .group arity (← bodiesGroup i)
 
 /-- Resolve the rules of one or more files, taken together. Names that are
 not among these rules may refer to the rules in `extern`. -/
