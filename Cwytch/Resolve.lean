@@ -131,32 +131,6 @@ def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info
       infos := infos.insert n { i with explicit }
   return (order, infos, diags)
 
-/-- Whether each rule is a type or a group. A rule that is just another
-name is whatever that name is. -/
-def kinds (infos : Std.HashMap String Info) (extern : Std.HashMap String Extern := {}) :
-    Std.HashMap String Kind :=
-  -- A chain of names visits each local rule at most once, then maybe an
-  -- external one.
-  infos.fold (fun m n _ => m.insert n (go (infos.size + 1) [] n)) {}
-where
-  go : Nat → List String → String → Kind
-    | 0, _, _ => .type
-    | fuel + 1, seen, n =>
-      match infos[n]? with
-      | none => (extern[n]?.map (·.kind)).getD .type
-      | some i =>
-        match i.explicit, i.bodies with
-        | some k, _ => k
-        | none, [.type t] =>
-          -- `~x` is a group.
-          if t matches .choice [.plain (.unwrap ..)] then .group else
-          match t.asRef? with
-          | some (m, _) =>
-            if i.params.contains m.str || seen.contains n then .type
-            else go fuel (n :: seen) m.str
-          | none => .type
-        | none, _ => .type
-
 /-! ## The prelude (RFC 8610 Appendix D) -/
 
 /-- Prelude names that are core types. -/
@@ -213,6 +187,45 @@ def prelude (n : String) : Option Ty :=
   | "time" => some (.tag 1 (.alt int float))
   | _ => none
 
+
+/-- Whether `~n` exposes a type: whether rule `n`, following rules that are just
+another name, is a tag (RFC 8610 §3.7: `~` exposes the group of an array or
+a map, and the type of a tag). `fuel` bounds the chain. -/
+def unwrapsTag (infos : Std.HashMap String Info) : Nat → String → Bool
+  | 0, _ => false
+  | fuel + 1, n => match infos[n]? with
+    | some { bodies := [.type (.choice [.plain (.tag ..)])], .. } => true
+    | some { bodies := [.type (.choice [.plain (.ref m [])])], params := [], .. } =>
+      unwrapsTag infos fuel m.str
+    | none => (prelude n matches some (.tag ..))
+    | _ => false
+
+/-- Whether each rule is a type or a group. A rule that is just another
+name is whatever that name is. -/
+def kinds (infos : Std.HashMap String Info) (extern : Std.HashMap String Extern := {}) :
+    Std.HashMap String Kind :=
+  -- A chain of names visits each local rule at most once, then maybe an
+  -- external one.
+  infos.fold (fun m n _ => m.insert n (go (infos.size + 1) [] n)) {}
+where
+  go : Nat → List String → String → Kind
+    | 0, _, _ => .type
+    | fuel + 1, seen, n =>
+      match infos[n]? with
+      | none => (extern[n]?.map (·.kind)).getD .type
+      | some i =>
+        match i.explicit, i.bodies with
+        | some k, _ => k
+        | none, [.type t] =>
+          -- `~x` is a group, or a type if `x` is a tag.
+          if let .choice [.plain (.unwrap m _)] := t then
+            if unwrapsTag infos (infos.size + 1) m.str then .type else .group else
+          match t.asRef? with
+          | some (m, _) =>
+            if i.params.contains m.str || seen.contains n then .type
+            else go fuel (n :: seen) m.str
+          | none => .type
+        | none, _ => .type
 
 /-! ## Byte string literals -/
 
@@ -527,7 +540,11 @@ partial def ty2 : Type2 → M Ty
   | .paren t => ty0 t
   | .map g => .map <$> grp g
   | .array g => .array <$> grp g
-  | .unwrap n _ => err n.pos s!"~{n.str} is a group, so it can only be an entry of a group"
+  | .unwrap n args => do
+    -- `~t` for a tag `t` is the type inside it; otherwise `~` exposes a group.
+    if unwrapsTag (← read).infos ((← read).infos.size + 1) n.str then
+      if let .entry .one none t ← ruleGroup n.str n.pos (← args.mapM argOf) true then return t
+    err n.pos s!"~{n.str} is a group, so it can only be an entry of a group"
   | .enum g pos => do choiceOf pos (← grp g)
   | .enumRef n args => do
     unless (← kindOf n.str) == some .group do
@@ -561,6 +578,8 @@ partial def ruleGroup (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) (unw
   let ctx ← read
   let what := if unwrap then s!"~{n}" else s!"&{n}"
   let some i := ctx.infos[n]? |
+    -- A tag from the prelude, such as `time`, unwraps to the type inside it.
+    if let (true, some (.tag _ t)) := (unwrap, prelude n) then return .entry .one none t else
     if ctx.extern.contains n then
       unsupported pos s!"{what}: {n} is defined in another block or module, so its group isn't known here"
     else err pos s!"unknown rule {n}"
@@ -569,14 +588,15 @@ partial def ruleGroup (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) (unw
     err pos s!"{n} takes {i.params.length} argument(s), but is given {args.length}"
   let g ← withReader (bind i args n) do
     if unwrap then
-      let inner : Option Group0 := match i.bodies with
-        | [.type t] => match t with
-          | .choice [.plain (.array g)] | .choice [.plain (.map g)] => some g
-          | _ => none
-        | _ => none
-      match inner with
-      | some g => grp g
-      | none => err pos s!"{n} is not an array or a map, so it can't be unwrapped"
+      -- `~` strips one layer: the group of an array or a map, or the type of a
+      -- tag (as an entry), following rules that are just another name.
+      match i.bodies with
+      | [.type (.choice [.plain (.array g)])] | [.type (.choice [.plain (.map g)])] => grp g
+      | [.type (.choice [.plain (.tag _ t _)])] => return .entry .one none (← ty0 t)
+      | [.type (.choice [.plain (.ref m [])])] =>
+        if i.params.isEmpty && (← isRule m.str) then ruleGroup m.str pos [] true
+        else err pos s!"{n} is not an array, a map or a tag, so it can't be unwrapped"
+      | _ => err pos s!"{n} is not an array, a map or a tag, so it can't be unwrapped"
     else
       return altGAll (← i.bodies.mapM fun
         | .type t => entry (.member none none t)

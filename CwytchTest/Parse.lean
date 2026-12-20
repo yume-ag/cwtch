@@ -139,7 +139,7 @@ def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map
 
 /-! ## Unwrapping and choices from groups: problems -/
 
-#guard problems "a = [~b]  b = uint" == ["1:7: error: b is not an array or a map, so it can't be unwrapped"]
+#guard problems "a = [~b]  b = uint" == ["1:7: error: b is not an array, a map or a tag, so it can't be unwrapped"]
 #guard problems "a = [~a]" == ["1:7: error: ~a refers to itself"]
 #guard problems "a = &b  b = uint" == ["1:6: error: b is not a group, so & can't make a choice from it"]
 #guard problems "a = ~b  b = [uint]  c = [a]" == []

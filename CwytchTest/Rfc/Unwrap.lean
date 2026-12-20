@@ -32,22 +32,27 @@ namespace Rfc.Unwrap
 `~` strips one layer of a tag type too, not only of an array/map group:
 `~t` for `t = #6.1(uint)` is `uint` (cf. `field4: ~time` with `time = #6.1(number)`). -/
 
--- Known gap: ~ through tags and aliases
-#xfail check "a = ~t  t = #6.1(uint)" 1 matches .ok true
-#xfail check "a = ~t  t = #6.1(uint)" "x" matches .ok false
+#guard check "a = ~t  t = #6.1(uint)" 1 matches .ok true
+#guard check "a = ~t  t = #6.1(uint)" "x" matches .ok false
 
 /-! ## Unwrapping tags, and through aliases (§3.7)
 
 `~` strips one layer: a tag's inner type, or the group of an array/map. -/
 
--- Known gap: ~ through tags and aliases
-#xfail check "a = [~t]  t = #6.1(uint)" (.array [1]) matches .ok true
-#xfail check "a = [~t]  t = #6.1(uint)" (.array ["x"]) matches .ok false
-#xfail check "a = [~u]  u = t  t = #6.1(uint)" (.array [1]) matches .ok true
-#xfail check "a = [~hdr, uint]  hdr = base  base = [tstr, tstr]" (.array ["x", "y", 1])
+#guard check "a = [~t]  t = #6.1(uint)" (.array [1]) matches .ok true
+#guard check "a = [~t]  t = #6.1(uint)" (.array ["x"]) matches .ok false
+#guard check "a = [~u]  u = t  t = #6.1(uint)" (.array [1]) matches .ok true
+#guard check "a = [~hdr, uint]  hdr = base  base = [tstr, tstr]" (.array ["x", "y", 1])
   matches .ok true
-#xfail check "a = {~hdr2, c: uint}  hdr2 = base2  base2 = {a: uint, b: tstr}"
+#guard check "a = {~hdr2, c: uint}  hdr2 = base2  base2 = {a: uint, b: tstr}"
   (.map [("a", 1), ("b", "x"), ("c", 2)]) matches .ok true
+-- RFC 8610 Appendix C's `field4: ~time`: the number inside the time tag.
+#guard check "a = {field4: ~time}" (.map [("field4", 1363896240)]) matches .ok true
+#guard check "a = {field4: ~time}" (.map [("field4", .tag 1 1363896240)]) matches .ok false
+-- A rule that is just `~t`, for a tag `t`, is a type.
+#guard check "a = u / tstr  u = ~t  t = #6.1(uint)" 1 matches .ok true
+-- Something else still can't be unwrapped.
+#guard problems "a = [~b]  b = uint / tstr" == ["1:7: error: b is not an array, a map or a tag, so it can't be unwrapped"]
 
 /-! ## Choices from groups (§3.10) -/
 
