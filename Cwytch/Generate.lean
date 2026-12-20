@@ -1,0 +1,365 @@
+import Std.Data.HashSet
+import Cwytch.Soundness
+import Cwytch.CBOR.Encode
+
+/-!
+# Generating valid data
+
+Values for a rule, at random from a seed. A value is built by walking the
+rule's type the generative way: pick one alternative of a choice, a number of
+repetitions for an occurrence, then each part. That only proposes a candidate.
+Under the PEG semantics a value can be built that way and still not match:
+`[* uint, uint]` builds `[1, 2]`, but the greedy `*` takes both numbers and
+leaves the last `uint` nothing. So every candidate is then checked by the
+validator, and only those it accepts are kept; by `sound` each comes with a
+derivation that it matches (`Generated.derivation`).
+
+The candidates the validator refuses are kept apart: they are exactly the
+data on which the generative reading and the PEG reading of the schema differ.
+
+Building is bounded twice: by a depth, which each step down the type uses up,
+so a recursive rule ends in its non-recursive alternatives; and by a number of
+steps for the whole value, so that trying alternatives one after another
+can't take long. Choices are flattened first, so that each alternative of
+`a / b / c` is as likely as the others, and they are tried in a random order:
+if the first fails to build (out of depth, say), the next is tried.
+
+Numbers favour the edges: the ends of a range, 0, and the points where CBOR's
+encoding of an integer gets longer (23 and 24, 255 and 256, ...).
+-/
+
+namespace Cwytch.Gen
+
+/-! ## Randomness -/
+
+/-- SplitMix64 (Steele, Lea and Flood, 2014): a small generator with good
+statistics, whose state is one word. Draws go through core's `RandomGen`
+(`randNat`), but the generator is our own rather than `StdGen`, so that a seed
+gives the same values whatever core does, and another implementation of
+SplitMix64 can reproduce them. -/
+structure SplitMix where
+  s : UInt64
+
+/-- The next word, and the next state. -/
+def SplitMix.step (g : SplitMix) : UInt64 × SplitMix :=
+  let s := g.s + 0x9E3779B97F4A7C15
+  let z := (s ^^^ (s >>> 30)) * 0xBF58476D1CE4E5B9
+  let z := (z ^^^ (z >>> 27)) * 0x94D049BB133111EB
+  (z ^^^ (z >>> 31), ⟨s⟩)
+
+instance : RandomGen SplitMix where
+  range _ := (0, 2 ^ 64 - 1)
+  next g := let (w, g) := g.step; (w.toNat, g)
+  split g := let (w, g) := g.step; (g, ⟨w⟩)
+
+structure St where
+  rng : SplitMix
+  /-- Steps left for building this value. -/
+  steps : Nat
+
+/-- Building a value: it can fail (an empty choice, or out of depth or steps),
+and the state carries on past a failure, so the steps a failed attempt used
+stay used. -/
+abbrev Gen := OptionT (StateM St)
+
+/-- A number in `[0, n)`, or 0 if `n` is 0. -/
+def below (n : Nat) : Gen Nat :=
+  if n = 0 then return 0
+  else modifyGet fun st => let (x, g) := randNat st.rng 0 (n - 1); (x, { st with rng := g })
+
+/-- True one time in `n`. -/
+def oneIn (n : Nat) : Gen Bool := return (← below n) == 0
+
+def oneOf {α : Type} [Inhabited α] (xs : List α) : Gen α := do
+  if xs.isEmpty then failure
+  return xs[← below xs.length]!
+
+def shuffle {α : Type} (xs : List α) : Gen (List α) := do
+  let mut a := xs.toArray
+  for i in [0:a.size] do
+    let j := i + (← below (a.size - i))
+    a := a.swapIfInBounds i j
+  return a.toList
+
+/-- The first of `gs` that builds. -/
+def firstOk {α : Type} (gs : List (Gen α)) : Gen α :=
+  gs.foldr (· <|> ·) failure
+
+/-- `g`, tried up to `n` times. -/
+def retry {α : Type} : Nat → Gen α → Gen α
+  | 0, _ => failure
+  | n + 1, g => g <|> retry n g
+
+def tick : Gen Unit := do
+  let st ← get
+  if st.steps = 0 then failure
+  set { st with steps := st.steps - 1 }
+
+/-! ## Primitive values -/
+
+/-- Where CBOR's encoding of an integer changes length, and other edges. -/
+def edges : List Int :=
+  [0, 1, 23, 24, 255, 256, 65535, 65536, 2 ^ 32 - 1, 2 ^ 32, 2 ^ 64 - 1,
+   -1, -24, -25, -256, -257, -65536, -65537, -2 ^ 32, -2 ^ 32 - 1, -2 ^ 64]
+
+/-- An integer in `[lo, hi]`: half the time an edge (an end of the range, one
+in from an end, or one of `edges` inside it); otherwise near `lo`, or anywhere. -/
+def intIn (lo hi : Int) : Gen Int := do
+  if hi < lo then failure
+  let pool := [lo, hi, lo + 1, hi - 1] ++ edges |>.filter fun i => lo ≤ i && i ≤ hi
+  if ← oneIn 2 then oneOf pool
+  else if ← oneIn 2 then return lo + (← below ((hi - lo).toNat.min 1000 + 1))
+  else return lo + (← below ((hi - lo).toNat + 1))
+
+def maxUint : Int := 2 ^ 64 - 1
+
+/-- A CBOR integer of either major type. -/
+def anyInt : Gen CBOR := CBOR.ofInt <$> intIn (-2 ^ 64) maxUint
+
+def textChars : List Char :=
+  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_.".toList
+
+/-- A string of `n` characters, mostly ASCII; now and then one from further out. -/
+def textOf (n : Nat) : Gen String := do
+  let mut s := ""
+  for _ in [0:n] do
+    s := s.push (← if ← oneIn 16 then oneOf ['é', 'ß', 'Ω', '中', '😀'] else oneOf textChars)
+  return s
+
+/-- A short length: usually under 8, sometimes up to 32. -/
+def shortLen : Gen Nat := do
+  if ← oneIn 4 then below 33 else below 8
+
+def bytesOf (n : Nat) : Gen (List UInt8) := do
+  let mut b := []
+  for _ in [0:n] do
+    b := (← below 256).toUInt8 :: b
+  return b
+
+/-- The simple value numbered `n`. -/
+def simpleOf : Nat → CBOR
+  | 20 => .bool false
+  | 21 => .bool true
+  | 22 => .null
+  | 23 => .undefined
+  | n => .simple n
+
+/-- A float of width `w`, as any bit pattern of that width. -/
+def floatOf (w : FloatWidth) : Gen CBOR := do
+  return .float w (← below (2 ^ (8 * w.bytes)))
+
+/-- A small value of any kind, for `any` and as a candidate for `.ne`. -/
+def anyScalar : Gen CBOR := do
+  match ← below 8 with
+  | 0 => .uint <$> (Int.toNat <$> intIn 0 maxUint)
+  | 1 => .nint <$> (Int.toNat <$> intIn 0 maxUint)
+  | 2 => do return .text (← textOf (← shortLen))
+  | 3 => do return .bytes (← bytesOf (← shortLen))
+  | 4 => .bool <$> oneIn 2
+  | 5 => return .null
+  | 6 => floatOf .double
+  | _ => return .undefined
+
+/-- A candidate for a primitive type: not always one it matches (`.ne`, say),
+so `prim` checks it. -/
+def primCandidate : Ty → Gen CBOR
+  | .any => anyScalar
+  | .eqVal c => return c
+  | .simpleIn lo hi => do
+    let n := (← intIn lo hi).toNat
+    if 24 ≤ n && n ≤ 31 then failure
+    return simpleOf n
+  | .uint => .uint <$> (Int.toNat <$> intIn 0 maxUint)
+  | .nint => .nint <$> (Int.toNat <$> intIn 0 maxUint)
+  | .tstr => do return .text (← textOf (← shortLen))
+  | .bstr => do return .bytes (← bytesOf (← shortLen))
+  | .bool => .bool <$> oneIn 2
+  | .null => return .null
+  | .undefined => return .undefined
+  | .intLit i => return CBOR.ofInt i
+  | .textLit s => return .text s
+  | .bytesLit b => return .bytes b
+  | .boolLit b => return .bool b
+  | .range lo hi => CBOR.ofInt <$> intIn lo hi
+  | .rangeOf (.intLit lo) (.intLit hi) incl => CBOR.ofInt <$> intIn lo (if incl then hi else hi - 1)
+  | .sizeIn lo hi => do
+    match ← below 3 with
+    -- ASCII text, so that characters are bytes.
+    | 0 => .text <$> (String.ofList <$> (List.range (← (Int.toNat <$> intIn lo hi))).mapM fun _ => oneOf textChars)
+    | 1 => .bytes <$> (bytesOf (← (Int.toNat <$> intIn lo hi)))
+    | _ => .uint <$> (Int.toNat <$> intIn 0 (2 ^ (8 * hi) - 1))
+  | .cmp _ n => match n.toInt? with
+    | some k => CBOR.ofInt <$> intIn (k - 65536) (k + 65536)
+    | none => return .float .double n.toDoubleBits
+  | .neVal _ => anyScalar
+  | .regexp _ _ => do return .text (← textOf (← shortLen))
+  | .floatW w => floatOf w
+  | .floatLit n => return .float .double n.toDoubleBits
+  | .rangeF lo hi _ => do return .float .double (← oneOf [lo, hi]).toDoubleBits
+  | _ => failure
+
+/-- A value of a primitive type: candidates until one matches. -/
+def prim (t : Ty) : Gen CBOR :=
+  retry 8 do
+    let v ← primCandidate t
+    if primMatch t v then return v else failure
+
+/-! ## Structure -/
+
+/-- The alternatives of a type choice, flattened. -/
+def tyAlts : Ty → List Ty
+  | .alt a b => tyAlts a ++ tyAlts b
+  | t => [t]
+
+/-- The alternatives of a group choice, flattened. -/
+def groupAlts : Group → List Group
+  | .alt a b => groupAlts a ++ groupAlts b
+  | g => [g]
+
+/-- What building needs besides the schema. -/
+structure Config where
+  /-- How deep a value may be, counting each step down the schema. -/
+  depth : Nat := 48
+  /-- Fuel for the validator, which checks candidates and conditions. -/
+  fuel : Nat := defaultFuel
+  /-- Steps for building one value. -/
+  steps : Nat := 20000
+  /-- From this much depth left, occurrences take their least count, so that
+  values close up. -/
+  shallow : Nat := 12
+  deriving Inhabited
+
+variable (S : Schema) (cfg : Config)
+
+/-- Whether the validator accepts `v` as a `t`. -/
+def accepts (t : Ty) (v : CBOR) : Bool := checkTy S cfg.fuel t v == some true
+
+/-- How many times an occurrence `o` repeats, with `d` depth left: its least
+count when shallow; otherwise a quarter of the time the least, a quarter of
+the time the most (if that is near), and otherwise up to three more than the
+least. -/
+def count (o : Occ) (d : Nat) : Gen Nat := do
+  if d ≤ cfg.shallow then return o.lo
+  let room := match o.hi with | some h => h - o.lo | none => 3
+  if ← oneIn 4 then return o.lo
+  if room ≤ 3 then if ← oneIn 3 then return o.lo + room
+  return o.lo + (← below (room.min 3 + 1))
+
+mutual
+/-- A value of type `t`, with `d` depth left. -/
+def ty : Nat → Ty → Gen CBOR
+  | 0, _ => failure
+  | d + 1, t => do
+    tick
+    match t with
+    | .ref n args => match S.type? n args with
+      | some t' => ty d t'
+      | none => failure
+    | .alt .. => firstOk ((← shuffle (tyAlts t)).map (ty d))
+    | .array g => .array <$> arr d g
+    | .map g => do
+      let kvs ← map d g
+      if CBOR.keysDistinct kvs then return .map kvs else failure
+    | .tagIn num t => do
+      let .uint n ← prim num | failure
+      .tag n <$> ty d t
+    | .cborOf inner seq => do
+      let v ← ty d inner
+      if seq then
+        let .array xs := v | failure
+        return .bytes (CBOR.encodeList xs)
+      else return .bytes (CBOR.encode v)
+    -- Build either side and keep a value the other side accepts too: a
+    -- control such as `.size` builds better than the type it restricts.
+    | .and a b => retry 4 <| firstOk ((← shuffle [(a, b), (b, a)]).map fun (x, y) => do
+        let v ← ty d x
+        if accepts S cfg y v then return v else failure)
+    | t => if t.isPrim then prim t else failure
+
+/-- The items of an array matching group `g`. -/
+def arr : Nat → Group → Gen (List CBOR)
+  | 0, _ => failure
+  | d + 1, g => do
+    tick
+    match g with
+    | .empty => return []
+    | .entry o _ t | .kv o _ t _ => do
+      (List.range (← count cfg o d)).flatMapM fun _ => (fun v => [v]) <$> ty d t
+    | .seq a b => return (← arr d a) ++ (← arr d b)
+    | .alt .. => firstOk ((← shuffle (groupAlts g)).map (arr d))
+    | .ref n args => match S.group? n args with
+      | some g' => arr d g'
+      | none => failure
+    | .rep o g' => (List.range (← count cfg o d)).flatMapM fun _ => arr d g'
+
+/-- The members of a map matching group `g`. -/
+def map : Nat → Group → Gen (List (CBOR × CBOR))
+  | 0, _ => failure
+  | d + 1, g => do
+    tick
+    match g with
+    | .empty => return []
+    -- A key that is a label can be there at most once.
+    | .entry o (some l) t =>
+      if (← count cfg o d) = 0 then return [] else return [(.text l, ← ty d t)]
+    | .entry _ none _ => failure
+    | .kv o k v _ =>
+      (List.range (← count cfg o d)).flatMapM fun _ => do return [(← ty d k, ← ty d v)]
+    | .seq a b => return (← map d a) ++ (← map d b)
+    | .alt .. => firstOk ((← shuffle (groupAlts g)).map (map d))
+    | .ref n args => match S.group? n args with
+      | some g' => map d g'
+      | none => failure
+    | .rep o g' => (List.range (← count cfg o d)).flatMapM fun _ => map d g'
+end
+
+/-! ## Candidates, checked -/
+
+/-- `S` with `rule` as its root. -/
+def Schema.at (S : Schema) (rule : String) : Schema := { S with root := rule }
+
+/-- What generating gave: the values the validator accepts, each with that
+fact; the candidates it refuses, which the generative reading of the schema
+allows but the PEG reading doesn't; those it ran out of fuel on; and how many
+attempts built nothing. -/
+structure Generated (S : Schema) (fuel : Nat) where
+  valid : Array { v : CBOR // checkTy S fuel (.ref S.root []) v = some true } := #[]
+  refused : Array CBOR := #[]
+  unknown : Array CBOR := #[]
+  failed : Nat := 0
+
+/-- A value kept, with its derivation. -/
+def Generated.derivation {S : Schema} {fuel : Nat}
+    (v : { v : CBOR // checkTy S fuel (.ref S.root []) v = some true }) :
+    Matches S (.ref S.root []) v.1 true :=
+  (sound S fuel).1 _ _ _ v.2
+
+/-- Every value kept is valid. -/
+theorem Generated.valid_of_kept {S : Schema} {fuel : Nat}
+    (v : { v : CBOR // checkTy S fuel (.ref S.root []) v = some true }) : Valid S v.1 :=
+  ⟨(sound S fuel).1 _ _ _ v.2⟩
+
+/-- Up to `count` different values for the root of `S`, from `seed`: at most
+`10 * count + 10` attempts. A candidate that repeats one already found isn't
+counted again. -/
+def generate (S : Schema) (cfg : Config) (seed count : Nat) : Generated S cfg.fuel := Id.run do
+  let mut out : Generated S cfg.fuel := {}
+  let mut seen : Std.HashSet (List UInt8) := {}
+  let mut rng : SplitMix := ⟨seed.toUInt64⟩
+  for _ in [0:10 * count + 10] do
+    if out.valid.size ≥ count then break
+    let (v?, st) := ((ty S cfg cfg.depth (.ref S.root [])).run.run { rng, steps := cfg.steps })
+    rng := st.rng
+    match v? with
+    | none => out := { out with failed := out.failed + 1 }
+    | some v =>
+      let bytes := CBOR.encode v
+      if seen.contains bytes then continue
+      seen := seen.insert bytes
+      match h : checkTy S cfg.fuel (.ref S.root []) v with
+      | some true => out := { out with valid := out.valid.push ⟨v, h⟩ }
+      | some false => out := { out with refused := out.refused.push v }
+      | none => out := { out with unknown := out.unknown.push v }
+  return out
+
+end Cwytch.Gen
