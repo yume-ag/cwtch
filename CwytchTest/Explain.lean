@@ -67,6 +67,9 @@ def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := 
 #guard first "either" "x" == "$: expected [uint, uint] / {* uint => uint}"
 -- A repeated group that comes up short.
 #guard first "pairs" (.array [1, 2]) == "$[1]: expected tstr"
+-- A repeated group that stopped: its failed attempt says why the rest is left over.
+#guard first "pairs" (.array [1, "x", 2, .null]) ==
+  "$[2]: left over: a repetition of (uint, tstr) stopped here, as item 3 should be tstr"
 
 -- A rule that refers to itself without end.
 #guard (first "loop" 1).startsWith "$: out of fuel"

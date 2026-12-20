@@ -198,6 +198,15 @@ partial def ArrReps.items {S : Schema} {t : Ty} {allow : Option Nat} {xs : List 
   | .stop _ dx => ([], some ⟨_, dx⟩)
   | .step _ dx d => let (is, s) := d.items; (⟨_, dx⟩ :: is, s)
 
+/-- A repetition that stopped at an item it doesn't match: the item's index,
+the item as the repetition saw it (if it got to it), and what to say if the
+item is left over. -/
+structure Stop where
+  at_ : Nat
+  item : Option Annot
+  msg : String
+  deriving Inhabited
+
 /-- What an array group's derivation says about the items it covers. -/
 structure ArrView where
   items : List Annot := []
@@ -205,9 +214,9 @@ structure ArrView where
   consumed : Nat := 0
   /-- Why the group failed, if it did. -/
   err : Option String := none
-  /-- Repetitions that stopped at an item that doesn't match them: their
-  type, the item's index, and the item against the type. -/
-  stops : List (Ty × Nat × Annot) := []
+  /-- Repetitions that stopped at an item that doesn't match them. A leftover
+  item is explained by them. -/
+  stops : List Stop := []
   deriving Inhabited
 
 def ArrView.append (a b : ArrView) : ArrView :=
@@ -328,12 +337,8 @@ partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : S
     | none =>
       let extra := indexed.map fun (x, i) =>
         -- The first leftover item stopped a repetition: show why it didn't match it.
-        match (if i == k then r.stops.find? (·.2.1 == k) else none) with
-        | some (t', _, a) =>
-          let why := match a.status with
-            | .fail m => if m.isEmpty || a.children.any (·.failed) then "" else s!": {m}"
-            | _ => ""
-          { a with status := .fail s!"left over: a repetition of {t'.brief} stopped here, as this doesn't match it{why}" }
+        match (if i == k then r.stops.find? (·.at_ == k) else none) with
+        | some s => { s.item.getD (unchecked s!"[{i}]" x) with status := .fail s.msg }
         | none => { unchecked s!"[{i}]" x with status := .fail "left over: the array should end before it" }
       let msg := if extra.isEmpty then "" else s!"{plural extra.length "item"} left over, from item {k}"
       node msg (r.items ++ extra)
@@ -392,7 +397,14 @@ partial def entryView {S : Schema} {t : Ty} {xs : List CBOR} {k : Nat} {rest : L
   let stopAnnot := stopper.map fun ⟨_, dx⟩ => dx.annot s!"[{at_}]" []
   -- The repetition stopped at an item that doesn't match, not at its bound.
   let stops := match stopAnnot with
-    | some a => if occ.hi != some taken.length then [(t', at_, a)] else []
+    | some a =>
+      let why := match a.status with
+        | .fail m => if m.isEmpty || a.children.any (·.failed) then "" else s!": {m}"
+        | _ => ""
+      if occ.hi != some taken.length then
+        [{ at_, item := some a,
+           msg := s!"left over: a repetition of {t'.brief} stopped here, as this doesn't match it{why}" }]
+      else []
     | none => []
   if occ.lo ≤ taken.length then { items, consumed := taken.length, stops }
   else match stopAnnot with
@@ -408,8 +420,16 @@ partial def ArrGReps.view {S : Schema} {g : Group} {lo : Nat} {allow : Option Na
     (acc : ArrView) : ArrGReps S g lo allow xs r → ArrView
   | .full => acc
   | .stop _ dg =>
-    if occ.lo ≤ k then acc else
     let rr := dg.view offset
+    -- Enough repetitions: the attempt that failed is why the repetition stopped here.
+    if occ.lo ≤ k then
+      let why := match rr.err with
+        | some e => s!"as {e}"
+        | none => "as it doesn't match from here"
+      { acc with stops := acc.stops ++
+          [{ at_ := offset, item := rr.items.find? (·.label == s!"[{offset}]"),
+             msg := s!"left over: a repetition of ({g'.describe}) stopped here, {why}" }] }
+    else
     { items := acc.items ++ rr.items, consumed := acc.consumed + rr.consumed, stops := acc.stops,
       err := some s!"expected at least {plural occ.lo "repetition"} of ({g'.describe}), found {k}; {rr.err.getD ""}" }
   | .empty _ dg _ => acc.append (dg.view offset)
