@@ -77,4 +77,46 @@ def pathsResolve (S : Schema) (count : Nat) : Bool :=
 #guard pathsResolve (schema "s = bstr .cborseq [* uint]" "s") 10
 #guard pathsResolve txBodySchema 5
 
+/-! ## Near misses -/
+
+/-- The kinds of near miss made for `S`, each once, in order of first appearance. -/
+def kinds (S : Schema) (count := 40) : List String :=
+  (nearMisses S {} 1 count).cases.toList.foldl (fun ks c => if ks.contains c.1.kind then ks else ks ++ [c.1.kind]) []
+
+/-- Whether `count` near misses were made for `S`, every one refused by
+`validate`. -/
+def allRefused (S : Schema) (count : Nat) (seed := 1) : Bool :=
+  let n := nearMisses S {} seed count
+  n.cases.size == count && n.cases.all fun c => !validate S c.1.value
+
+def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
+
+#guard allRefused (schema "p = {name: tstr, age: 0..150, ? email: tstr, * tstr => any}" "p") 40
+#guard allRefused (schema "pd = big / [* pd] / {* pd => pd}\nbig = #6.2(bstr .size (0..64)) / int" "pd") 40
+#guard allRefused txBodySchema 20
+
+#guard has (schema "a = [uint, tstr]" "a") ["kind", "too-few", "too-many", "left-over"]
+#guard has (schema "r = [2*3 (uint, bool)]" "r") ["too-few", "too-many"]
+#guard has (schema "m = {1: uint, ? 2: tstr}" "m") ["missing", "not-allowed", "duplicate-key", "key"]
+#guard has (schema "a = [0..9, \"x\", -1.5..2.5, int .lt 10, tstr .size (2..4)]" "a")
+  ["range", "literal", "float", "comparison", "size"]
+#guard has (schema "a = tstr .regexp \"[a-c]+\"" "a") ["regexp"]
+#guard has (schema "a = uint .bits (0..3)" "a") ["bits"]
+#guard has (schema "a = float16" "a") ["float"]
+#guard has (schema "a = #6.24(bstr .cbor uint)" "a") ["tag", "untagged", "cbor"]
+-- Inside embedded CBOR: an integer of the other sign, encoded again.
+#guard (nearMisses (schema "a = bstr .cbor [uint]" "a") {} 1 40).cases.any fun c =>
+  c.1.failure.1 == "$<cbor>[0]"
+-- Each near miss of a simple record fails at the part changed, or inside it.
+#guard (nearMisses (schema "p = {name: tstr, age: 0..150, ? email: tstr}" "p") {} 1 30).cases.all
+  fun c => c.1.relation != .elsewhere
+-- Changing which variant an array is makes it fail at a later item.
+#guard (nearMisses (schema "r = [(0, uint) // (1, tstr)]" "r") {} 1 30).cases.any
+  fun c => c.1.relation == .elsewhere
+-- A rule with nothing to break: `any` matches every value.
+#guard (nearMisses (schema "a = any" "a") {} 1 10).cases.isEmpty
+-- The same seed gives the same near misses.
+#guard let S := schema "p = {name: tstr, age: 0..150}" "p"
+  ((nearMisses S {} 4 10).cases.map (CBOR.encode ·.1.value)) == ((nearMisses S {} 4 10).cases.map (CBOR.encode ·.1.value))
+
 end NearMissTest
