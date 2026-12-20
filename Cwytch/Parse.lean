@@ -135,8 +135,7 @@ def isEof : P Bool := return (← peek?).isNone
 
 def isAlpha (c : UInt8) : Bool := (b 'a' ≤ c && c ≤ b 'z') || (b 'A' ≤ c && c ≤ b 'Z')
 def isDigit (c : UInt8) : Bool := b '0' ≤ c && c ≤ b '9'
-def isHexDigit (c : UInt8) : Bool :=
-  isDigit c || (b 'a' ≤ c && c ≤ b 'f') || (b 'A' ≤ c && c ≤ b 'F')
+def isHexDigit (c : UInt8) : Bool := c.hexVal?.isSome
 /-- `EALPHA` in RFC 8610. -/
 def isEAlpha (c : UInt8) : Bool := isAlpha c || c == b '@' || c == b '_' || c == b '$'
 
@@ -148,16 +147,22 @@ def isControl : P Bool := do
   | some c => return c < 0x20 || c == 0x7F || (c == 0xC2 && (← peekAt 1).any (fun d => 0x80 ≤ d && d ≤ 0x9F))
   | none => return false
 
+/-- The length of the line end at the cursor (RFC 8610 `CRLF`): 1 for LF, 2 for
+CR LF, and 0 if there is none. -/
+def eolLen : P Nat := do
+  if ← isChar '\n' then return 1
+  if (← isChar '\r') && (← peekAt 1) == some (b '\n') then return 2
+  return 0
+
 /-- Skip whitespace and comments, keeping the comments. -/
 partial def skipWs : P Unit := do
   match ← peek? with
   | some c =>
-    if c == b ' ' || c == b '\n' then
-      bump; skipWs
+    let eol ← eolLen
+    if c == b ' ' || eol > 0 then
+      bump (max eol 1); skipWs
     else if c == b '\r' then
-      unless (← peekAt 1) == some (b '\n') do
-        fail "a carriage return must be followed by a line feed (RFC 8610, Appendix B)"
-      bump 2; skipWs
+      fail "a carriage return must be followed by a line feed (RFC 8610, Appendix B)"
     else if c == b '\t' then
       fail "a tab isn't whitespace in CDDL (RFC 8610, Appendix B); use spaces"
     else if c == b ';' then
@@ -167,8 +172,7 @@ partial def skipWs : P Unit := do
       let rec toEol : P Unit := do
         match ← peek? with
         | some c =>
-          if c == b '\n' then pure ()
-          else if c == b '\r' && (← peekAt 1) == some (b '\n') then pure ()
+          if (← eolLen) > 0 then pure ()
           else
             if ← isControl then fail "a comment can't hold a control character (RFC 8610, Appendix B)"
             bump; toEol
@@ -260,10 +264,7 @@ partial def digitsWhile (f : UInt8 → Bool) (base : Nat) (acc : Nat := 0) (any 
   | some c =>
     if f c then
       bump
-      let d := if isDigit c then c.toNat - '0'.toNat
-        else if b 'a' ≤ c && c ≤ b 'f' then c.toNat - 'a'.toNat + 10
-        else c.toNat - 'A'.toNat + 10
-      digitsWhile f base (acc * base + d) true
+      digitsWhile f base (acc * base + c.hexVal?.getD 0) true
     else pure (acc, any)
   | none => pure (acc, any)
 
@@ -321,6 +322,54 @@ def number : P Value := do
 
 /-! ## Text and byte strings -/
 
+/-- Hex digits, ignoring whitespace. -/
+def decodeHex (s : String) : Option (List UInt8) := do
+  let ds ← (s.toList.filter (!·.isWhitespace)).mapM Char.hexVal?
+  pairs ds
+where
+  pairs : List Nat → Option (List UInt8)
+    | [] => some []
+    | [_] => none
+    | hi :: lo :: ds => return (hi * 16 + lo).toUInt8 :: (← pairs ds)
+
+/-- The text of a prefixed byte string without its comments, which, like
+whitespace, it can hold (RFC 8610 §3.1, RFC 9682). -/
+def dropComments (s : String) : String :=
+  String.ofList (go s.toList false)
+where
+  go : List Char → Bool → List Char
+    | '\n' :: cs, _ => '\n' :: go cs false
+    | ';' :: cs, _ => go cs true
+    | c :: cs, inComment => if inComment then go cs true else c :: go cs false
+    | [], _ => []
+
+/-- Base64, in either the standard or the URL-safe alphabet, ignoring
+whitespace and padding. -/
+def decodeBase64 (s : String) : Option (List UInt8) := do
+  let val (c : Char) : Option Nat :=
+    if 'A' ≤ c && c ≤ 'Z' then some (c.toNat - 'A'.toNat)
+    else if 'a' ≤ c && c ≤ 'z' then some (c.toNat - 'a'.toNat + 26)
+    else if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat + 52)
+    else if c == '+' || c == '-' then some 62
+    else if c == '/' || c == '_' then some 63
+    else none
+  let ds ← (s.toList.filter fun c => !c.isWhitespace && c != '=').mapM val
+  if ds.length % 4 == 1 then none
+  return quads ds
+where
+  /-- Four digits are 24 bits, three bytes; a final group of two or three
+  digits gives one or two bytes. -/
+  quads : List Nat → List UInt8
+    | a :: b :: c :: d :: ds =>
+      let n := ((a * 64 + b) * 64 + c) * 64 + d
+      (n / 65536).toUInt8 :: (n / 256 % 256).toUInt8 :: (n % 256).toUInt8 :: quads ds
+    | [a, b, c] =>
+      let n := (a * 64 + b) * 64 + c
+      [(n / 1024).toUInt8, (n / 4 % 256).toUInt8]
+    | [a, b] => [((a * 64 + b) / 16).toUInt8]
+    | _ => []
+
+
 /-- Whether the input continues with `s`, ignoring the case of ASCII letters. -/
 def lookingAtCI (s : String) : P Bool := do
   let mut k := 0
@@ -344,11 +393,9 @@ partial def quoted (quote : Char) (multiline : Bool) : P (ByteArray × String) :
     for _ in [0:4] do
       match ← peek? with
       | some c =>
-        if isHexDigit c then
-          bump
-          n := n * 16 + (if isDigit c then c.toNat - '0'.toNat
-            else (c.toNat ||| 0x20) - 'a'.toNat + 10)
-        else fail "expected four hex digits after \\u"
+        match c.hexVal? with
+        | some d => bump; n := n * 16 + d
+        | none => fail "expected four hex digits after \\u"
       | none => fail "expected four hex digits after \\u"
     return n
   let rec loop (out : ByteArray) : P ByteArray := do
@@ -356,9 +403,12 @@ partial def quoted (quote : Char) (multiline : Bool) : P (ByteArray × String) :
     | none => failAt open_ "this string is not closed"
     | some c =>
       if c == b quote then return out
-      else if c == b '\n' && !multiline then failAt open_ "this string is not closed on its line"
-      else if c == b '\n' then bump; loop (out.push c)
-      else if c == b '\r' && multiline && (← peekAt 1) == some (b '\n') then bump 2; loop ((out.push c).push (b '\n'))
+      else if (← eolLen) > 0 then
+        -- `BCHAR` includes `CRLF`; `SCHAR` doesn't.
+        if !multiline then failAt open_ "this string is not closed on its line"
+        let eol ← eolLen
+        bump eol
+        loop (if eol == 2 then (out.push (b '\r')).push (b '\n') else out.push (b '\n'))
       else if ← isControl then
         fail "a control character must be escaped in a string, as \\t or \\u0009 (RFC 8610, Appendix B)"
       else if c == b '\\' then
@@ -396,13 +446,22 @@ def text : P Value := do
   | none => fail "a text string must be valid UTF-8"
 
 def bytesLit : P Value := do
+  let start := (← get).pos
   let enc ←
     if ← isChar '\'' then pure BytesEnc.utf8
     else if ← lookingAtCI "h'" then bump; pure BytesEnc.hex
     else if ← lookingAtCI "b64'" then bump 3; pure BytesEnc.base64
     else fail "expected a byte string"
-  let (_, src) ← quoted '\'' true
-  return .bytes enc src
+  let (out, src) ← quoted '\'' true
+  let bytes ← match enc with
+    | .utf8 => pure out.toList
+    | .hex => match decodeHex (dropComments src) with
+      | some b => pure b
+      | none => failAt start "a hex byte string needs an even number of hex digits"
+    | .base64 => match decodeBase64 (dropComments src) with
+      | some b => pure b
+      | none => failAt start "this is not valid base64"
+  return .bytes enc bytes src
 
 def isValueStart : P Bool := do
   match ← peek? with

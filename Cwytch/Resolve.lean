@@ -246,83 +246,6 @@ where
           | none => .type
         | none, _ => .type
 
-/-! ## Byte string literals -/
-
-def hexVal (c : Char) : Option Nat :=
-  if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
-  else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
-  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
-  else none
-
-/-- Hex digits, ignoring whitespace. -/
-def decodeHex (s : String) : Option (List UInt8) := do
-  let ds ← (s.toList.filter (!·.isWhitespace)).mapM hexVal
-  pairs ds
-where
-  pairs : List Nat → Option (List UInt8)
-    | [] => some []
-    | [_] => none
-    | hi :: lo :: ds => return (hi * 16 + lo).toUInt8 :: (← pairs ds)
-
-/-- The text of a prefixed byte string without its comments, which, like
-whitespace, it can hold (RFC 8610 §3.1, RFC 9682). -/
-def dropComments (s : String) : String :=
-  String.ofList (go s.toList false)
-where
-  go : List Char → Bool → List Char
-    | '\n' :: cs, _ => '\n' :: go cs false
-    | ';' :: cs, _ => go cs true
-    | c :: cs, inComment => if inComment then go cs true else c :: go cs false
-    | [], _ => []
-
-/-- Base64, in either the standard or the URL-safe alphabet, ignoring
-whitespace and padding. -/
-def decodeBase64 (s : String) : Option (List UInt8) := do
-  let val (c : Char) : Option Nat :=
-    if 'A' ≤ c && c ≤ 'Z' then some (c.toNat - 'A'.toNat)
-    else if 'a' ≤ c && c ≤ 'z' then some (c.toNat - 'a'.toNat + 26)
-    else if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat + 52)
-    else if c == '+' || c == '-' then some 62
-    else if c == '/' || c == '_' then some 63
-    else none
-  let ds ← (s.toList.filter fun c => !c.isWhitespace && c != '=').mapM val
-  if ds.length % 4 == 1 then none
-  return quads ds
-where
-  /-- Four digits are 24 bits, three bytes; a final group of two or three
-  digits gives one or two bytes. -/
-  quads : List Nat → List UInt8
-    | a :: b :: c :: d :: ds =>
-      let n := ((a * 64 + b) * 64 + c) * 64 + d
-      (n / 65536).toUInt8 :: (n / 256 % 256).toUInt8 :: (n % 256).toUInt8 :: quads ds
-    | [a, b, c] =>
-      let n := (a * 64 + b) * 64 + c
-      [(n / 1024).toUInt8, (n / 4 % 256).toUInt8]
-    | [a, b] => [((a * 64 + b) / 16).toUInt8]
-    | _ => []
-
-/-- The bytes of `'text'`: its UTF-8, with `\'` and `\\` unescaped. -/
-partial def decodeQuoted (s : String) : List UInt8 :=
-  (String.ofList (go s.toList)).toUTF8.toList
-where
-  hex4 (cs : List Char) : Nat :=
-    (cs.take 4).foldl (fun n c => n * 16 + (if c.isDigit then c.toNat - '0'.toNat else (c.toNat ||| 0x20) - 'a'.toNat + 10)) 0
-  go : List Char → List Char
-    | '\\' :: 'u' :: cs =>
-      let u := hex4 cs
-      match cs.drop 4 with
-      | '\\' :: 'u' :: ls =>
-        if 0xD800 ≤ u && u < 0xDC00 then
-          Char.ofNat (0x10000 + (u - 0xD800) * 0x400 + (hex4 ls - 0xDC00)) :: go (ls.drop 4)
-        else Char.ofNat u :: go (cs.drop 4)
-      | _ => Char.ofNat u :: go (cs.drop 4)
-    | '\\' :: c :: cs =>
-      let e := match c with
-        | 'b' => '\x08' | 'f' => '\x0c' | 'n' => '\n' | 'r' => '\r' | 't' => '\t' | c => c
-      e :: go cs
-    | c :: cs => c :: go cs
-    | [] => []
-
 /-! ## Lowering -/
 
 /-- The kinds of data item: the major types of RFC 8949, with floats apart from
@@ -482,13 +405,7 @@ def valueTy (pos : Pos) : Value → M Ty
   | .int i _ => pure (.intLit i)
   | .text s _ => pure (.textLit s)
   | .float src => return .floatLit (← floatLit pos src)
-  | .bytes .utf8 src => pure (.bytesLit (decodeQuoted src))
-  | .bytes .hex src => match decodeHex (dropComments src) with
-    | some b => pure (.bytesLit b)
-    | none => err pos "a hex byte string needs an even number of hex digits"
-  | .bytes .base64 src => match decodeBase64 (dropComments src) with
-    | some b => pure (.bytesLit b)
-    | none => err pos "this is not valid base64"
+  | .bytes _ b _ => pure (.bytesLit b)
 
 /-- A range bound: an integer, or the name of an integer rule. -/
 def bound (t : Type2) : M Int := do

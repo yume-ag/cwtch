@@ -1,3 +1,5 @@
+import Cwytch.Util
+
 /-!
 # CDDL as written
 
@@ -56,8 +58,8 @@ inductive Value where
   | float (src : String)
   /-- `s` is the decoded text, `src` what is between the quotes. -/
   | text (s : String) (src : String)
-  /-- `src` is what is between the quotes. -/
-  | bytes (enc : BytesEnc) (src : String)
+  /-- `b` is the decoded bytes, `src` what is between the quotes. -/
+  | bytes (enc : BytesEnc) (b : List UInt8) (src : String)
   deriving Repr, Inhabited
 
 /-- An occurrence indicator as written. -/

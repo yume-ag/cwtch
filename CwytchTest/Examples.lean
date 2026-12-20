@@ -24,7 +24,7 @@ def verdict (spec data : String) (hex := false) : IO Bool := do
     | .error ds => throw (IO.userError s!"{spec}: {ds.toList.map toString}")
   let raw ← IO.FS.readBinFile s!"example/{data}"
   let bytes ← if hex then
-      match (String.fromUTF8? raw).bind Resolve.decodeHex with
+      match (String.fromUTF8? raw).bind Parse.decodeHex with
       | some b => pure (ByteArray.mk b.toArray)
       | none => throw (IO.userError s!"{data} is not hex")
     else pure raw

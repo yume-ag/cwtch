@@ -1,4 +1,5 @@
 import Cwytch.Unicode
+import Cwytch.Util
 
 /-!
 # Regular expressions for `.regexp`
@@ -31,9 +32,8 @@ namespace Unicode
 /-- The runs of `runsText`: the first code point and the category of each. -/
 def runs : Array (Nat × Nat) :=
   let cs := runsText.toList.toArray
-  let hexDigit (c : Char) : Nat := if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10
   (Array.range (cs.size / 7)).map fun i =>
-    ((List.range 6).foldl (fun n j => n * 16 + hexDigit cs[7 * i + j]!) 0, let c := cs[7 * i + 6]!
+    ((List.range 6).foldl (fun n j => n * 16 + cs[7 * i + j]!.hexVal?.getD 0) 0, let c := cs[7 * i + 6]!
      if c ≥ 'a' then c.toNat - 'a'.toNat + 26 else c.toNat - 'A'.toNat)
 
 /-- The run holding code point `n`, between runs `lo` and `hi`: the last one

@@ -155,7 +155,7 @@ def validate (o : Opts) : CliM Unit := do
         "\n".intercalate (ds.toList.map toString)) 1
   let raw ← readBytes dataPath
   let bytes ← if o.hex then
-      match (String.fromUTF8? raw).bind Resolve.decodeHex with
+      match (String.fromUTF8? raw).bind Parse.decodeHex with
       | some b => pure (ByteArray.mk b.toArray)
       | none => failWith s!"cwytch: {dataPath} is not hex"
     else pure raw

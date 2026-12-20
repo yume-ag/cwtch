@@ -42,7 +42,7 @@ def check (s : String) (v : CBOR) : Except String Bool := do
 
 /-- Decode the CBOR item in hex `h`, then check it against `s`'s first rule. -/
 def checkEncoded (s : String) (h : String) : Except String Bool := do
-  let some b := Resolve.decodeHex h | throw s!"{h} is not hex"
+  let some b := Parse.decodeHex h | throw s!"{h} is not hex"
   let v ← (CBOR.decode (ByteArray.mk b.toArray)).mapError toString
   check s v
 

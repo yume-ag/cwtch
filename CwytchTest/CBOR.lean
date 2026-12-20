@@ -88,7 +88,7 @@ Floats keep their width and bit pattern; diagnostic notation gives their
 value (as RFC 8949 Appendix A writes it) and the width (`_1` half, `_2` single, `_3` double). -/
 
 def diagOf (h : String) : Option String :=
-  (decode ⟨((Resolve.decodeHex h).getD []).toArray⟩).toOption.map toDiag
+  (decode ⟨((Parse.decodeHex h).getD []).toArray⟩).toOption.map toDiag
 
 #guard diagOf "f90000" == some "0.0_1"
 #guard diagOf "f98000" == some "-0.0_1"

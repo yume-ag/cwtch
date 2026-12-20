@@ -78,9 +78,7 @@ def Num.parse (src : String) : Option Num := do
   let sign (m : Nat) : Int := if neg then -(m : Int) else m
   let digitsOf (base : Nat) (ds : List Char) : Option Nat :=
     ds.foldlM (fun acc c => do
-      let d ← if c.isDigit then some (c.toNat - '0'.toNat)
-        else if base == 16 && 'a' ≤ c.toLower && c.toLower ≤ 'f' then some (c.toLower.toNat - 'a'.toNat + 10)
-        else none
+      let d ← if base == 16 then c.hexVal? else if c.isDigit then some (c.toNat - '0'.toNat) else none
       return acc * base + d) 0
   let expOf (ds : List Char) : Option Int := match ds with
     | '-' :: ds => do return -((← digitsOf 10 ds) : Int)

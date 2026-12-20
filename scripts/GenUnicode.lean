@@ -1,3 +1,5 @@
+import Cwytch.Util
+
 /-!
 # Generate `Cwytch/Unicode.lean`
 
@@ -19,8 +21,7 @@ def fields (line : String) : List String :=
   let data := (line.splitOn "#").head!
   if (trim data).isEmpty then [] else (data.splitOn ";").map trim
 
-def hex (s : String) : Nat :=
-  s.foldl (fun n c => n * 16 + (if c.isDigit then c.toNat - '0'.toNat else c.toLower.toNat - 'a'.toNat + 10)) 0
+def hex (s : String) : Nat := s.foldl (fun n c => n * 16 + c.hexVal?.getD 0) 0
 
 /-- `0041..005A` or `0041`. -/
 def range (s : String) : Nat × Nat :=

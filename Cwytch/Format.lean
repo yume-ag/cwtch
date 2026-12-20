@@ -29,9 +29,9 @@ def occ : Occ → String
 def value : Value → String
   | .int _ src | .float src => src
   | .text _ src => "\"" ++ src ++ "\""
-  | .bytes .utf8 src => "'" ++ src ++ "'"
-  | .bytes .hex src => "h'" ++ src ++ "'"
-  | .bytes .base64 src => "b64'" ++ src ++ "'"
+  | .bytes .utf8 _ src => "'" ++ src ++ "'"
+  | .bytes .hex _ src => "h'" ++ src ++ "'"
+  | .bytes .base64 _ src => "b64'" ++ src ++ "'"
 
 /-! ## On one line, if that's possible -/
 
