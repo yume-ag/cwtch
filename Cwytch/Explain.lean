@@ -78,6 +78,7 @@ mutual
 /-- A type, in CDDL notation. -/
 partial def Ty.describe : Ty → String
   | .any => "any"
+  | .nothing n => s!"{n} (no choices)"
   | .uint => "uint"
   | .nint => "nint"
   | .tstr => "tstr"

@@ -59,6 +59,9 @@ mutual
 /-- CDDL types: each denotes a set of CBOR data items. -/
 inductive Ty where
   | any
+  /-- Matches nothing: an empty choice, such as a socket with nothing plugged in
+  (RFC 8610 §3.9) or `&()`. `name` is what it stands for, for explanations. -/
+  | nothing (name : String)
   | uint
   | nint
   | tstr

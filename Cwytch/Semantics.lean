@@ -49,7 +49,7 @@ decreasing_by omega
 
 /-- The types that are matched without looking inside the item. -/
 def Ty.isPrim : Ty → Bool
-  | .any | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
+  | .any | .nothing _ | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
   | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
   | .cmp _ _ | .notLit _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
   | _ => false

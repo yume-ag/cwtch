@@ -57,15 +57,18 @@ before the `=` makes `(uint)` the first alternative, whose PEG lock-in leaves
 A `$name` or `$$name` with no plugs is an empty choice, not an error: it
 matches nothing. -/
 
--- Known gap: Undefined sockets are empty choices
-#xfail check "a = $x" 1 matches .ok false
-#xfail check "a = uint / $missing" 1 matches .ok true
-#xfail check "a = uint / $missing" "x" matches .ok false
-#xfail check "a = {? a: int, * $$ext}" (.map []) matches .ok true
-#xfail check "a = {a: int, $$ext}" (.map [("a", 1)]) matches .ok false
+#guard check "a = $x" 1 matches .ok false
+#guard check "a = uint / $missing" 1 matches .ok true
+#guard check "a = uint / $missing" "x" matches .ok false
+#guard check "a = {? a: int, * $$ext}" (.map []) matches .ok true
+#guard check "a = {a: int, $$ext}" (.map [("a", 1)]) matches .ok false
+-- With nothing plugged in, `* $$ext` allows no further members.
+#guard check "a = {? a: int, * $$ext}" (.map [("b", 1)]) matches .ok false
+-- Plugging the socket later fills it in.
+#guard check "a = {? a: int, * $$ext}  $$ext //= (b: uint)" (.map [("b", 1)]) matches .ok true
 
 -- An undefined socket is not an unknown-name problem either.
-#xfail problems "a = [b]  b = $s" == []
+#guard problems "a = [b]  b = $s" == []
 
 /-! ## Generics (§3.10)
 

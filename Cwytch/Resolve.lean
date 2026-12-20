@@ -517,8 +517,8 @@ partial def ref (n : Name) (args : List Type1) : M Ty := do
   if let some t := primitive n.str <|> prelude n.str then
     unless args.isEmpty do err n.pos s!"{n.str} is not generic"
     return t
-  if n.str.startsWith "$" then
-    err n.pos s!"unknown socket {n.str}: nothing is defined for it with = or /="
+  -- A socket with nothing plugged in is an empty choice (RFC 8610 §3.9).
+  if n.str.startsWith "$" then return .nothing n.str
   err n.pos s!"unknown rule {n.str}"
 
 partial def ty2 : Type2 → M Ty
@@ -648,6 +648,10 @@ partial def entry : Entry → M Group
             | .inr g => pure g
             | .inl _ => err n.pos s!"{n.str} is a type, but a group is expected here"
         return if o.isSome then .rep (occ o) g else g
+      -- A group socket with nothing plugged in is an empty group choice
+      -- (RFC 8610 §3.9): an entry that matches nothing, in an array or a map.
+      if n.str.startsWith "$$" && !(← isRule n.str) then
+        return .kv (occ o) (.nothing n.str) (.nothing n.str) false
     return .entry (occ o) none (← ty0 t)
   | .member o (some (.bare n)) t => return .entry (occ o) (some n.str) (← ty0 t)
   | .member o (some (.value v pos)) t => return .kv (occ o) (← valueTy pos v) (← ty0 t) true
