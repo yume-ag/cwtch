@@ -1,3 +1,5 @@
+import Cwytch.Regex
+
 /-!
 # The core CDDL fragment
 
@@ -100,6 +102,9 @@ inductive Ty where
   /-- Anything but the literal `t`: what `.ne t` adds to a type, for a text,
   byte string or boolean literal. -/
   | notLit (t : Ty)
+  /-- Text matching a regular expression, as `.regexp` adds to a type (RFC 8610
+  §3.8.3). `pattern` is the expression as written, for messages. -/
+  | regexp (pattern : String) (r : Regex)
   /-- `t .bits ctl`: a uint or byte string whose set bits are all numbered by
   `ctl` (RFC 8610 §3.8.2). -/
   | bits (t ctl : Ty)

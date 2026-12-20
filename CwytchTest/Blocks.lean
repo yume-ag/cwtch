@@ -76,10 +76,10 @@ cddl OneLine where a = tstr
 cddl Unclosed where
   a = [uint, tstr
 
-/-- error: not supported yet: the control operator .regexp -/
+/-- error: not supported yet: .regexp with \p{…} (Unicode categories) -/
 #guard_msgs in
 cddl Embedded where
-  a = tstr .regexp "a+"
+  a = tstr .regexp "\\p{L}"
 
 /-- error: unknown socket $missing: nothing is defined for it with = or /= -/
 #guard_msgs in

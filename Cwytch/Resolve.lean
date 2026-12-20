@@ -420,6 +420,18 @@ partial def ty1 : Type1 → M Ty
     -- RFC 8610 §3.8.5: both have the semantics of an intersection.
     | "and" | "within" => return .and (← ty2 t) (← ty2 arg)
     | "bits" => return .bits (← ty2 t) (← ty2 arg)
+    -- RFC 8610 §3.8.3, with the expression as a text literal.
+    | "regexp" =>
+      let base ← ty2 t
+      match arg with
+      | .value (.text p _) pos =>
+        match Regex.parse p with
+        | .ok r => return .and base (.regexp p r)
+        | .error e =>
+          if e.endsWith " is not supported yet" then
+            unsupported pos s!".regexp with {(e.dropEnd " is not supported yet".length).toString}"
+          else err pos s!"this is not a regular expression .regexp accepts: {e}"
+      | _ => err op.pos ".regexp needs a text string, the regular expression"
     -- RFC 8610 §3.8.6, with a controller that is a single integer.
     | "lt" | "le" | "gt" | "ge" =>
       let cmp : CmpOp := match op.str with

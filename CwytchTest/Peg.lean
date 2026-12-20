@@ -229,3 +229,19 @@ def tcp : String :=
 #guard check tcp (.bytes [0, 0, 1]) matches .ok false
 
 end PegTest
+
+namespace PegTest
+
+/-! ## `.regexp` (§3.8.3) -/
+
+-- RFC 8610's example.
+def nai : String := "nai = tstr .regexp \"[A-Za-z0-9]+@[A-Za-z0-9]+(\\\\.[A-Za-z0-9]+)+\""
+#guard check nai "foo@example.org" matches .ok true
+#guard check nai "foo@example" matches .ok false
+-- The whole string must match; `^` and `$` are ordinary characters.
+#guard check "a = tstr .regexp \"ab\"" "xaby" matches .ok false
+#guard check "a = tstr .regexp \"\\\\d{3}-\\\\d{4}\"" "555-0100" matches .ok true
+#guard check "a = tstr .regexp \"\\\\w+\"" "a_b" matches .ok false
+#guard check "a = tstr .regexp \"a+\"" (.bytes [0x61]) matches .ok false
+
+end PegTest

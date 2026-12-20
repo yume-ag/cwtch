@@ -51,7 +51,7 @@ decreasing_by omega
 def Ty.isPrim : Ty → Bool
   | .any | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
   | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
-  | .cmp _ _ | .notLit _ => true
+  | .cmp _ _ | .notLit _ | .regexp _ _ => true
   | _ => false
 
 /-- Whether `v` is the literal `t` (a text, byte string or boolean literal). -/
@@ -85,6 +85,7 @@ def primMatch : Ty → CBOR → Bool
     | some i => op.eval i n
     | none => false
   | .notLit t, v => !litMatch t v
+  | .regexp _ r, .text s => r.matches s
   | _, _ => false
 
 /-- The numbers of the bits set in `n`, from bit `k` on, low to high. `fuel`

@@ -106,6 +106,7 @@ partial def Ty.describe : Ty → String
       | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge" | .eq => "eq" | .ne => "ne"
     s!"(int .{o} {n})"
   | .notLit t => s!"(any .ne {t.describe})"
+  | .regexp p _ => s!"(tstr .regexp {p.quote})"
   | .bits t c => s!"{t.describe} .bits {c.describe}"
 
 partial def Group.describe : Group → String

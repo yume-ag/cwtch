@@ -20,7 +20,7 @@ cddl dup where
   x = uint
   x = tstr
 
-/-- error: not supported yet: the control operator .regexp -/
+/-- error: .regexp needs a text string, the regular expression -/
 #guard_msgs in
 cddl ctl where
   x = tstr .regexp 3

@@ -130,7 +130,7 @@ b = 1
   ["1:22: error: a is defined as a type at line 1, but extended here as a group"]
 #guard problems "a = b<uint>  b = uint" == ["1:5: error: b is not generic, but is given 1 argument(s)"]
 #guard problems "a = 1 .. b  b = tstr" == ["1:10: error: b is not defined as an integer, so it can't bound a range"]
-#guard problems "a = uint .regexp \"x\"" == ["1:11: not supported yet: the control operator .regexp"]
+#guard problems "a = tstr .regexp \"\\\\p{L}\"" == ["1:18: not supported yet: .regexp with \\p{…} (Unicode categories)"]
 #guard problems "a = [* (uint, tstr)]" == []
 #guard problems "a = h'abc'" == ["1:5: error: a hex byte string needs an even number of hex digits"]
 
@@ -207,3 +207,4 @@ def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map
 
 #guard problems "a = w<pair>  w<g> = g  pair = (uint, uint)" ==
   ["1:21: error: g is bound to a group, so it can't be used as a type"]
+#guard problems "a = tstr .regexp \"a{\"" == ["1:18: error: this is not a regular expression .regexp accepts: expected a number in {…}"]

@@ -91,13 +91,13 @@ it checks against doesn't use it:
 
 ```
 $ $CWYTCH check sensor.cddl
-sensor.cddl:15:22: not supported yet: the control operator .regexp
+sensor.cddl:16:29: not supported yet: .regexp with \p{…} (Unicode categories)
 4 rules: 0 error(s), 1 not supported yet
 $ $CWYTCH rules sensor.cddl
 report        type   ok
 reading       type   ok
 quality       type   ok
-station-name  type   not supported yet: the control operator .regexp
+station-name  type   not supported yet: .regexp with \p{…} (Unicode categories)
 ```
 
 `format` prints a spec in a standard layout:

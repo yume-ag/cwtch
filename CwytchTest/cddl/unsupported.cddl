@@ -1,5 +1,5 @@
 ; Uses things the core can't express yet.
 top = [embedded, inner]
-embedded = tstr .regexp "a+"
+embedded = tstr .regexp "\\p{L}+"
 inner = uint
 weight = float32
