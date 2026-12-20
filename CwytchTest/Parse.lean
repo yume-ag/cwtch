@@ -77,7 +77,8 @@ b = 1
 -- Exclusive ranges.
 #guard check "a = 0 ... 10" 9 matches .ok true
 #guard check "a = 0 ... 10" 10 matches .ok false
--- `.default` doesn't change what matches.
+-- `.default` permits nondefault values; its implied `.ne` rejects the default
+-- itself, as covered in Rfc8610Compare.
 #guard check "a = uint .default 3" 4 matches .ok true
 -- Byte strings in all three spellings.
 #guard check "a = h'6869'" (.bytes [0x68, 0x69]) matches .ok true
@@ -123,7 +124,8 @@ b = 1
 #guard check "a = bytes .cborseq [* uint]" (.bytes []) matches .ok true
 
 #guard problems "a = b" == ["1:5: error: unknown rule b"]
-#guard problems "a = [b]  b = $s" == ["1:14: error: unknown socket $s: nothing is defined for it with = or /="]
+-- An undefined socket is an empty choice, not an unknown-name error (§3.9).
+#guard problems "a = [b]  b = $s" == []
 #guard problems "a = tstr / b  b = (uint, tstr)" ==
   ["1:12: error: b is a group, but a type is expected here; wrap it as [b] or {b}"]
 #guard problems "a = uint  a /= tstr  a //= (x)" ==

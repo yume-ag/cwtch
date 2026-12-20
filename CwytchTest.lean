@@ -8,3 +8,10 @@ import CwytchTest.File
 import CwytchTest.Parse
 import CwytchTest.Peg
 import CwytchTest.Rfc8610Core
+import CwytchTest.Rfc8610Gaps
+import CwytchTest.Rfc8610Compare
+import CwytchTest.Rfc8610Controls
+import CwytchTest.Rfc8610Matching
+import CwytchTest.Rfc8610Prelude
+import CwytchTest.Rfc8610Representation
+import CwytchTest.Rfc8610Syntax

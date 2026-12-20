@@ -81,9 +81,4 @@ cddl Unclosed where
 cddl Embedded where
   a = tstr .regexp "\\p{L}"
 
-/-- error: unknown socket $missing: nothing is defined for it with = or /= -/
-#guard_msgs in
-cddl NoSocket where
-  a = [$missing]
-
 end BlocksTest

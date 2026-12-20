@@ -254,9 +254,9 @@ def half (bits : Nat) : CBOR := .float .half bits
 def single (bits : Nat) : CBOR := .float .single bits
 def double (bits : Nat) : CBOR := .float .double bits
 
--- The prelude's float types are encoding widths.
+-- Float precision constrains the value set, not the encoded width (§2.2.3).
 #guard check "a = float16" (half 0x3e00) matches .ok true
-#guard check "a = float16" (single 0x3fc00000) matches .ok false
+#guard check "a = float16" (single 0x3fc00000) matches .ok true
 #guard check "a = float" (double 0x3ff8000000000000) matches .ok true
 #guard check "a = number" 3 matches .ok true
 #guard check "a = number" "3" matches .ok false
