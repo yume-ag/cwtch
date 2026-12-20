@@ -56,7 +56,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `CwytchTest/Parse.lean` | Parsing, formatting, diagnostics and decoding |
 | `CwytchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
 | `CwytchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
-| `CwytchTest/Rfc/` | Conformance with RFC 8610 (as updated by RFC 9682), one module per area; known gaps are `#xfail` |
+| `CwytchTest/Rfc/` | Conformance with RFC 8610 (as updated by RFC 9682), one module per area; a known gap would be marked `#xfail` (none at present) |
 | `CwytchTest/Explain.lean` | Annotations and explanations for each kind of failure |
 | `CwytchTest/Examples.lean` | The verdicts on the files in `example/` |
 | `example/` | Example CDDL specs and CBOR files for trying the `cwytch` command |
@@ -86,6 +86,9 @@ See `docs/adr/` for the reasoning behind the larger decisions.
   Generic rules stay generic in the AST (`Ty.param`), and arguments are
   substituted when a reference is unfolded. Parameters can bound ranges, and
   arguments can be groups (the rule is then instantiated by the resolver).
+* Lexical rules: the ABNF of RFC 8610 Appendix B as RFC 9682 updates it,
+  strictly: no tabs, no bare CRs, and a final comment needs its newline
+  (ADR 0008).
 * Names are checked when the file compiles: an unknown name, a group used as a
   type, a duplicate rule and the wrong number of generic arguments are errors
   at that name.
@@ -230,8 +233,6 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 
 ## Not yet
 
-* The gaps the conformance tests in `CwytchTest/Rfc/` mark as `#xfail`, each
-  labelled with the task that fixes it: the stricter lexical rules.
 * `~` and `&` on rules from other `cddl` blocks or modules, and group
   arguments to them.
 * Proofs by `decide +kernel` over schemas that reach `.cbor`: the kernel

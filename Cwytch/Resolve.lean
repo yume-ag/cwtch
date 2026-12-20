@@ -264,6 +264,17 @@ where
     | [_] => none
     | hi :: lo :: ds => return (hi * 16 + lo).toUInt8 :: (← pairs ds)
 
+/-- The text of a prefixed byte string without its comments, which, like
+whitespace, it can hold (RFC 8610 §3.1, RFC 9682). -/
+def dropComments (s : String) : String :=
+  String.ofList (go s.toList false)
+where
+  go : List Char → Bool → List Char
+    | '\n' :: cs, _ => '\n' :: go cs false
+    | ';' :: cs, _ => go cs true
+    | c :: cs, inComment => if inComment then go cs true else c :: go cs false
+    | [], _ => []
+
 /-- Base64, in either the standard or the URL-safe alphabet, ignoring
 whitespace and padding. -/
 def decodeBase64 (s : String) : Option (List UInt8) := do
@@ -291,12 +302,26 @@ where
     | _ => []
 
 /-- The bytes of `'text'`: its UTF-8, with `\'` and `\\` unescaped. -/
-def decodeQuoted (s : String) : List UInt8 :=
-  let rec go : List Char → List Char
-    | '\\' :: c :: cs => c :: go cs
+partial def decodeQuoted (s : String) : List UInt8 :=
+  (String.ofList (go s.toList)).toUTF8.toList
+where
+  hex4 (cs : List Char) : Nat :=
+    (cs.take 4).foldl (fun n c => n * 16 + (if c.isDigit then c.toNat - '0'.toNat else (c.toNat ||| 0x20) - 'a'.toNat + 10)) 0
+  go : List Char → List Char
+    | '\\' :: 'u' :: cs =>
+      let u := hex4 cs
+      match cs.drop 4 with
+      | '\\' :: 'u' :: ls =>
+        if 0xD800 ≤ u && u < 0xDC00 then
+          Char.ofNat (0x10000 + (u - 0xD800) * 0x400 + (hex4 ls - 0xDC00)) :: go (ls.drop 4)
+        else Char.ofNat u :: go (cs.drop 4)
+      | _ => Char.ofNat u :: go (cs.drop 4)
+    | '\\' :: c :: cs =>
+      let e := match c with
+        | 'b' => '\x08' | 'f' => '\x0c' | 'n' => '\n' | 'r' => '\r' | 't' => '\t' | c => c
+      e :: go cs
     | c :: cs => c :: go cs
     | [] => []
-  (String.ofList (go s.toList)).toUTF8.toList
 
 /-! ## Lowering -/
 
@@ -440,10 +465,10 @@ def valueTy (pos : Pos) : Value → M Ty
   | .text s _ => pure (.textLit s)
   | .float src => return .floatLit (← floatLit pos src)
   | .bytes .utf8 src => pure (.bytesLit (decodeQuoted src))
-  | .bytes .hex src => match decodeHex src with
+  | .bytes .hex src => match decodeHex (dropComments src) with
     | some b => pure (.bytesLit b)
     | none => err pos "a hex byte string needs an even number of hex digits"
-  | .bytes .base64 src => match decodeBase64 src with
+  | .bytes .base64 src => match decodeBase64 (dropComments src) with
     | some b => pure (.bytesLit b)
     | none => err pos "this is not valid base64"
 

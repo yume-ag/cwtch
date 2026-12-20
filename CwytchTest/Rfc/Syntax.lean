@@ -19,21 +19,19 @@ spaces, LF, CRLF and `;`-comments, and a comment ends only at an LF or CRLF
 (`COMMENT = ";" *PCHAR CRLF`). -/
 
 -- An empty file has no rule (RFC 8610, App B `cddl`).
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail parses "" == false
+#guard parses "" == false
 -- A file holding only a comment has no rule either.
-#xfail parses "; just a comment\n" == false
+#guard parses "; just a comment\n" == false
 -- `COMMENT = ";" *PCHAR CRLF`: a `;` with no LF/CRLF after it is no comment.
-#xfail parses "a = 1; no newline" == false
+#guard parses "a = 1; no newline" == false
 -- An LF-terminated comment after a rule is fine.
 #guard parses "a = 1\n; c\n" == true
 -- So is a CRLF-terminated one (`CRLF = %x0A / %x0D.0A`).
 #guard parses "a = 1\r\n; c\r\n" == true
 -- `WS = SP / NL` has no TAB; a tab between tokens is not valid `S`.
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail parses "a\t=\t1" == false
+#guard parses "a\t=\t1" == false
 -- A bare CR is only valid as the first half of `CRLF`, never on its own.
-#xfail parses "a = 1\rb = 2" == false
+#guard parses "a = 1\rb = 2" == false
 
 /-! ## Names
 
@@ -75,8 +73,7 @@ case insensitive, and so are the `e`/`p` exponent markers (§3.1). -/
 
 -- Decimal recursion of the ABNF for `uint` puts a lone `0` last, so `01` is
 -- not a number: a decimal uint starts with a nonzero digit, or is `0`.
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail parses "a = 01" == false
+#guard parses "a = 01" == false
 
 -- Exact integer values, in each radix and negative.
 #guard check "a = 0x1F" (.uint 31) matches .ok true
@@ -85,9 +82,8 @@ case insensitive, and so are the `e`/`p` exponent markers (§3.1). -/
 -- Hex digits may be either case.
 #guard check "a = 0xab" (.uint 171) matches .ok true
 -- …as are the `0x` and `0b` prefixes themselves (ABNF quoted strings).
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail parses "a = 0X1F" == true
-#xfail parses "a = 0B10" == true
+#guard parses "a = 0X1F" == true
+#guard parses "a = 0B10" == true
 
 -- `fraction = 1*DIGIT` and `exponent = ["+"/"-"] 1*DIGIT`: no bare `.`, no
 -- bare `e`, no leading-dot fraction, and `0o…` is EDN octal, not CDDL.
@@ -96,8 +92,7 @@ case insensitive, and so are the `e`/`p` exponent markers (§3.1). -/
 
 -- A hexfloat needs `p` followed by an exponent; `0x1.8p` has no exponent
 -- digits (`hexfloat = ["-"] "0x" 1*HEXDIG ["." 1*HEXDIG] "p" exponent`).
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail parses "a = 0x1.8p" == false
+#guard parses "a = 0x1.8p" == false
 
 -- Valid exponent signs and case variants parse (float semantics are checked
 -- in `Values`); here only the spelling is recognised.
@@ -119,9 +114,8 @@ excludes the C0 controls and DEL from the unescaped characters. -/
 #guard parses "a = \"\\q\"" == false
 
 -- A raw C0 control (TAB) and a raw DEL are not allowed unescaped.
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail parses "a = \"\t\"" == false
-#xfail parses ("a = \"" ++ String.ofList [Char.ofNat 0x7F] ++ "\"") == false
+#guard parses "a = \"\t\"" == false
+#guard parses ("a = \"" ++ String.ofList [Char.ofNat 0x7F] ++ "\"") == false
 
 -- Processing does not involve normalization: the composed form built by
 -- `\u00E9` is not the decomposed `e` + U+0301.
@@ -143,25 +137,23 @@ literally. -/
 #guard check "a = b64'-_8A'" (.bytes [0xfb, 0xff, 0x00]) matches .ok true
 
 -- The `h`/`b64` prefix is case insensitive, as ABNF quoted strings are.
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail check "a = H'68'" (.bytes [0x68]) matches .ok true
-#xfail check "a = B64'aGk='" (.bytes [0x68, 0x69]) matches .ok true
+#guard check "a = H'68'" (.bytes [0x68]) matches .ok true
+#guard check "a = B64'aGk='" (.bytes [0x68, 0x69]) matches .ok true
 
 -- Whitespace *and* a `;`-comment are ignored inside a prefixed string (§3.1).
-#xfail check "a = h'68 ; hi\n69'" (.bytes [0x68, 0x69]) matches .ok true
+#guard check "a = h'68 ; hi\n69'" (.bytes [0x68, 0x69]) matches .ok true
 
 -- Unprefixed strings use JSON escapes: `\n` and `\uXXXX` decode to their
 -- bytes, not to the bare characters after the backslash.
-#xfail check "a = '\\n'" (.bytes [0x0a]) matches .ok true
-#xfail check "a = '\\u0041'" (.bytes [0x41]) matches .ok true
+#guard check "a = '\\n'" (.bytes [0x0a]) matches .ok true
+#guard check "a = '\\u0041'" (.bytes [0x41]) matches .ok true
 
 -- `\'` is allowed, and space and `;` stay literal (no comment is started
 -- inside a byte string).
 #guard check "a = 'it\\'s; ok'" (.bytes "it's; ok".toUTF8.toList) matches .ok true
 
 -- `BCHAR` includes `CRLF`, so a literal newline is part of the bytes.
--- Known gap: Lexical conformance (Appendix B, RFC 9682)
-#xfail check "a = 'a\nb'" (.bytes [0x61, 0x0a, 0x62]) matches .ok true
+#guard check "a = 'a\nb'" (.bytes [0x61, 0x0a, 0x62]) matches .ok true
 
 -- Byte strings in all three spellings.
 #guard check "a = h'6869'" (.bytes [0x68, 0x69]) matches .ok true
@@ -200,5 +192,30 @@ carries at most one control, so chained controls need parentheses). -/
 #guard parses "a = <<1>>" == false
 #guard parses "a = \"x\" \"y\"" == false
 #guard parses "a = [/c/ 1]" == false
+
+end Rfc.Syntax
+
+namespace Rfc.Syntax
+
+/-! ## What the lexical errors say -/
+
+def parseError (s : String) : String :=
+  match Parse.parseFile s with
+  | .ok _ => "parses"
+  | .error e => s!"{e.pos.line}:{e.pos.col}: {e.msg}"
+
+#guard parseError "a\t= 1" == "1:2: a tab isn't whitespace in CDDL (RFC 8610, Appendix B); use spaces"
+#guard parseError "a = 1\rb = 2" == "1:6: a carriage return must be followed by a line feed (RFC 8610, Appendix B)"
+#guard parseError "a = 1 ; end" == "1:7: a comment must end with a newline (RFC 8610, Appendix B)"
+#guard parseError "a = 007" == "1:5: a number can't start with 0, unless it is 0 (RFC 8610, Appendix B)"
+#guard parseError "" == "1:1: a CDDL file needs at least one rule (RFC 8610, Appendix B)"
+-- CRLF line ends are fine, in comments too.
+#guard parses "; first\r\na = 1 ; one\r\nb = 2\r\n"
+-- `0` and `0.5` are numbers; a hex float with an exponent is fine.
+#guard parses "a = 0  b = 0.5  c = 0x1.8p1  d = -0"
+-- JSON escapes in an unprefixed byte string, and a surrogate pair.
+#guard check "a = '\\ud83d\\ude00'" (.bytes [0xf0, 0x9f, 0x98, 0x80]) matches .ok true
+-- A comment in a base64 byte string.
+#guard check "a = b64'aG ; the h\nk='" (.bytes [0x68, 0x69]) matches .ok true
 
 end Rfc.Syntax

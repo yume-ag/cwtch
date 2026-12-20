@@ -36,7 +36,7 @@ def problems (s : String) : List String :=
 
 /-! Comments stay with rules and entries; a group holding a comment is
 broken over lines. -/
-#guard fmt "; about a\na = { x: uint, ; the x\n y: tstr }  ; after\nb = 1\n; the end" ==
+#guard fmt "; about a\na = { x: uint, ; the x\n y: tstr }  ; after\nb = 1\n; the end\n" ==
 "; about a
 a = {
   x: uint, ; the x

@@ -140,19 +140,39 @@ def isHexDigit (c : UInt8) : Bool :=
 /-- `EALPHA` in RFC 8610. -/
 def isEAlpha (c : UInt8) : Bool := isAlpha c || c == b '@' || c == b '_' || c == b '$'
 
+/-- Whether the next character is a control character: C0 (below 0x20), DEL
+or C1 (U+0080 to U+009F), which `PCHAR`, `SCHAR` and `BCHAR` leave out
+(RFC 9682 §2.2). -/
+def isControl : P Bool := do
+  match ← peek? with
+  | some c => return c < 0x20 || c == 0x7F || (c == 0xC2 && (← peekAt 1).any (fun d => 0x80 ≤ d && d ≤ 0x9F))
+  | none => return false
+
 /-- Skip whitespace and comments, keeping the comments. -/
 partial def skipWs : P Unit := do
   match ← peek? with
   | some c =>
-    if c == b ' ' || c == b '\t' || c == b '\n' || c == b '\r' then
+    if c == b ' ' || c == b '\n' then
       bump; skipWs
+    else if c == b '\r' then
+      unless (← peekAt 1) == some (b '\n') do
+        fail "a carriage return must be followed by a line feed (RFC 8610, Appendix B)"
+      bump 2; skipWs
+    else if c == b '\t' then
+      fail "a tab isn't whitespace in CDDL (RFC 8610, Appendix B); use spaces"
     else if c == b ';' then
       let start := (← get).pos
       bump
+      -- `COMMENT = ";" *PCHAR CRLF`
       let rec toEol : P Unit := do
         match ← peek? with
-        | some c => if c == b '\n' then pure () else bump; toEol
-        | none => pure ()
+        | some c =>
+          if c == b '\n' then pure ()
+          else if c == b '\r' && (← peekAt 1) == some (b '\n') then pure ()
+          else
+            if ← isControl then fail "a comment can't hold a control character (RFC 8610, Appendix B)"
+            bump; toEol
+        | none => failAt start "a comment must end with a newline (RFC 8610, Appendix B)"
       toEol
       let text ← slice (start + 1) (← get).pos
       let text := if text.endsWith "\r" then text.dropEnd 1 |>.toString else text
@@ -250,17 +270,22 @@ partial def digitsWhile (f : UInt8 → Bool) (base : Nat) (acc : Nat := 0) (any 
 /-- `uint` in RFC 8610: decimal, `0x` hex or `0b` binary. The flag says
 whether it was hex. -/
 def uintRaw : P (Nat × Bool) := do
-  if (← lookingAt "0x") then
+  -- The prefixes are case-insensitive, as ABNF quoted strings are.
+  let pfx (c : Char) : P Bool := return (← isChar '0') && (← peekAt 1).any (fun d => d == b c || d == b c.toUpper)
+  if ← pfx 'x' then
     bump 2
     let (n, any) ← digitsWhile isHexDigit 16
     unless any do fail "expected hex digits"
     return (n, true)
-  else if (← lookingAt "0b") && (← peekAt 2).any fun c => c == b '0' || c == b '1' then
+  else if (← pfx 'b') && (← peekAt 2).any fun c => c == b '0' || c == b '1' then
     bump 2
     return ((← digitsWhile (fun c => c == b '0' || c == b '1') 2).1, false)
   else
+    let start := (← get).pos
     let (n, any) ← digitsWhile isDigit 10
     unless any do fail "expected a number"
+    if (← get).pos > start + 1 && (← slice start (start + 1)) == "0" then
+      failAt start "a number can't start with 0, unless it is 0 (RFC 8610, Appendix B)"
     return (n, false)
 
 /-- A number literal: an integer or a float. -/
@@ -273,12 +298,16 @@ def number : P Value := do
   let mut float := false
   if hex then
     -- A hex float: `0x1.8p3`.
+    let mut frac := false
     if (← isChar '.') && (← peekAt 1).any isHexDigit then
-      bump; discard <| digitsWhile isHexDigit 16; float := true
+      bump; discard <| digitsWhile isHexDigit 16; frac := true
     if (← isChar 'p') || (← isChar 'P') then
       bump
       if (← isChar '+') || (← isChar '-') then bump
-      discard <| digitsWhile isDigit 10; float := true
+      let (_, any) ← digitsWhile isDigit 10
+      unless any do fail "expected the digits of the exponent"
+      float := true
+    else if frac then fail "a hex float needs an exponent: p and a power of two"
   else
     if (← isChar '.') && (← digitAt 1) then
       bump; discard <| digitsWhile isDigit 10; float := true
@@ -291,6 +320,16 @@ def number : P Value := do
   return .int (if neg then -(n : Int) else n) src
 
 /-! ## Text and byte strings -/
+
+/-- Whether the input continues with `s`, ignoring the case of ASCII letters. -/
+def lookingAtCI (s : String) : P Bool := do
+  let mut k := 0
+  for c in s.toList do
+    match ← peekAt k with
+    | some d => unless d == b c.toLower || d == b c.toUpper do return false
+    | none => return false
+    k := k + 1
+  return true
 
 def pushChar (out : ByteArray) (c : Char) : ByteArray := out ++ c.toString.toUTF8
 
@@ -318,6 +357,10 @@ partial def quoted (quote : Char) (multiline : Bool) : P (ByteArray × String) :
     | some c =>
       if c == b quote then return out
       else if c == b '\n' && !multiline then failAt open_ "this string is not closed on its line"
+      else if c == b '\n' then bump; loop (out.push c)
+      else if c == b '\r' && multiline && (← peekAt 1) == some (b '\n') then bump 2; loop ((out.push c).push (b '\n'))
+      else if ← isControl then
+        fail "a control character must be escaped in a string, as \\t or \\u0009 (RFC 8610, Appendix B)"
       else if c == b '\\' then
         bump
         match ← peek? with
@@ -355,17 +398,17 @@ def text : P Value := do
 def bytesLit : P Value := do
   let enc ←
     if ← isChar '\'' then pure BytesEnc.utf8
-    else if ← lookingAt "h'" then bump; pure BytesEnc.hex
-    else if ← lookingAt "b64'" then bump 3; pure BytesEnc.base64
+    else if ← lookingAtCI "h'" then bump; pure BytesEnc.hex
+    else if ← lookingAtCI "b64'" then bump 3; pure BytesEnc.base64
     else fail "expected a byte string"
-  let (_, src) ← quoted '\'' (enc != .utf8)
+  let (_, src) ← quoted '\'' true
   return .bytes enc src
 
 def isValueStart : P Bool := do
   match ← peek? with
   | some c =>
     return isDigit c || c == b '-' || c == b '"' || c == b '\'' ||
-      (← lookingAt "h'") || (← lookingAt "b64'")
+      (← lookingAtCI "h'") || (← lookingAtCI "b64'")
   | none => return false
 
 def value : P Value := do
@@ -634,6 +677,7 @@ def file : P File := do
   let mut rules := #[]
   while !(← isEof) do
     rules := rules.push (← rule)
+  if rules.isEmpty then fail "a CDDL file needs at least one rule (RFC 8610, Appendix B)"
   return { rules := rules.toList, trailing := ← takeComments }
 
 /-- Run a parser on the whole of `contents`. -/
