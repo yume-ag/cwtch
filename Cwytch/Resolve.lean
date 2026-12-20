@@ -1,6 +1,7 @@
 import Std.Data.HashMap
 import Cwytch.Ast
 import Cwytch.Surface
+import Cwytch.Format
 
 /-!
 # From CDDL as written to the core
@@ -91,6 +92,12 @@ structure Resolved where
 
 /-! ## Gathering definitions -/
 
+/-- A definition as text, to tell whether two are the same expression: `none`
+if it holds comments (which are then taken to differ). -/
+def bodyText (params : List String) : Surface.Body → Option String
+  | .type t => (s!"{params}=" ++ ·) <$> Format.flatT0 t
+  | .group e => (s!"{params}=(" ++ ·) <$> Format.flatEntry e
+
 def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info × Array Diag :=
   Id.run do
   let mut order : Array String := #[]
@@ -112,7 +119,18 @@ def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info
           hasBase := r.assign == .eq }
     | some i =>
       if r.assign == .eq && i.hasBase then
-        diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined twice (first at {i.pos.atLine})" }
+        -- RFC 8610 Appendix C: "it is an error if the name was already defined
+        -- with a different expression". The same expression again is fine.
+        let same := match i.bodies.head?, bodyText params r.body with
+          | some b, some t => bodyText i.params b == some t
+          | _, _ => false
+        unless same do
+          diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined twice (first at {i.pos.atLine})" }
+        continue
+      if r.assign == .eq then
+        -- After `/=` or `//=`, the name is already defined: the extension made
+        -- the first entry of its choice (RFC 8610 Appendix C).
+        diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined with = here, but already extended at {i.pos.atLine}; the definition with = must come first" }
         continue
       if r.assign != .eq && !r.params.isEmpty then
         let op := if r.assign == .typeAlt then "/=" else "//="
@@ -644,7 +662,8 @@ partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
     | .ref m as => do values (← ruleGroup m pos (as.map .inl) false)
     | .rep _ g => values g
   match ← values g with
-  | [] => err pos "& of a group with no entries"
+  -- No entries: an empty choice, which matches nothing (RFC 8610 §2.2.2.2).
+  | [] => return .nothing "&()"
   | ts => return altAll ts
 
 partial def entry : Entry → M Group

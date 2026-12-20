@@ -34,12 +34,15 @@ layer of the value. -/
 
 /-! ## Extension choices keep source order (App C)
 
-"that choice is populated in the order the rules are given". `g //= (uint)`
-before the `=` makes `(uint)` the first alternative, whose PEG lock-in leaves
-`"x"` unconsumed. -/
+"that choice is populated in the order the rules are given": the definition
+with `=` first, then each extension. An extension before the `=` "makes the
+right-hand side the first entry in the choice being created", so the name is
+already defined, and a later `=` with a different expression is an error.
+Cwytch reads it that way (a choice for the RFC's wording, rather than
+taking the `=` as the first alternative). -/
 
--- Known gap: Rule definitions: identical redefinition, `&()`, `=` after `/=`
-#xfail check "a = [g]  g //= (uint)  g = (uint, tstr)" (.array [1, "x"]) matches .ok false
+#guard problems "a = [g]  g //= (uint)  g = (uint, tstr)" ==
+  ["1:24: error: g is defined with = here, but already extended at line 1; the definition with = must come first"]
 #guard check "a = [g]  g = (uint, tstr)  g //= (uint)" (.array [1, "x"]) matches .ok true
 
 /-! `/=` and `//=` introduce a name that never had a `=`. -/
@@ -48,8 +51,11 @@ before the `=` makes `(uint)` the first alternative, whose PEG lock-in leaves
 
 /-! Redefinition with `=` is only an error for a *different* expression. -/
 
--- Known gap: Rule definitions: identical redefinition, `&()`, `=` after `/=`
-#xfail problems "a = uint  a = uint" == []
+#guard problems "a = uint  a = uint" == []
+#guard problems "a = [* uint]  a = [ * uint ]" == []
+#guard problems "g<t> = [t]  g<t> = [t]" == []
+-- The same text with other parameter names is another definition.
+#guard problems "g<t> = [t]  g<u> = [u]" == ["1:13: error: g is defined twice (first at line 1)"]
 #guard problems "a = uint  a = tstr" == ["1:11: error: a is defined twice (first at line 1)"]
 
 /-! ## Undefined sockets are empty choices (§3.9)

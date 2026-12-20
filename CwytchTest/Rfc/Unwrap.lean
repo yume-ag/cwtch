@@ -75,8 +75,8 @@ namespace Rfc.Unwrap
 /-! `&()` is an empty enumeration (§2.2.2.2), not an error; `()` is the empty
 sequence (which matches the empty array). -/
 
--- Known gap: Rule definitions: identical redefinition, `&()`, `=` after `/=`
-#xfail check "a = &()" 1 matches .ok false
+#guard check "a = &()" 1 matches .ok false
+#guard check "a = uint / &()" 1 matches .ok true
 #guard check "a = [()]" (.array []) matches .ok true
 
 end Rfc.Unwrap
