@@ -34,6 +34,8 @@ def inner : Path := toA ++ [.tagged 24, .embedded false]
 #guard (modifyAt (dropItems 0 2) nested inner).map CBOR.toDiag == some "[1, {\"a\": 24(h'81f5')}]"
 #guard (modifyAt (insertItems 3 [.null]) nested inner).map CBOR.toDiag == some "[1, {\"a\": 24(h'840102f5f6')}]"
 #guard (modifyAt (dropItems 2 2) nested inner).isNone
+-- What the bytes would hold has no encoding: no change.
+#guard (modifyAt (fun _ => some (.uint (2 ^ 64))) nested (inner ++ [.item 0])).isNone
 #guard (modifyAt untag nested toA).map CBOR.toDiag == some "[1, {\"a\": h'830102f5'}]"
 #guard (modifyAt (dropMember 0) nested [.item 1]).map CBOR.toDiag == some "[1, {}]"
 #guard (modifyAt (addMember "a" .null) nested [.item 1]).map CBOR.toDiag ==

@@ -80,8 +80,10 @@ def modifyAt (f : CBOR → Option CBOR) : CBOR → Path → Option CBOR
     let (k, w) ← kvs[i]?
     return .map (kvs.set i (k, ← modifyAt f w p))
   | .tag n w, .tagged _ :: p => .tag n <$> modifyAt f w p
+  -- What the bytes hold must be writable too, or the bytes would hold something else.
   | .bytes b, .embedded seq :: p => do
-    embed seq <$> modifyAt f (← embeddedValue seq b) p
+    let w ← modifyAt f (← embeddedValue seq b) p
+    if writable w then some (embed seq w) else none
   | _, _ => none
 
 /-! Edits on a container, for `modifyAt`. -/
@@ -419,8 +421,9 @@ def deref : Nat → Ty → Ty
 /-- The mutations of `root` at the site `s`. -/
 def mutations (root : CBOR) (s : Site) : Gen (List Mutation) := do
   let some here := valueAt? root s.path | return []
+  -- Only changes that can be written: not an integer of 2^64, say.
   let edit (kind : String) (f : CBOR → Option CBOR) : List Mutation :=
-    (modifyAt f root s.path).toList.map fun value => { kind, site := s, value }
+    (modifyAt f root s.path).toList.filter writable |>.map fun value => { kind, site := s, value }
   let put (kind : String) (w : CBOR) := edit kind fun _ => some w
   match s.target with
   | .kind _ => return put "kind" (nearKind here) ++ put "kind" (← oneOf (kindPool.filter (kindOf · != kindOf here)))
@@ -579,7 +582,7 @@ structure Counts where
 /-- Near misses of the valid values of `S`, and what happened to the
 mutations tried. -/
 structure NearMisses (S : Schema) (fuel : Nat) where
-  cases : Array { c : Case // checkTy S fuel (.ref S.root []) c.value = some false } := #[]
+  cases : Array { c : Case // checkTy S fuel (.ref S.root []) c.value = some false ∧ writable c.value = true } := #[]
   tally : Tally := {}
   /-- For each aim, what happened to its mutations. -/
   coverage : Std.HashMap Aim Counts := {}
@@ -598,7 +601,12 @@ def NearMisses.missed {S : Schema} {fuel : Nat} (n : NearMisses S fuel) : List (
   n.aims.filter fun (_, c) => 0 < c.tried && c.kept == 0
 
 theorem NearMisses.not_valid {S : Schema} {fuel : Nat} (n : NearMisses S fuel) (i : Fin n.cases.size) :
-    ¬ Valid S n.cases[i].1.value := not_valid_of_refused n.cases[i].2
+    ¬ Valid S n.cases[i].1.value := not_valid_of_refused n.cases[i].2.1
+
+/-- Every near miss, written as CBOR, reads back as itself. -/
+theorem NearMisses.decode {S : Schema} {fuel : Nat} (n : NearMisses S fuel) (i : Fin n.cases.size) :
+    CBOR.decode (CBOR.encodeBytes n.cases[i].1.value) = .ok n.cases[i].1.value :=
+  decode_of_writable n.cases[i].2.2
 
 /-- A run of near misses so far. -/
 structure Run (S : Schema) (fuel : Nat) where
@@ -617,6 +625,8 @@ def Run.count {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) (f : Cou
 def Run.try {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) : Run S fuel × Bool :=
   let bytes := CBOR.encode m.value
   if r.seen.contains bytes then ({ r with out.tally.repeated := r.out.tally.repeated + 1 }, false) else
+  -- Not data: an integer of 2^64, say, from one too many bytes for a `uint .size 8`.
+  if hw : writable m.value = false then (r, false) else
   let r := { r with seen := r.seen.insert bytes, out.tally.tried := r.out.tally.tried + 1 }
   let r := r.count m fun c => { c with tried := c.tried + 1 }
   match h : checkTy S fuel (.ref S.root []) m.value with
@@ -630,7 +640,7 @@ def Run.try {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) : Run S fu
     let r := if rel == .elsewhere then { r with out.tally.elsewhere := r.out.tally.elsewhere + 1 } else r
     let r := r.count m fun c => { c with kept := c.kept + 1 }
     let c : Case := { value := m.value, kind := m.kind, site := m.site, failure, relation := rel }
-    ({ r with out.cases := r.out.cases.push ⟨c, h⟩, out.tally.kept := r.out.tally.kept + 1,
+    ({ r with out.cases := r.out.cases.push ⟨c, h, by simpa using hw⟩, out.tally.kept := r.out.tally.kept + 1,
               byKind := r.byKind.insert m.kind (r.byKind.getD m.kind 0 + 1) }, true)
 
 /-- `count` near misses of `S`, from a seed. They are made from `count`

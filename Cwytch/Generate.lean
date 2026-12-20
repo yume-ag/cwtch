@@ -1,6 +1,7 @@
 import Std.Data.HashSet
 import Cwytch.Soundness
 import Cwytch.CBOR.Encode
+import Cwytch.CBOR.RoundTrip
 
 /-!
 # Generating valid data
@@ -434,26 +435,42 @@ end
 /-- `S` with `rule` as its root. -/
 def Schema.at (S : Schema) (rule : String) : Schema := { S with root := rule }
 
+/-- Whether `v` can be written as CBOR and read back as itself: every
+integer, length and tag number in it below 2^64, and nested no deeper than
+the decoder reads. A value can be valid without being writable (`uint` has
+no upper bound), so generating keeps only writable ones. -/
+def writable (v : CBOR) : Bool := CBOR.encodable v && decide (CBOR.depth v ≤ CBOR.maxDepth)
+
+theorem decode_of_writable {v : CBOR} (h : writable v = true) :
+    CBOR.decode (CBOR.encodeBytes v) = .ok v := by
+  simp only [writable, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact CBOR.decode_encodeBytes v h.1 h.2
+
+/-- A value kept: valid, as the validator says, and writable. -/
+abbrev Kept (S : Schema) (fuel : Nat) :=
+  { v : CBOR // checkTy S fuel (.ref S.root []) v = some true ∧ writable v = true }
+
 /-- What generating gave: the values the validator accepts, each with that
 fact; the candidates it refuses, which the generative reading of the schema
 allows but the PEG reading doesn't; those it ran out of fuel on; and how many
 attempts built nothing. -/
 structure Generated (S : Schema) (fuel : Nat) where
-  valid : Array { v : CBOR // checkTy S fuel (.ref S.root []) v = some true } := #[]
+  valid : Array (Kept S fuel) := #[]
   refused : Array CBOR := #[]
   unknown : Array CBOR := #[]
   failed : Nat := 0
 
 /-- A value kept, with its derivation. -/
-def Generated.derivation {S : Schema} {fuel : Nat}
-    (v : { v : CBOR // checkTy S fuel (.ref S.root []) v = some true }) :
-    Matches S (.ref S.root []) v.1 true :=
-  (sound S fuel).1 _ _ _ v.2
+def Generated.derivation {S : Schema} {fuel : Nat} (v : Kept S fuel) : Matches S (.ref S.root []) v.1 true :=
+  (sound S fuel).1 _ _ _ v.2.1
 
 /-- Every value kept is valid. -/
-theorem Generated.valid_of_kept {S : Schema} {fuel : Nat}
-    (v : { v : CBOR // checkTy S fuel (.ref S.root []) v = some true }) : Valid S v.1 :=
-  ⟨(sound S fuel).1 _ _ _ v.2⟩
+theorem Generated.valid_of_kept {S : Schema} {fuel : Nat} (v : Kept S fuel) : Valid S v.1 :=
+  ⟨Generated.derivation v⟩
+
+/-- Every value kept, written as CBOR, reads back as itself. -/
+theorem Generated.decode_of_kept {S : Schema} {fuel : Nat} (v : Kept S fuel) :
+    CBOR.decode (CBOR.encodeBytes v.1) = .ok v.1 := decode_of_writable v.2.2
 
 /-- Up to `count` different values for the root of `S`, from `seed`: at most
 `10 * count + 10` attempts. A candidate that repeats one already found isn't
@@ -472,10 +489,13 @@ def generate (S : Schema) (cfg : Config) (seed count : Nat) : Generated S cfg.fu
       let bytes := CBOR.encode v
       if seen.contains bytes then continue
       seen := seen.insert bytes
-      match h : checkTy S cfg.fuel (.ref S.root []) v with
-      | some true => out := { out with valid := out.valid.push ⟨v, h⟩ }
-      | some false => out := { out with refused := out.refused.push v }
-      | none => out := { out with unknown := out.unknown.push v }
+      -- Not data: an integer of 2^64, say, for a `uint .size 9`.
+      if hw : writable v = true then
+        match h : checkTy S cfg.fuel (.ref S.root []) v with
+        | some true => out := { out with valid := out.valid.push ⟨v, h, hw⟩ }
+        | some false => out := { out with refused := out.refused.push v }
+        | none => out := { out with unknown := out.unknown.push v }
+      else out := { out with failed := out.failed + 1 }
   return out
 
 end Cwytch.Gen
