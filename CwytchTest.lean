@@ -7,6 +7,7 @@ import CwytchTest.Errors
 import CwytchTest.Examples
 import CwytchTest.Explain
 import CwytchTest.Generate
+import CwytchTest.NearMiss
 import CwytchTest.File
 import CwytchTest.Parse
 import CwytchTest.Rfc.Syntax

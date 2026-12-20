@@ -15,6 +15,7 @@ import Cwytch.Resolve
 import Cwytch.Load
 import Cwytch.Json
 import Cwytch.Generate
+import Cwytch.NearMiss
 import Cwytch.Syntax
 import Cwytch.Syntax.File
 import Cwytch.Cli

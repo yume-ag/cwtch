@@ -1,0 +1,80 @@
+import CwytchTest.Util
+import CwytchTest.Conway
+
+/-!
+# Near misses
+-/
+
+open Cwytch NearMiss
+
+namespace NearMissTest
+
+def schema (src : String) (rule : String) : Schema :=
+  match schemaOfText src (root := some rule) with
+  | .ok S => S
+  | .error _ => { rules := [], root := rule }
+
+/-! ## Paths and edits -/
+
+/-- `[1, {"a": 24(h'830102f5')}]`: the tag holds `[1, 2, true]` as encoded CBOR. -/
+def nested : CBOR :=
+  .array [1, .map [("a", .tag 24 (.bytes [0x83, 0x01, 0x02, 0xf5]))]]
+
+def toA : Path := [.item 1, .member 0 "a"]
+def inner : Path := toA ++ [.tagged 24, .embedded false]
+
+#guard Path.label (toA ++ [.tagged 24, .embedded false, .item 2]) == "$[1][\"a\"]#6.24<cbor>[2]"
+#guard Path.label [] == "$"
+#guard (valueAt? nested (inner ++ [.item 1])).map CBOR.toDiag == some "2"
+#guard (valueAt? nested [.item 2]).isNone
+#guard (valueAt? nested [.member 0 "a"]).isNone
+-- Changing what the bytes hold encodes it again.
+#guard (modifyAt (fun _ => some (.text "x")) nested (inner ++ [.item 2])).map CBOR.toDiag ==
+  some "[1, {\"a\": 24(h'8301026178')}]"
+#guard (modifyAt (dropItems 0 2) nested inner).map CBOR.toDiag == some "[1, {\"a\": 24(h'81f5')}]"
+#guard (modifyAt (insertItems 3 [.null]) nested inner).map CBOR.toDiag == some "[1, {\"a\": 24(h'840102f5f6')}]"
+#guard (modifyAt (dropItems 2 2) nested inner).isNone
+#guard (modifyAt untag nested toA).map CBOR.toDiag == some "[1, {\"a\": h'830102f5'}]"
+#guard (modifyAt (dropMember 0) nested [.item 1]).map CBOR.toDiag == some "[1, {}]"
+#guard (modifyAt (addMember "a" .null) nested [.item 1]).map CBOR.toDiag ==
+  some "[1, {\"a\": 24(h'830102f5'), \"a\": null}]"
+-- A sequence's items are encoded one after another.
+#guard embed true (.array [1, 2]) |> (·.toDiag == "h'0102'")
+
+/-! ## Sites -/
+
+/-- The sites of the first value generated for `S`, as the label of each path
+and the kind of target. -/
+def siteList (S : Schema) (seed := 1) : List (String × String) :=
+  match (Gen.generate S {} seed 1).valid[0]? with
+  | some v => (sites S v.1).map fun s => (s.path.label, match s.target with
+    | .kind _ => "kind" | .prim _ => "prim" | .bits _ => "bits" | .cbor _ => "cbor"
+    | .tag _ => "tag" | .arrRun .. => "arrRun" | .repRun .. => "repRun" | .arrEnd _ => "arrEnd"
+    | .mapEntry .. => "mapEntry" | .mapEnd => "mapEnd")
+  | none => []
+
+#guard siteList (schema "a = [uint, tstr]" "a") ==
+  [("$", "kind"), ("$[0]", "kind"), ("$[0]", "prim"), ("$", "arrRun"),
+   ("$[1]", "kind"), ("$[1]", "prim"), ("$", "arrRun"), ("$", "arrEnd")]
+#guard siteList (schema "t = #6.24(bstr .cbor [1])" "t") ==
+  [("$", "kind"), ("$", "tag"), ("$#6.24", "kind"), ("$#6.24", "prim"), ("$#6.24", "cbor"),
+   ("$#6.24<cbor>", "kind"), ("$#6.24<cbor>[0]", "kind"), ("$#6.24<cbor>[0]", "prim"),
+   ("$#6.24<cbor>", "arrRun"), ("$#6.24<cbor>", "arrEnd")]
+#guard siteList (schema "m = {a: uint}" "m") ==
+  [("$", "kind"), ("$[\"a\"]", "kind"), ("$[\"a\"]", "prim"), ("$", "mapEntry"), ("$", "mapEnd")]
+#guard (siteList (schema "r = [2*3 (uint, bool)]" "r")).contains ("$", "repRun")
+#guard (siteList (schema "b = uint .bits (0..3)" "b")).contains ("$", "bits")
+
+/-- Every site of each of `count` values generated for `S` is at a path into
+the value. -/
+def pathsResolve (S : Schema) (count : Nat) : Bool :=
+  (Gen.generate S {} 3 count).valid.all fun v =>
+    let ss := sites S v.1
+    !ss.isEmpty && ss.all fun s => (valueAt? v.1 s.path).isSome
+
+#guard pathsResolve (schema "p = {name: tstr, age: 0..150, ? email: tstr, * tstr => any}" "p") 20
+#guard pathsResolve (schema "pd = big / [* pd] / {* pd => pd}\nbig = #6.2(bstr .size (0..64)) / int" "pd") 20
+#guard pathsResolve (schema "s = bstr .cborseq [* uint]" "s") 10
+#guard pathsResolve txBodySchema 5
+
+end NearMissTest
