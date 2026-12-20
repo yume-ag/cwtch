@@ -8,24 +8,27 @@ Every outcome the validator computes is the one the semantics gives:
 `Matches S t v b`, and likewise for groups. In particular
 `validate S v fuel = true → Valid S v`, for any fuel.
 
-The derivations are built with `induction`, which the compiler can't run, so
-for now these are `noncomputable`.
+These are programs: each recurses structurally (on a list, a budget or the
+fuel), so the compiler can run them, and `derive` uses them to explain what
+the validator did.
 -/
 
 namespace Cwytch
 
-noncomputable def arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
+def arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
     (hf : ∀ x b, f x = some b → Matches S t x b) :
     ∀ {xs allow k r}, arrReps f allow xs = some (k, r) → ArrReps S t allow xs k r := by
   intro xs
-  induction xs with
-  | nil =>
+  match xs with
+  | [] =>
     intro allow k r h
     simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h
     by_cases hne : allow = some 0
     · subst hne; exact .full
     · exact .nil hne
-  | cons x xs ih =>
+  | x :: xs =>
+    have ih : ∀ {allow k r}, arrReps f allow xs = some (k, r) → ArrReps S t allow xs k r :=
+      fun h => arrReps_sound hf h
     intro allow k r h
     by_cases hne : allow = some 0
     · subst hne; simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; exact .full
@@ -48,14 +51,15 @@ noncomputable def arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
             obtain ⟨rfl, rfl⟩ := h
             exact .step hne (hf _ _ hx) (ih hr)
 
-noncomputable def mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
+def mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
     ∀ {kvs r}, mapPick fk fv cut kvs = some r → MapPick S k v cut kvs r := by
   intro kvs
-  induction kvs with
-  | nil => intro r h; simp [mapPick] at h; subst h; exact .nil
-  | cons p kvs ih =>
-    obtain ⟨a, b⟩ := p
+  match kvs with
+  | [] => intro r h; simp [mapPick] at h; subst h; exact .nil
+  | (a, b) :: kvs =>
+    have ih : ∀ {r}, mapPick fk fv cut kvs = some r → MapPick S k v cut kvs r :=
+      fun h => mapPick_sound hk hv h
     intro r h
     simp only [mapPick] at h
     cases hka : fk a with
@@ -87,13 +91,15 @@ noncomputable def mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option
                 simp [hr] at h; subst h
                 exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr)
 
-noncomputable def mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
+def mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
     ∀ {budget allow kvs r}, mapReps fk fv cut budget allow kvs = some r → MapReps S k v cut allow kvs r := by
   intro budget
-  induction budget with
-  | zero => intro allow kvs r h; simp [mapReps] at h
-  | succ budget ih =>
+  match budget with
+  | 0 => intro allow kvs r h; simp [mapReps] at h
+  | budget + 1 =>
+    have ih : ∀ {allow kvs r}, mapReps fk fv cut budget allow kvs = some r →
+        MapReps S k v cut allow kvs r := fun h => mapReps_sound hk hv h
     intro allow kvs r h
     by_cases hne : allow = some 0
     · subst hne; simp [mapReps] at h; subst h; exact .full
@@ -114,13 +120,14 @@ noncomputable def mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option
             simp [hr] at h'; subst h'
             exact .step hne hpick (ih hr)
 
-noncomputable def allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Bool}
+def allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Bool}
     (hf : ∀ x b, f x = some b → Matches S ctl x b) :
     ∀ {ns r}, allBits f ns = some r → BitsOk S ctl ns r := by
   intro ns
-  induction ns with
-  | nil => intro r h; simp [allBits] at h; subst h; exact .nil
-  | cons n ns ih =>
+  match ns with
+  | [] => intro r h; simp [allBits] at h; subst h; exact .nil
+  | n :: ns =>
+    have ih : ∀ {r}, allBits f ns = some r → BitsOk S ctl ns r := fun h => allBits_sound hf h
     intro r h
     simp only [allBits, Option.bind_eq_bind] at h
     cases hn : f (.uint n) with
@@ -130,13 +137,15 @@ noncomputable def allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Boo
       | true => simp only [hn, Option.bind_some, ite_true] at h; exact .ok (hf _ _ hn) (ih h)
       | false => simp [hn] at h; subst h; exact .bad (hf _ _ hn)
 
-noncomputable def arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Option (Option (List CBOR))}
+def arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Option (Option (List CBOR))}
     (hf : ∀ xs r, f xs = some r → ArrMatch S g xs r) :
     ∀ {budget lo allow xs r}, arrGReps f budget lo allow xs = some r → ArrGReps S g lo allow xs r := by
   intro budget
-  induction budget with
-  | zero => intro lo allow xs r h; simp [arrGReps] at h
-  | succ budget ih =>
+  match budget with
+  | 0 => intro lo allow xs r h; simp [arrGReps] at h
+  | budget + 1 =>
+    have ih : ∀ {lo allow xs r}, arrGReps f budget lo allow xs = some r →
+        ArrGReps S g lo allow xs r := fun h => arrGReps_sound hf h
     intro lo allow xs r h
     by_cases hne : allow = some 0
     · subst hne; simp [arrGReps] at h; subst h; exact .full
@@ -152,13 +161,15 @@ noncomputable def arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Opt
           · simp only [hl, ite_true] at h; exact .step hne (hf _ _ hx) hl (ih h)
           · simp [hl] at h; subst h; exact .empty hne (hf _ _ hx) (by omega)
 
-noncomputable def mapGReps_sound {S : Schema} {g : Group} {f : List (CBOR × CBOR) → Option MapOut}
+def mapGReps_sound {S : Schema} {g : Group} {f : List (CBOR × CBOR) → Option MapOut}
     (hf : ∀ kvs r, f kvs = some r → MapMatch S g kvs r) :
     ∀ {budget lo allow kvs r}, mapGReps f budget lo allow kvs = some r → MapGReps S g lo allow kvs r := by
   intro budget
-  induction budget with
-  | zero => intro lo allow kvs r h; simp [mapGReps] at h
-  | succ budget ih =>
+  match budget with
+  | 0 => intro lo allow kvs r h; simp [mapGReps] at h
+  | budget + 1 =>
+    have ih : ∀ {lo allow kvs r}, mapGReps f budget lo allow kvs = some r →
+        MapGReps S g lo allow kvs r := fun h => mapGReps_sound hf h
     intro lo allow kvs r h
     by_cases hne : allow = some 0
     · subst hne; simp [mapGReps] at h; subst h; exact .full
@@ -175,17 +186,17 @@ noncomputable def mapGReps_sound {S : Schema} {g : Group} {f : List (CBOR × CBO
           · simp only [hl, ite_true] at h; exact .step hne (hf _ _ hx) hl (ih h)
           · simp [hl] at h; subst h; exact .empty hne (hf _ _ hx) (by omega)
 
-noncomputable def sound (S : Schema) : ∀ fuel,
+def sound (S : Schema) : ∀ fuel,
     (∀ t v b, checkTy S fuel t v = some b → Matches S t v b) ×
     (∀ g xs r, arrG S fuel g xs = some r → ArrMatch S g xs r) ×
     (∀ g kvs r, mapG S fuel g kvs = some r → MapMatch S g kvs r) := by
   intro fuel
-  induction fuel with
-  | zero =>
+  match fuel with
+  | 0 =>
     refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;>
       simp [checkTy, arrG, mapG] at h
-  | succ fuel ih =>
-    obtain ⟨ihT, ihA, ihM⟩ := ih
+  | fuel + 1 =>
+    obtain ⟨ihT, ihA, ihM⟩ := sound S fuel
     refine ⟨?_, ?_, ?_⟩
     · intro t v b h
       cases t with
@@ -344,5 +355,25 @@ theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fu
     Valid S v := by
   simp only [validate, beq_iff_eq] at h
   exact ⟨(sound S fuel).1 _ _ _ h⟩
+
+/-! ## Derivations of what the validator did -/
+
+/-- The validator's outcome for `v` against `t`, with its derivation: why
+matching gave that outcome, as the semantics says. `none` when out of fuel. -/
+def derive (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Option (Σ b, Matches S t v b) :=
+  match h : checkTy S fuel t v with
+  | some b => some ⟨b, (sound S fuel).1 t v b h⟩
+  | none => none
+
+/-- `derive` gives the validator's outcome. -/
+theorem derive_outcome (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) :
+    (derive S fuel t v).map (·.1) = checkTy S fuel t v := by
+  unfold derive
+  split <;> simp_all
+
+/-- The derivation for the root of `S`: of `Valid S v` exactly when the
+validator accepts `v`. -/
+def deriveRoot (S : Schema) (v : CBOR) (fuel := defaultFuel) : Option (Σ b, Matches S (.ref S.root []) v b) :=
+  derive S fuel (.ref S.root []) v
 
 end Cwytch

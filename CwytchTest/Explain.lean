@@ -31,6 +31,10 @@ def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := 
 -- Valid data has no explanation (and `explain_eq_none` says so in general).
 #guard first "tx" (.array [.array [input], 5]) == "valid"
 
+-- `derive` builds the derivation of what the validator did, with its outcome.
+#guard (deriveRoot { Tx with root := "tx" } (.array [.array [input], 5])).map (·.1) == some true
+#guard (deriveRoot { Tx with root := "tx" } (.array [.array [input 31], 5])).map (·.1) == some false
+
 -- A leaf that doesn't fit.
 #guard first "tx" (.array [.array [input], "five"]) == "$[1]: expected uint"
 -- A size.
