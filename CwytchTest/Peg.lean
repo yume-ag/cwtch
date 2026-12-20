@@ -179,3 +179,53 @@ def messages : String :=
   (.array ["x", 1]) matches .ok true
 
 end PegTest
+
+namespace PegTest
+
+/-! ## Control operators (§3.8) -/
+
+-- `.lt`, `.le`, `.gt`, `.ge` (§3.8.6).
+#guard check "a = int .lt 3" 2 matches .ok true
+#guard check "a = int .lt 3" 3 matches .ok false
+#guard check "a = int .ge -2" (.ofInt (-2)) matches .ok true
+#guard check "a = int .gt -2" (.ofInt (-2)) matches .ok false
+#guard check "a = uint .le max  max = 9" 9 matches .ok true
+#guard check "a = uint .le 9" "9" matches .ok false
+-- `.eq` and `.ne`, on integers, text, bytes and booleans.
+#guard check "a = int .ne 0" 0 matches .ok false
+#guard check "a = int .ne 0" 1 matches .ok true
+#guard check "a = tstr .eq \"on\"" "on" matches .ok true
+#guard check "a = tstr .eq \"on\"" "off" matches .ok false
+#guard check "a = tstr .ne \"on\"" "off" matches .ok true
+#guard check "a = bstr .ne h'00'" (.bytes [0]) matches .ok false
+#guard check "a = bool .ne false" (.bool true) matches .ok true
+-- `.default` implies `.ne`: RFC 8610's timer.
+def timer : String := "timer = {time: uint, ? displayed-step: (int .gt 0) .default 1}"
+#guard check timer (.map [("time", 5), ("displayed-step", 2)]) matches .ok true
+#guard check timer (.map [("time", 5), ("displayed-step", 1)]) matches .ok false
+#guard check timer (.map [("time", 5)]) matches .ok true
+-- `.and` and `.within` (§3.8.5): both.
+#guard check "a = uint .and (0 .. 9)" 7 matches .ok true
+#guard check "a = uint .and (0 .. 9)" 10 matches .ok false
+def within : String :=
+  "message = $message .within message-structure
+   message-structure = [message_type, * message_option]
+   message_type = 0..255
+   message_option = any
+   $message /= [3, dough: text, topping: [* text]]
+   $message /= [4, noodles: text, sauce: text, parmesan: bool]"
+#guard check within (.array [3, "thin", .array ["basil"]]) matches .ok true
+#guard check within (.array [5, "x"]) matches .ok false
+-- `.bits` (§3.8.2): RFC 8610's examples.
+def rwx : String := "rwxbits = uint .bits rwx  rwx = &(r: 2, w: 1, x: 0)"
+#guard check rwx 7 matches .ok true
+#guard check rwx 8 matches .ok false
+def tcp : String :=
+  "tcpflagbytes = bstr .bits flags
+   flags = &(fin: 8, syn: 9, rst: 10, psh: 11, ack: 12, urg: 13, ece: 14, cwr: 15, ns: 0) / (4..7)"
+#guard check tcp (.bytes [0x90, 0x6d]) matches .ok true
+#guard check tcp (.bytes []) matches .ok true
+#guard check tcp (.bytes [0x02]) matches .ok false
+#guard check tcp (.bytes [0, 0, 1]) matches .ok false
+
+end PegTest

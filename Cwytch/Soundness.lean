@@ -110,6 +110,22 @@ theorem mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cu
             simp [hr] at h'; subst h'
             exact .step hne hpick (ih hr)
 
+theorem allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Bool}
+    (hf : ∀ x b, f x = some b → Matches S ctl x b) :
+    ∀ {ns r}, allBits f ns = some r → BitsOk S ctl ns r := by
+  intro ns
+  induction ns with
+  | nil => intro r h; simp [allBits] at h; subst h; exact .nil
+  | cons n ns ih =>
+    intro r h
+    simp only [allBits, Option.bind_eq_bind] at h
+    cases hn : f (.uint n) with
+    | none => simp [hn] at h
+    | some b =>
+      cases b with
+      | true => simp only [hn, Option.bind_some, ite_true] at h; exact .ok (hf _ _ hn) (ih h)
+      | false => simp [hn] at h; subst h; exact .bad (hf _ _ hn)
+
 theorem arrGReps_sound {S : Schema} {g : Group} {f : List CBOR → Option (Option (List CBOR))}
     (hf : ∀ xs r, f xs = some r → ArrMatch S g xs r) :
     ∀ {budget lo allow xs r}, arrGReps f budget lo allow xs = some r → ArrGReps S g lo allow xs r := by
@@ -227,6 +243,28 @@ theorem sound (S : Schema) : ∀ fuel,
           · subst_vars; exact .tag (ihT _ _ _ h)
           · simp at h; subst h; exact .tagOther ‹_›
         | _ => simp [checkTy] at h; subst h; exact .tagNot (by simp)
+      | and a c =>
+        simp only [checkTy, Option.bind_eq_bind] at h
+        cases ha : checkTy S fuel a v with
+        | none => simp [ha] at h
+        | some ra =>
+          cases ra with
+          | false => simp [ha] at h; subst h; exact .andL (ihT _ _ _ ha)
+          | true => simp only [ha, Option.bind_some, ite_true] at h; exact .and (ihT _ _ _ ha) (ihT _ _ _ h)
+      | bits t ctl =>
+        simp only [checkTy, Option.bind_eq_bind] at h
+        cases ht : checkTy S fuel t v with
+        | none => simp [ht] at h
+        | some rt =>
+          cases rt with
+          | false => simp [ht] at h; subst h; exact .bitsBase (ihT _ _ _ ht)
+          | true =>
+            simp only [ht, Option.bind_some, ite_true] at h
+            cases hs : setBits v with
+            | none => simp [hs] at h; subst h; exact .bitsOther (ihT _ _ _ ht) hs
+            | some ns =>
+              simp only [hs] at h
+              exact .bits (ihT _ _ _ ht) hs (allBits_sound (fun _ _ hx => ihT _ _ _ hx) h)
       | _ => simp [checkTy] at h; subst h; exact .prim rfl
     · intro g xs r h
       cases g with

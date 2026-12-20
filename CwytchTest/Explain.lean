@@ -104,3 +104,15 @@ info: ✓ $ […] (2 items) : tx = [inputs: [* input], fee: coin, ? memo: {* tst
 #eval IO.println (annotate Tx (.array [.array [input], 5])).render
 
 end ExplainTest
+
+namespace ExplainTest
+
+cddl Ctl where
+  rwxbits = uint .bits rwx
+  rwx = &(r: 2, w: 1, x: 0)
+  small = uint .and (0 .. 9)
+
+#guard (explain Ctl 9).bind (·.firstFailure) == some ("$", "bit 3 is set, but rwx doesn't allow it")
+#guard (explain { Ctl with root := "small" } 10).bind (·.firstFailure) == some ("$", "expected 0..9")
+
+end ExplainTest

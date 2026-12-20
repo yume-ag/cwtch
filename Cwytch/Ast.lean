@@ -38,6 +38,19 @@ def allows (o : Occ) (k : Nat) : Bool :=
   o.lo ≤ k && match o.hi with | some h => k ≤ h | none => true
 end Occ
 
+/-- A comparison of `.lt`, `.le`, `.gt`, `.ge`, `.eq` or `.ne` (RFC 8610 §3.8.6). -/
+inductive CmpOp where
+  | lt | le | gt | ge | eq | ne
+  deriving Repr, DecidableEq, Inhabited
+
+def CmpOp.eval : CmpOp → Int → Int → Bool
+  | .lt, i, n => decide (i < n)
+  | .le, i, n => decide (i ≤ n)
+  | .gt, i, n => decide (i > n)
+  | .ge, i, n => decide (i ≥ n)
+  | .eq, i, n => decide (i = n)
+  | .ne, i, n => decide (i ≠ n)
+
 mutual
 /-- CDDL types: each denotes a set of CBOR data items. -/
 inductive Ty where
@@ -80,6 +93,16 @@ inductive Ty where
   | map (g : Group)
   /-- `#6.n(t)` -/
   | tag (n : Nat) (t : Ty)
+  /-- `a .and b` (and `a .within b`): both (RFC 8610 §3.8.5). -/
+  | and (a b : Ty)
+  /-- An integer compared with `n`: what `.lt n` and friends add to a type. -/
+  | cmp (op : CmpOp) (n : Int)
+  /-- Anything but the literal `t`: what `.ne t` adds to a type, for a text,
+  byte string or boolean literal. -/
+  | notLit (t : Ty)
+  /-- `t .bits ctl`: a uint or byte string whose set bits are all numbered by
+  `ctl` (RFC 8610 §3.8.2). -/
+  | bits (t ctl : Ty)
 
 /-- CDDL groups: each denotes a set of sequences (in arrays) or of entry
 collections (in maps). -/
@@ -118,6 +141,8 @@ def Ty.subst (σ : List Ty) : Ty → Ty
   | .array g => .array (g.subst σ)
   | .map g => .map (g.subst σ)
   | .tag n t => .tag n (t.subst σ)
+  | .and a b => .and (a.subst σ) (b.subst σ)
+  | .bits t c => .bits (t.subst σ) (c.subst σ)
   | t => t
 
 def Ty.substList (σ : List Ty) : List Ty → List Ty

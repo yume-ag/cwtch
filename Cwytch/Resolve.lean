@@ -415,16 +415,37 @@ partial def ty1 : Type1 → M Ty
       | _ =>
         let n ← nat (← bound arg)
         return .size base n n
-    | "default" => ty2 t
     | "cbor" => return .cbor (← ty2 t) (← ty2 arg) false
     | "cborseq" => return .cbor (← ty2 t) (← ty2 arg) true
-    -- `uint .le n` and `uint .lt n` are ranges.
-    | "le" | "lt" =>
+    -- RFC 8610 §3.8.5: both have the semantics of an intersection.
+    | "and" | "within" => return .and (← ty2 t) (← ty2 arg)
+    | "bits" => return .bits (← ty2 t) (← ty2 arg)
+    -- RFC 8610 §3.8.6, with a controller that is a single integer.
+    | "lt" | "le" | "gt" | "ge" =>
+      let cmp : CmpOp := match op.str with
+        | "lt" => .lt | "le" => .le | "gt" => .gt | _ => .ge
+      return .and (← ty2 t) (.cmp cmp (← bound arg))
+    -- `.default` implies `.ne` (§3.8.6): the default value isn't sent.
+    | "eq" | "ne" | "default" =>
       let base ← ty2 t
-      let n ← bound arg
-      match base with
-      | .uint => return .range 0 (if op.str == "le" then n else n - 1)
-      | _ => unsupported op.pos s!"the control operator .{op.str}, except on uint"
+      let eq := op.str == "eq"
+      -- The controller: a single integer, text, byte string or boolean.
+      let lit : Option Ty ← match arg with
+        | .value (.int ..) _ | .ref _ [] =>
+          match arg with
+          | .ref n [] =>
+            if n.str == "true" || n.str == "false" then pure (some (.boolLit (n.str == "true")))
+            else pure (some (.cmp (if eq then .eq else .ne) (← bound arg)))
+          | _ => pure (some (.cmp (if eq then .eq else .ne) (← bound arg)))
+        | .value v pos =>
+          match ← valueTy pos v with
+          | t@(.textLit _) | t@(.bytesLit _) => pure (some (if eq then t else .notLit t))
+          | _ => pure none
+        | _ => pure none
+      match lit with
+      | some (.boolLit b) => return .and base (if eq then .boolLit b else .notLit (.boolLit b))
+      | some l => return .and base l
+      | none => unsupported op.pos s!".{op.str} with a controller that isn't a single integer, text, byte string or boolean"
     | o => unsupported op.pos s!"the control operator .{o}"
 
 /-- A generic argument, which must be a type. -/

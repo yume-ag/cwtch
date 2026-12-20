@@ -100,6 +100,13 @@ partial def Ty.describe : Ty → String
   | .array g => "[" ++ g.describe ++ "]"
   | .map g => "{" ++ g.describe ++ "}"
   | .tag n t => s!"#6.{n}({t.describe})"
+  | .and a b => s!"{a.describe} .and {b.describe}"
+  | .cmp op n =>
+    let o := match op with
+      | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge" | .eq => "eq" | .ne => "ne"
+    s!"(int .{o} {n})"
+  | .notLit t => s!"(any .ne {t.describe})"
+  | .bits t c => s!"{t.describe} .bits {c.describe}"
 
 partial def Group.describe : Group → String
   | .empty => ""
@@ -281,6 +288,22 @@ partial def annotateTy (S : Schema) (fuel : Nat) (label : String) (rules : List 
     | .tag n t', .tag m w =>
       if n = m then node t rules "the tagged item doesn't match" [annotateTy S fuel s!"#6.{n}" [] t' w]
       else node t rules s!"expected tag {n}, found tag {m}"
+    | .and a b, v =>
+      -- The side that failed.
+      let a' := if checkTy S fuel a v == some true then b else a
+      let inner := annotateTy S fuel label rules a' v
+      { inner with ty := some t.brief, status := if ok then .ok else inner.status }
+    | .bits t' ctl, v =>
+      if checkTy S fuel t' v == some true then
+        match setBits v with
+        | some ns =>
+          match ns.find? fun n => checkTy S fuel ctl (.uint n) != some true with
+          | some n => node t rules s!"bit {n} is set, but {ctl.brief} doesn't allow it"
+          | none => node t rules ""
+        | none => node t rules ".bits needs a uint or a byte string"
+      else
+        let a := annotateTy S fuel label rules t' v
+        { a with ty := some t.brief }
     | .param i, _ => node t rules s!"generic parameter {i} has no argument"
     | t, _ => mismatch t rules
 

@@ -50,8 +50,16 @@ decreasing_by omega
 /-- The types that are matched without looking inside the item. -/
 def Ty.isPrim : Ty → Bool
   | .any | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
-  | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _ => true
+  | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
+  | .cmp _ _ | .notLit _ => true
   | _ => false
+
+/-- Whether `v` is the literal `t` (a text, byte string or boolean literal). -/
+def litMatch : Ty → CBOR → Bool
+  | .textLit s, .text s' => s == s'
+  | .bytesLit b, .bytes b' => b == b'
+  | .boolLit b, .bool b' => b == b'
+  | _, _ => false
 
 /-- Whether `v` matches a type for which `isPrim` holds. -/
 def primMatch : Ty → CBOR → Bool
@@ -73,7 +81,26 @@ def primMatch : Ty → CBOR → Bool
   | .rangeOf (.intLit lo) (.intLit hi) incl, v => match v.toInt? with
     | some i => decide (lo ≤ i) && (if incl then decide (i ≤ hi) else decide (i < hi))
     | none => false
+  | .cmp op n, v => match v.toInt? with
+    | some i => op.eval i n
+    | none => false
+  | .notLit t, v => !litMatch t v
   | _, _ => false
+
+/-- The numbers of the bits set in `n`, from bit `k` on, low to high. `fuel`
+bounds the steps: it stops when `n` is 0, so `n + 1` is plenty. -/
+def natBits : Nat → Nat → Nat → List Nat
+  | 0, _, _ => []
+  | fuel + 1, n, k =>
+    if n = 0 then [] else (if n % 2 = 1 then [k] else []) ++ natBits fuel (n / 2) (k + 1)
+
+/-- The numbers of the bits set in a uint or a byte string, as `.bits` counts
+them (RFC 8610 §3.8.2: bit `n` of a byte string is `str[n >> 3] & (1 << (n & 7))`),
+or `none` for other items. -/
+def setBits : CBOR → Option (List Nat)
+  | .uint n => some (natBits (n + 1) n 0)
+  | .bytes b => some ((b.zipIdx 0).flatMap fun (x, i) => natBits 8 x.toNat (8 * i))
+  | _ => none
 
 /-- The size condition of `.size lo hi`: for a string its length in bytes, and
 for a `uint` the number of bytes it fits in (at most `hi`). -/
@@ -148,6 +175,18 @@ inductive Matches (S : Schema) : Ty → CBOR → Bool → Prop
   | tag : Matches S t v r → Matches S (.tag n t) (.tag n v) r
   | tagOther : n ≠ m → Matches S (.tag n t) (.tag m v) false
   | tagNot : (∀ m w, v ≠ .tag m w) → Matches S (.tag n t) v false
+  | andL : Matches S a v false → Matches S (.and a b) v false
+  | and : Matches S a v true → Matches S b v r → Matches S (.and a b) v r
+  | bitsBase : Matches S t v false → Matches S (.bits t ctl) v false
+  | bitsOther : Matches S t v true → setBits v = none → Matches S (.bits t ctl) v false
+  | bits : Matches S t v true → setBits v = some ns → BitsOk S ctl ns r →
+      Matches S (.bits t ctl) v r
+
+/-- `BitsOk S ctl ns r`: whether each of the bit numbers `ns` matches `ctl`. -/
+inductive BitsOk (S : Schema) : Ty → List Nat → Bool → Prop
+  | nil : BitsOk S ctl [] true
+  | ok : Matches S ctl (.uint n) true → BitsOk S ctl ns r → BitsOk S ctl (n :: ns) r
+  | bad : Matches S ctl (.uint n) false → BitsOk S ctl (n :: ns) false
 
 /-- `ArrReps S t allow xs k rest`: greedily, the first `k` items of `xs` match
 `t` (at most `allow` of them), leaving `rest`. -/

@@ -226,6 +226,11 @@ theorem mapRepsGo_eq {fk fv : CBOR → Option Bool} {cut : Bool} :
   funext fk fv cut budget allow kvs
   simp [mapRepsFast, mapRepsGo_eq kvs budget allow 0 [] (by simp)]
 
+/-- Whether each of the bit numbers `ns` satisfies `f`, for `.bits`. -/
+def allBits (f : CBOR → Option Bool) : List Nat → Option Bool
+  | [] => some true
+  | n :: ns => do if ← f (.uint n) then allBits f ns else return false
+
 mutual
 /-- The outcome of matching `v` against `t`, or `none` when out of fuel. -/
 def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
@@ -260,6 +265,13 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
       match v with
       | .tag m w => if n = m then checkTy S fuel t w else some false
       | _ => some false
+    | .and a b => do if ← checkTy S fuel a v then checkTy S fuel b v else return false
+    | .bits t ctl => do
+      if ← checkTy S fuel t v then
+        match setBits v with
+        | some ns => allBits (checkTy S fuel ctl) ns
+        | none => return false
+      else return false
     | t => some (primMatch t v)
 
 /-- The outcome of matching `g` against the start of `xs`. -/

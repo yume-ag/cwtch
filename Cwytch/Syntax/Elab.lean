@@ -23,6 +23,7 @@ namespace Cwytch.Syntax
 open Lean Elab Command
 
 deriving instance ToExpr for Occ
+deriving instance ToExpr for CmpOp
 deriving instance ToExpr for Ty, Group
 deriving instance ToExpr for Rule
 deriving instance ToExpr for NamedRule

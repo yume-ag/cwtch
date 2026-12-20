@@ -99,6 +99,22 @@ theorem mapReps_mono {fk fv gk gv : CBOR → Option Bool} {cut : Bool}
           | none => simp [hr] at h
           | some r' => simp [hr] at h; simp [ih hr, h]
 
+theorem allBits_mono {f g : CBOR → Option Bool} (hfg : Extends f g) :
+    ∀ {ns r}, allBits f ns = some r → allBits g ns = some r := by
+  intro ns
+  induction ns with
+  | nil => intro r h; simpa [allBits] using h
+  | cons n ns ih =>
+    intro r h
+    simp only [allBits, Option.bind_eq_bind] at h ⊢
+    cases hn : f (.uint n) with
+    | none => simp [hn] at h
+    | some b =>
+      rw [hfg _ _ hn]
+      cases b with
+      | true => simp only [hn, Option.bind_some, ite_true] at h ⊢; exact ih h
+      | false => simpa [hn] using h
+
 theorem arrGReps_mono {f g : List CBOR → Option (Option (List CBOR))}
     (hfg : ∀ xs r, f xs = some r → g xs = some r) :
     ∀ {budget lo allow xs r}, arrGReps f budget lo allow xs = some r → arrGReps g budget lo allow xs = some r := by
@@ -224,6 +240,28 @@ theorem mono (S : Schema) : ∀ fuel,
           · rename_i heq; simp only [heq, ite_true]; exact ihT m hle _ _ _ h
           · rename_i heq; simpa [heq] using h
         | _ => simpa [checkTy] using h
+      | and a c =>
+        simp only [checkTy, Option.bind_eq_bind] at h ⊢
+        cases ha : checkTy S fuel a v with
+        | none => simp [ha] at h
+        | some ra =>
+          rw [ihT m hle _ _ _ ha]
+          cases ra with
+          | false => simpa [ha] using h
+          | true => simp only [ha, Option.bind_some, ite_true] at h ⊢; exact ihT m hle _ _ _ h
+      | bits t ctl =>
+        simp only [checkTy, Option.bind_eq_bind] at h ⊢
+        cases ht : checkTy S fuel t v with
+        | none => simp [ht] at h
+        | some rt =>
+          rw [ihT m hle _ _ _ ht]
+          cases rt with
+          | false => simpa [ht] using h
+          | true =>
+            simp only [ht, Option.bind_some, ite_true] at h ⊢
+            cases hs : setBits v with
+            | none => simpa [hs] using h
+            | some ns => simp only [hs] at h ⊢; exact allBits_mono (hext ctl) h
       | _ => simpa [checkTy] using h
     · intro g xs r h
       cases g with
@@ -405,6 +443,39 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     exact ⟨n + 1, by simp [checkTy, hn]⟩
   | _, _, _, .tagOther hne => ⟨1, by simp [checkTy, hne]⟩
   | _, v, _, .tagNot hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
+  | _, _, _, .andL d => by
+    obtain ⟨n, hn⟩ := matches_complete d
+    exact ⟨n + 1, by simp [checkTy, hn]⟩
+  | _, _, _, .and d1 d2 => by
+    obtain ⟨n1, h1⟩ := matches_complete d1
+    obtain ⟨n2, h2⟩ := matches_complete d2
+    refine ⟨n1 + n2 + 1, ?_⟩
+    simp [checkTy, checkTy_le h1 (by omega : n1 ≤ n1 + n2), checkTy_le h2 (by omega : n2 ≤ n1 + n2)]
+  | _, _, _, .bitsBase d => by
+    obtain ⟨n, hn⟩ := matches_complete d
+    exact ⟨n + 1, by simp [checkTy, hn]⟩
+  | _, _, _, .bitsOther d hs => by
+    obtain ⟨n, hn⟩ := matches_complete d
+    exact ⟨n + 1, by simp [checkTy, hn, hs]⟩
+  | _, _, _, .bits d hs db => by
+    obtain ⟨n1, h1⟩ := matches_complete d
+    obtain ⟨n2, h2⟩ := bitsOk_complete db
+    refine ⟨n1 + n2 + 1, ?_⟩
+    simp [checkTy, checkTy_le h1 (by omega : n1 ≤ n1 + n2), hs,
+      allBits_mono (extends_le _ (by omega : n2 ≤ n1 + n2)) h2]
+
+theorem bitsOk_complete {S : Schema} : ∀ {ctl ns r}, BitsOk S ctl ns r →
+    ∃ n, allBits (checkTy S n ctl) ns = some r
+  | _, _, _, .nil => ⟨0, by simp [allBits]⟩
+  | _, _, _, .ok d db => by
+    obtain ⟨n1, h1⟩ := matches_complete d
+    obtain ⟨n2, h2⟩ := bitsOk_complete db
+    refine ⟨n1 + n2, ?_⟩
+    simp [allBits, checkTy_le h1 (by omega : n1 ≤ n1 + n2),
+      allBits_mono (extends_le _ (by omega : n2 ≤ n1 + n2)) h2]
+  | _, _, _, .bad d => by
+    obtain ⟨n, hn⟩ := matches_complete d
+    exact ⟨n, by simp [allBits, hn]⟩
 
 theorem arrReps_complete {S : Schema} : ∀ {t allow xs k r}, ArrReps S t allow xs k r →
     ∃ n, arrReps (checkTy S n t) allow xs = some (k, r)
