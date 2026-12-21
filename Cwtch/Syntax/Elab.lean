@@ -63,21 +63,21 @@ def collect (roots : Array Name) : CommandElabM (Array RuleInfo) := do
   let env ← getEnv
   let mut seen : NameSet := {}
   let mut out : Array RuleInfo := #[]
-  let mut todo := roots.toList
+  -- Breadth first: `todo` is a queue, of the names from `next` on.
+  let mut todo := roots
+  let mut next := 0
   let mut byName : Std.HashMap String Name := {}
-  while true do
-    match todo with
-    | [] => break
-    | d :: rest =>
-      todo := rest
-      if seen.contains d then continue
-      seen := seen.insert d
-      let some info := getRuleInfo? env d | throwError "{d} is not a CDDL rule"
-      if let some other := byName[info.cddlName]? then
-        throwError "two different rules are both called {info.cddlName} in CDDL: {other} and {d}"
-      byName := byName.insert info.cddlName d
-      out := out.push info
-      todo := todo ++ info.deps.toList
+  while h : next < todo.size do
+    let d := todo[next]
+    next := next + 1
+    if seen.contains d then continue
+    seen := seen.insert d
+    let some info := getRuleInfo? env d | throwError "{d} is not a CDDL rule"
+    if let some other := byName[info.cddlName]? then
+      throwError "two different rules are both called {info.cddlName} in CDDL: {other} and {d}"
+    byName := byName.insert info.cddlName d
+    out := out.push info
+    todo := todo ++ info.deps
   return out
 
 def schemaDef (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (name : Ident)

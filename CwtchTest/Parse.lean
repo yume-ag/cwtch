@@ -126,6 +126,24 @@ def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map
 -- A rule being resolved takes precedence over an external one.
 #guard ruleOf "a = [Ext.h]  Ext.h = uint" matches some (.type 0 (.array (.entry _ (.ref "Ext.h" []))))
 
+/-! ## Dependencies
+
+A generic argument that names a rule is looked into, to see whether it is an
+integer; what that rule refers to is not a dependency of the rule using it. -/
+
+def depsOf (s : String) (n : String := "a") : Option (Array String) :=
+  ((resolveExt s).rule? n).bind (·.toOption.map (·.2))
+
+#guard depsOf "r0 = [g<r1>]  r1 = [r2]  r2 = int  g<t> = [t]" "r0" == some #["r1", "g"]
+#guard depsOf "r0 = [g<r1>]  r1 = r2  r2 = 5  g<t> = [t]" "r0" == some #["r1", "g"]
+#guard depsOf "a = 0 .. b  b = c  c = 3" == some #[]
+-- Integer rules are found through chains of names, and generic rules.
+#guard ruleOf "a = [g<b>, g<b>]  b = c  c = 3  g<t> = [0 .. t]" matches
+  some (.type 0 (.array (.seq (.entry _ (.ref "g" [.intLit 3])) (.entry _ (.ref "g" [.intLit 3])))))
+-- A rule whose value depends on itself is not an integer.
+#guard problemsExt "a = 0 .. b  b = c  c = b" ==
+  ["1:10: error: b is not defined as an integer, so it can't bound a range"]
+
 /-! ## Unwrapping and choices from groups: problems -/
 
 #guard problems "a = [~b]  b = uint" == ["1:7: error: b is not an array, a map or a tag, so it can't be unwrapped"]
