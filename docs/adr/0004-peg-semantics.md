@@ -81,3 +81,10 @@ is left for `"x" => uint`. RFC 8949 gives a map's entries no order, so writing
 data with its keys sorted (ADR 0010) can change a verdict. In Conway it never
 did, over 3,271 generated values. Whether picks should be made independent of
 the map's order is an open question.
+
+## Note, 2026-12-21: cost
+
+"Matching takes time linear in the data" is wrong. An ordered choice whose
+alternatives begin with the same recursive part checks that part once per
+alternative, so the work can double with each level of nesting in the data.
+ADR 0012 bounds it by remembering checks of recursive types per data item.

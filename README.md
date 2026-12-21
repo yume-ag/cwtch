@@ -416,9 +416,12 @@ Matching follows RFC 8610, which defines it as a parsing expression grammar
 * a cut (`^ =>`, or a `:` key) locks in the first member whose key matches:
   `{? "a": uint, * tstr => any}` rejects `{"a": "x"}` (§3.5.4).
 
-There is no search, so matching is linear in the size of the data (times the
-size of the schema). The validator decides the semantics: data is valid if
-and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
+There is no search over counts or choices. But an ordered choice whose
+alternatives begin with the same recursive part, such as `t = [t, 0] / [t, 1] /
+int`, checks that part once per alternative, so the work can double with each
+level of nesting in the data. ADR 0012 records how this is bounded. The
+validator decides the semantics: data is valid if and only if `validate`
+accepts it with enough fuel (`valid_iff_validate`).
 
 ## Not yet
 

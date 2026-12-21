@@ -719,11 +719,13 @@ def checkTyFast (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Option Bool :=
   simp only [checkTyFast, this, (checkTyN_eq S fuel).1]
 
 
-/-- Fuel used by `validate`: 2^20. Each node of the schema matched costs one, so
-Cardano's `plutus_data` nested as deep as the decoder allows, through its
-129-way `constr` choice, needs about 67,000. A schema that refers to itself
-without consuming data runs out in a few tens of milliseconds; fuel is
-monotone, so more never changes a verdict. -/
+/-- Fuel used by `validate`: 2^20. Each nested check costs one, so fuel bounds
+how deep checks nest, not how many there are. Cardano's `plutus_data` nested as
+deep as the decoder allows, through its 129-way `constr` choice, needs about
+67,000. A schema that refers to itself without consuming data runs out in a
+few tens of milliseconds; fuel is monotone, so more never changes a verdict.
+The total work is not bounded by fuel: ordered choices can repeat checks
+(ADR 0012). -/
 def defaultFuel : Nat := 2 ^ 20
 
 /-- The outcome for `v` as a whole, within `fuel`: `false` if a map in it has
