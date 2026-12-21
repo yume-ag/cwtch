@@ -55,7 +55,7 @@ def checkBytes (schema : Schema) (raw : ByteArray) (o : CheckOpts := {}) : Outco
     let verdict := checkRoot schema o.fuel v
     -- The encoding of the data, then of the CBOR its byte strings hold.
     let bad := match o.profile with
-      | some P => Strict.failures P schema enc o.allViolations o.fuel
+      | some P => Strict.failuresOf P schema enc o.allViolations fun _ => ⟨verdict, rfl⟩
       | none => []
     if let f :: _ := bad then
       let failure := if verdict == some false then (annotate schema v o.fuel).firstFailure else none
