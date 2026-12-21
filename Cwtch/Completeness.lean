@@ -249,7 +249,7 @@ theorem mono (S : Schema) : ∀ fuel,
     · intro g xs r h
       cases g with
       | empty => simpa [arrG] using h
-      | entry o l t | kv o l t _ =>
+      | entry o t | kv o _ t _ =>
         simp only [arrG, Option.bind_eq_bind] at h ⊢
         cases hr : arrReps (checkTy S fuel t) o.hi xs with
         | none => simp [hr] at h
@@ -283,15 +283,7 @@ theorem mono (S : Schema) : ∀ fuel,
     · intro g kvs r h
       cases g with
       | empty => simpa [mapG] using h
-      | entry o l t =>
-        cases l with
-        | none => simpa [mapG] using h
-        | some l =>
-          simp only [mapG] at h ⊢
-          cases hr : mapReps (checkTy S fuel (.textLit l)) (checkTy S fuel t) true
-              (kvs.length + 1) o.hi kvs with
-          | none => simp [hr] at h
-          | some p => simp [hr] at h; simp [mapReps_mono (hext _) (hext _) hr, h]
+      | entry o t => simpa [mapG] using h
       | kv o k v cut =>
         simp only [mapG] at h ⊢
         cases hr : mapReps (checkTy S fuel k) (checkTy S fuel v) cut (kvs.length + 1) o.hi kvs with
@@ -569,9 +561,6 @@ theorem mapReps_complete {S : Schema} : ∀ {k v cut allow kvs r}, MapReps S k v
 
 theorem mapMatch_complete {S : Schema} : ∀ {g kvs r}, MapMatch S g kvs r → ∃ n, mapG S n g kvs = some r
   | _, _, _, .empty => ⟨1, by simp [mapG]⟩
-  | _, kvs, _, .entry d => by
-    obtain ⟨n, hn⟩ := mapReps_complete d
-    exact ⟨n + 1, by simp [mapG, hn (kvs.length + 1) (by omega)]⟩
   | _, _, _, .entryNoKey => ⟨1, by simp [mapG]⟩
   | _, kvs, _, .kv d => by
     obtain ⟨n, hn⟩ := mapReps_complete d

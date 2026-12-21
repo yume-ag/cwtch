@@ -79,6 +79,20 @@ def Occ.describe (o : Occ) : String :=
   | 1, none => "+ "
   | lo, hi => s!"{lo}*{(hi.map toString).getD ""} "
 
+/-- Whether `s` can be written as a bareword (an `id` of RFC 8610 Appendix B). -/
+def isBareword (s : String) : Bool :=
+  let start (c : Char) := c.isAlpha || c == '@' || c == '_' || c == '$'
+  match s.toList with
+  | [] => false
+  | c :: cs => start c && (cs.getLast?.all fun e => start e || e.isDigit) &&
+      cs.all fun c => start c || c.isDigit || c == '-' || c == '.'
+
+/-- The bareword a map key is written as, `label` in `label: t`: a text key with
+a cut, whose text can be a bareword. -/
+def bareKey? : Ty → Bool → Option String
+  | .textLit l, true => if isBareword l then some l else none
+  | _, _ => none
+
 mutual
 /-- A type, in CDDL notation. -/
 partial def Ty.describe : Ty → String
@@ -133,9 +147,9 @@ partial def Ty.controlText? : Ty → Option String
 
 partial def Group.describe : Group → String
   | .empty => ""
-  | .entry o (some l) t => s!"{o.describe}{l}: {t.describe}"
-  | .entry o none t => o.describe ++ t.describe
+  | .entry o t => o.describe ++ t.describe
   | .kv o k v cut =>
+    if let some l := bareKey? k cut then s!"{o.describe}{l}: {v.describe}" else
     match k, cut with
     | .intLit _, true | .textLit _, true | .bytesLit _, true => s!"{o.describe}{k.describe}: {v.describe}"
     | _, _ => s!"{o.describe}{k.describe} {if cut then "^ " else ""}=> {v.describe}"
@@ -385,9 +399,9 @@ partial def ArrMatch.view {S : Schema} {g : Group} {xs : List CBOR} {o : Option 
     (d : ArrMatch S g xs o) (offset : Nat) : ArrView :=
   match g, d with
   | _, .empty => {}
-  | .entry occ (some l) t, .entry dr => entryView occ t s!"{l}: {t.brief}" dr offset
-  | .entry occ none t, .entry dr => entryView occ t t.brief dr offset
-  | .kv occ _ t _, .kv dr => entryView occ t t.brief dr offset
+  | .entry occ t, .entry dr => entryView occ t t.brief dr offset
+  | .kv occ k t cut, .kv dr =>
+    entryView occ t ((bareKey? k cut).elim t.brief fun l => s!"{l}: {t.brief}") dr offset
   | _, .seq d1 d2 =>
     let ra := d1.view offset
     ra.append (d2.view (offset + ra.consumed))
@@ -463,9 +477,9 @@ partial def MapMatch.view {S : Schema} {g : Group} {kvs : List (CBOR × CBOR)} {
     (d : MapMatch S g kvs r) : MapView :=
   match g, d with
   | _, .empty => { rest := kvs }
-  | .entry occ (some l) t, .entry dr => dr.view occ (.textLit l) t s!"{l}: {t.brief}" [] 0
-  | .entry _ none t, .entryNoKey => { rest := kvs, err := some s!"{t.brief} has no key, so it can't match a map member" }
-  | .kv occ k v _, .kv dr => dr.view occ k v s!"{k.brief} => {v.brief}" [] 0
+  | .entry _ t, .entryNoKey => { rest := kvs, err := some s!"{t.brief} has no key, so it can't match a map member" }
+  | .kv occ k v cut, .kv dr =>
+    dr.view occ k v ((bareKey? k cut).elim s!"{k.brief} => {v.brief}" fun l => s!"{l}: {v.brief}") [] 0
   | _, .seq d1 d2 =>
     let a := d1.view
     let b := d2.view

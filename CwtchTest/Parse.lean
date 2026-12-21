@@ -110,7 +110,7 @@ def ruleOf (s : String) (n : String := "a") : Option Rule :=
 def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map toString
 
 -- References use the external rule's CDDL name, and count as dependencies.
-#guard ruleOf "a = [Ext.h]" matches some (.type 0 (.array (.entry _ none (.ref "h" []))))
+#guard ruleOf "a = [Ext.h]" matches some (.type 0 (.array (.entry _ (.ref "h" []))))
 #guard ((resolveExt "a = [Ext.h]").rule? "a").map (·.toOption.map (·.2)) == some (some #["Ext.h"])
 -- An external group is spliced in, and a rule that is just its name is a group.
 #guard ruleOf "a = [Ext.g]" matches some (.type 0 (.array (.ref "g" [])))
@@ -124,7 +124,7 @@ def problemsExt (s : String) : List String := (resolveExt s).problems.toList.map
 -- Rules that use external rules can be used.
 #guard (resolveExt "a = [Ext.h]").usable.contains "a"
 -- A rule being resolved takes precedence over an external one.
-#guard ruleOf "a = [Ext.h]  Ext.h = uint" matches some (.type 0 (.array (.entry _ none (.ref "Ext.h" []))))
+#guard ruleOf "a = [Ext.h]  Ext.h = uint" matches some (.type 0 (.array (.entry _ (.ref "Ext.h" []))))
 
 /-! ## Unwrapping and choices from groups: problems -/
 

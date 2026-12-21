@@ -400,7 +400,7 @@ def arr : Nat → Group → Gen (List CBOR)
     tick
     match g with
     | .empty => return []
-    | .entry o _ t | .kv o _ t _ => do
+    | .entry o t | .kv o _ t _ => do
       (List.range (← count cfg o d)).flatMapM fun _ => (fun v => [v]) <$> ty d t
     | .seq a b => return (← arr d a) ++ (← arr d b)
     | .alt .. => firstOk ((← shuffle (groupAlts g)).map (arr d))
@@ -416,10 +416,10 @@ def map : Nat → Group → Gen (List (CBOR × CBOR))
     tick
     match g with
     | .empty => return []
-    -- A key that is a label can be there at most once.
-    | .entry o (some l) t =>
+    -- A text key with a cut, such as a bareword, can be there at most once.
+    | .kv o (.textLit l) t true =>
       if (← count cfg o d) = 0 then return [] else return [(.text l, ← ty d t)]
-    | .entry _ none _ => failure
+    | .entry _ _ => failure
     | .kv o k v _ =>
       (List.range (← count cfg o d)).flatMapM fun _ => do return [(← ty d k, ← ty d v)]
     | .seq a b => return (← map d a) ++ (← map d b)

@@ -68,5 +68,5 @@ cddl clash where
 
 -- A generic rule keeps its parameter in the AST.
 #guard match Helpers.pair.rule with
-  | .type 2 (.array (.seq (.entry _ none (.param 0)) (.entry _ none (.param 1)))) => true
+  | .type 2 (.array (.seq (.entry _ (.param 0)) (.entry _ (.param 1)))) => true
   | _ => false

@@ -174,7 +174,7 @@ def prelude (n : String) : Option Ty :=
   let int := Ty.alt .uint .nint
   let integer := Ty.alt int (.alt biguint bignint)
   let float := Ty.alt (.floatW .half) (.alt (.floatW .single) (.floatW .double))
-  let pair (a b : String) := Ty.array (.seq (.entry .one (some a) int) (.entry .one (some b) integer))
+  let pair (a b : String) := Ty.array (.seq (.kv .one (.textLit a) int true) (.kv .one (.textLit b) integer true))
   match n with
   | "tdate" => some (.tag 0 .tstr)
   | "biguint" => some biguint
@@ -279,14 +279,13 @@ partial def _root_.Cwtch.Ty.singleton? : Ty → Option CBOR
 /-- The items of an array group of single values, each occurring once. -/
 partial def _root_.Cwtch.Group.arrayItems? : Group → Option (List CBOR)
   | .empty => some []
-  | .entry ⟨1, some 1⟩ _ t => ([·]) <$> t.singleton?
+  | .entry ⟨1, some 1⟩ t | .kv ⟨1, some 1⟩ _ t _ => ([·]) <$> t.singleton?
   | .seq a b => (· ++ ·) <$> a.arrayItems? <*> b.arrayItems?
   | _ => none
 
 /-- The members of a map group of single keys and values, each occurring once. -/
 partial def _root_.Cwtch.Group.mapItems? : Group → Option (List (CBOR × CBOR))
   | .empty => some []
-  | .entry ⟨1, some 1⟩ (some l) t => (fun v => [(.text l, v)]) <$> t.singleton?
   | .kv ⟨1, some 1⟩ k v _ => (fun a b => [(a, b)]) <$> k.singleton? <*> v.singleton?
   | .seq a b => (· ++ ·) <$> a.mapItems? <*> b.mapItems?
   | _ => none
@@ -682,7 +681,7 @@ partial def ty2 : Type2 → M Ty
   | .major 1 none _ => pure .nint
   | .major 2 none _ => pure .bstr
   | .major 3 none _ => pure .tstr
-  | .major 4 none _ => pure (.array (.entry .many none .any))
+  | .major 4 none _ => pure (.array (.entry .many .any))
   | .major 5 none _ => pure (.map (.kv .many .any .any false))
   | .major 7 (some 20) _ => pure (.boolLit false)
   | .major 7 (some 21) _ => pure (.boolLit true)
@@ -719,7 +718,7 @@ partial def ty2 : Type2 → M Ty
     | 1 => return if lo == hi then .intLit (-1 - lo) else .range (-1 - (hi : Int)) (-1 - (lo : Int))
     | 2 => return .size .bstr lo hi
     | 3 => return .size .tstr lo hi
-    | 4 => return .array (.entry ⟨lo, some hi⟩ none .any)
+    | 4 => return .array (.entry ⟨lo, some hi⟩ .any)
     | 5 => return .map (.kv ⟨lo, some hi⟩ .any .any false)
     | _ => err pos s!"#{mt}.{ai}: there is no major type {mt}"
   | .major mt none pos => err pos s!"#{mt}: there is no major type {mt}"
@@ -773,7 +772,7 @@ partial def bodiesType (i : Info) : M Ty := do
 partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
   let rec values : Group → M (List Ty)
     | .empty => pure []
-    | .entry _ _ t => pure [t]
+    | .entry _ t => pure [t]
     | .kv _ _ v _ => pure [v]
     | .seq a b | .alt a b => return (← values a) ++ (← values b)
     | .ref m as => do values (← ruleGroup m pos (as.map .inl))
@@ -788,7 +787,7 @@ partial def entry : Entry → M Group
     -- `~name` splices in the group inside an array or map.
     if let .choice [.plain (.unwrap n args)] := t then
       let g := match ← unwrapped n (← args.mapM argOf) with
-        | .inl t => .entry .one none t
+        | .inl t => .entry .one t
         | .inr g => g
       return repIf o g
     -- The name of a group rule (or of a parameter bound to a group) splices
@@ -810,8 +809,9 @@ partial def entry : Entry → M Group
       -- (RFC 8610 §3.9): an entry that matches nothing, in an array or a map.
       if n.str.startsWith "$$" && !(← isRule n.str) then
         return .kv (occ o) (.nothing n.str) (.nothing n.str) false
-    return .entry (occ o) none (← ty0 t)
-  | .member o (some (.bare n)) t => return .entry (occ o) (some n.str) (← ty0 t)
+    return .entry (occ o) (← ty0 t)
+  -- A bareword key is the text, with a cut (RFC 8610 §3.5.4).
+  | .member o (some (.bare n)) t => return .kv (occ o) (.textLit n.str) (← ty0 t) true
   | .member o (some (.value v pos)) t => return .kv (occ o) (← valueTy pos v) (← ty0 t) true
   | .member o (some (.type k cut)) t => return .kv (occ o) (← ty1 k) (← ty0 t) cut
   | .group none g _ => grp g

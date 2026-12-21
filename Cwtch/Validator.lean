@@ -275,7 +275,7 @@ def arrG (S : Schema) : Nat → Group → List CBOR → Option (Option (List CBO
   | fuel + 1, g, xs =>
     match g with
     | .empty => some (some xs)
-    | .entry o _ t | .kv o _ t _ => do
+    | .entry o t | .kv o _ t _ => do
       let (k, rest) ← arrReps (checkTy S fuel t) o.hi xs
       return if o.lo ≤ k then some rest else none
     | .seq a b => do
@@ -298,10 +298,7 @@ def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → Option MapOut
   | fuel + 1, g, kvs =>
     match g with
     | .empty => some (.ok kvs)
-    | .entry o (some l) t =>
-      repsOut o <$> mapReps (checkTy S fuel (.textLit l)) (checkTy S fuel t) true
-        (kvs.length + 1) o.hi kvs
-    | .entry _ none _ => some .fail
+    | .entry _ _ => some .fail
     | .kv o k v cut =>
       repsOut o <$> mapReps (checkTy S fuel k) (checkTy S fuel v) cut (kvs.length + 1) o.hi kvs
     | .seq a b => do

@@ -137,11 +137,11 @@ inductive Ty where
 collections (in maps). -/
 inductive Group where
   | empty
-  /-- `o label: t`, or `o t` with no label. In an array the label is only a
-  comment; in a map, `label: t` means the key is the text `label`. -/
-  | entry (o : Occ) (label : Option String) (t : Ty)
+  /-- `o t`: an entry with no key. It matches array items, and no map member. -/
+  | entry (o : Occ) (t : Ty)
   /-- `o k => v`, `o k ^ => v` (with a cut), or `o lit: v` for a literal key
-  (which has a cut too, RFC 8610 §3.5.4). In an array, only `v` counts. -/
+  (which has a cut too, RFC 8610 §3.5.4). A bareword key, `label: v`, is the
+  text `"label"` with a cut. In an array, only `v` counts. -/
   | kv (o : Occ) (k v : Ty) (cut : Bool)
   /-- Sequence, `a, b`. -/
   | seq (a b : Group)
@@ -193,7 +193,7 @@ def Ty.substList (σ : List Ty) : List Ty → List Ty
   | t :: ts => t.subst σ :: Ty.substList σ ts
 
 def Group.subst (σ : List Ty) : Group → Group
-  | .entry o l t => .entry o l (t.subst σ)
+  | .entry o t => .entry o (t.subst σ)
   | .kv o k v cut => .kv o (k.subst σ) (v.subst σ) cut
   | .seq a b => .seq (a.subst σ) (b.subst σ)
   | .alt a b => .alt (a.subst σ) (b.subst σ)

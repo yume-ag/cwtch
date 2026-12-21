@@ -289,7 +289,7 @@ inductive ArrReps (S : Schema) : Ty → Option Nat → List CBOR → Nat → Lis
 inductive ArrMatch (S : Schema) : Group → List CBOR → Option (List CBOR) → Type
   | empty : ArrMatch S .empty xs (some xs)
   | entry : ArrReps S t o.hi xs k rest →
-      ArrMatch S (.entry o l t) xs (if o.lo ≤ k then some rest else none)
+      ArrMatch S (.entry o t) xs (if o.lo ≤ k then some rest else none)
   | kv : ArrReps S v o.hi xs k rest →
       ArrMatch S (.kv o key v cut) xs (if o.lo ≤ k then some rest else none)
   | seq : ArrMatch S a xs (some ys) → ArrMatch S b ys r → ArrMatch S (.seq a b) xs r
@@ -337,9 +337,7 @@ inductive MapReps (S : Schema) :
 
 inductive MapMatch (S : Schema) : Group → List (CBOR × CBOR) → MapOut → Type
   | empty : MapMatch S .empty kvs (.ok kvs)
-  /-- `label: t` is the key `"label"`, with a cut. -/
-  | entry : MapReps S (.textLit l) t true o.hi kvs r → MapMatch S (.entry o (some l) t) kvs (repsOut o r)
-  | entryNoKey : MapMatch S (.entry o none t) kvs .fail
+  | entryNoKey : MapMatch S (.entry o t) kvs .fail
   | kv : MapReps S k v cut o.hi kvs r → MapMatch S (.kv o k v cut) kvs (repsOut o r)
   | seq : MapMatch S a kvs (.ok kvs') → MapMatch S b kvs' r → MapMatch S (.seq a b) kvs r
   | seqFail : MapMatch S a kvs .fail → MapMatch S (.seq a b) kvs .fail

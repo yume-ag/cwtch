@@ -195,7 +195,7 @@ many items it took. -/
 partial def _root_.Cwtch.ArrMatch.sites {S : Schema} {g : Group} {xs : List CBOR} {o : Option (List CBOR)}
     (path : Path) (rule : Option String) (offset : Nat) (d : ArrMatch S g xs o) : List Site × Nat :=
   match g, d with
-  | .entry occ _ t, .entry dr | .kv occ _ t _, .kv dr => entrySites path rule occ t offset dr
+  | .entry occ t, .entry dr | .kv occ _ t _, .kv dr => entrySites path rule occ t offset dr
   | _, .seq d1 d2 =>
     let (s1, n1) := d1.sites path rule offset
     let (s2, n2) := d2.sites path rule (offset + n1)
@@ -231,7 +231,6 @@ partial def _root_.Cwtch.ArrGReps.sites {S : Schema} {g : Group} {lo : Nat} {all
 partial def _root_.Cwtch.MapMatch.sites {S : Schema} {g : Group} {kvs : List (CBOR × CBOR)} {r : MapOut}
     (path : Path) (rule : Option String) (all : List (CBOR × CBOR)) (d : MapMatch S g kvs r) : List Site :=
   match g, d with
-  | .entry occ (some l) t, .entry dr => dr.sites path rule occ (.textLit l) t true all []
   | .kv occ k v cut, .kv dr => dr.sites path rule occ k v cut all []
   | _, .seq d1 d2 => d1.sites path rule all ++ d2.sites path rule all
   | _, .altL d' | _, .altR _ d' => d'.sites path rule all

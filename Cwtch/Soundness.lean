@@ -287,7 +287,7 @@ def sound (S : Schema) : ∀ fuel,
     · intro g xs r h
       cases g with
       | empty => simp [arrG] at h; subst h; exact .empty
-      | entry o l t =>
+      | entry o t =>
         simp only [arrG, Option.bind_eq_bind] at h
         cases hr : arrReps (checkTy S fuel t) o.hi xs with
         | none => simp [hr] at h
@@ -332,15 +332,7 @@ def sound (S : Schema) : ∀ fuel,
         fun a b h => ihT _ _ _ h
       cases g with
       | empty => simp [mapG] at h; subst h; exact .empty
-      | entry o l t =>
-        cases l with
-        | none => simp [mapG] at h; subst h; exact .entryNoKey
-        | some l =>
-          simp only [mapG] at h
-          cases hr : mapReps (checkTy S fuel (.textLit l)) (checkTy S fuel t) true
-              (kvs.length + 1) o.hi kvs with
-          | none => simp [hr] at h
-          | some p => simp [hr] at h; subst h; exact .entry (mapReps_sound (hf _) (hf _) hr)
+      | entry o t => simp [mapG] at h; subst h; exact .entryNoKey
       | kv o k v cut =>
         simp only [mapG] at h
         cases hr : mapReps (checkTy S fuel k) (checkTy S fuel v) cut (kvs.length + 1) o.hi kvs with
