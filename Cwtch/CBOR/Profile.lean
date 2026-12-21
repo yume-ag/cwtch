@@ -16,15 +16,17 @@ A profile is a set of rules about how data items may be written (ADR 0010):
   (RFC 8949 §4.2.1) or shorter first (RFC 7049 §3.9);
 * `distinctKeys`: no key twice in a map, as data items compare (RFC 8949 §5.6).
 
-`meets P e` says that every part of `e` keeps the rules of `P`. `check` finds
-the first part that doesn't, in the order of the bytes, with its path and
-offset; `check_ok_iff` proves that it finds one exactly when `meets` is
-false.
+`meets P e` says that every part of `e` keeps the rules of `P`. `collect`
+finds every part that doesn't, in the order of the bytes, each with its path
+and offset: `violations` (the first is `firstViolation`). It finds none
+exactly when `meets` holds (`violations_eq_nil`), and the offsets are where
+the parts start (`size_collect`).
 
 The named profiles are `wellFormed` (no rules), `preferred` (RFC 8949 §4.1),
 `deterministic` (§4.2.1) and `canonical7049` (RFC 7049 §3.9, which leaves
 floats alone). The encoding `CBOR.preferred` chooses meets `preferred` except
-for floats, whose width it keeps (ADR 0005): `meets_preferred`.
+for floats, whose width it keeps (ADR 0005): `meets_preferred`, in
+`Cwtch.CBOR.Write`.
 -/
 
 namespace Cwtch.CBOR
@@ -263,54 +265,6 @@ def keys (P : Profile) (path : List PathStep) (off : Nat) (kvs : List (Encoded �
 
 end Check
 
-mutual
-/-- The first part of `e` (which starts at byte `off`, at `path`, kept in
-reverse) that breaks a rule of `P`, or else the number of bytes `e` takes. -/
-def check (P : Profile) (path : List PathStep) (off : Nat) : Encoded → Except Violation Nat
-  | .uint w n => do Check.arg P path off s!"the integer {n}" w n; pure (1 + w.bytes)
-  | .nint w n => do Check.arg P path off s!"the negative integer's argument {n}" w n; pure (1 + w.bytes)
-  | .bytes s => do
-    Check.str P path off "a byte string" List.length s
-    pure (s.serialize 2 id).length
-  | .text s => do
-    Check.str P path off "a text string" utf8Size s
-    pure (s.serialize 3 utf8).length
-  | .array len xs => do
-    Check.len P path off "an array" xs.length len
-    let h := (len.head 4 xs.length).length
-    let n ← checkList P path 0 (off + h) xs
-    pure (h + n + len.trailer.length)
-  | .map len kvs => do
-    Check.len P path off "a map" kvs.length len
-    Check.keys P path off kvs
-    let h := (len.head 5 kvs.length).length
-    let n ← checkPairs P path 0 (off + h) kvs
-    pure (h + n + len.trailer.length)
-  | .tag w t v => do
-    Check.arg P path off s!"the tag number {t}" w t
-    let n ← check P (.tagged t :: path) (off + 1 + w.bytes) v
-    pure (1 + w.bytes + n)
-  | .float w bits => do Check.float P path off w bits; pure (1 + w.bytes)
-  | .simple n => pure (if n < 24 then 1 else 2)
-  | .bool _ | .null | .undefined => pure 1
-
-def checkList (P : Profile) (path : List PathStep) (i off : Nat) : List Encoded → Except Violation Nat
-  | [] => pure 0
-  | x :: xs => do
-    let n ← check P (.item i :: path) off x
-    let m ← checkList P path (i + 1) (off + n) xs
-    pure (n + m)
-
-def checkPairs (P : Profile) (path : List PathStep) (i off : Nat) :
-    List (Encoded × Encoded) → Except Violation Nat
-  | [] => pure 0
-  | (k, v) :: kvs => do
-    let n ← check P (.key i k.forget :: path) off k
-    let m ← check P (.value i k.forget :: path) (off + n) v
-    let r ← checkPairs P path (i + 1) (off + n + m) kvs
-    pure (n + m + r)
-end
-
 /-- The violation a check of one part found, if any. -/
 def Check.found : Except Violation Unit → List Violation
   | .error v => [v]
@@ -319,7 +273,7 @@ def Check.found : Except Violation Unit → List Violation
 mutual
 /-- Every part of `e` (which starts at byte `off`, at `path`, kept in reverse)
 that breaks a rule of `P`, in the order they are written, and the number of
-bytes `e` takes: as `check`, but going on past a violation. -/
+bytes `e` takes. -/
 def collect (P : Profile) (path : List PathStep) (off : Nat) : Encoded → List Violation × Nat
   | .uint w n => (Check.found (Check.arg P path off s!"the integer {n}" w n), 1 + w.bytes)
   | .nint w n =>
@@ -328,16 +282,16 @@ def collect (P : Profile) (path : List PathStep) (off : Nat) : Encoded → List 
   | .text s => (Check.found (Check.str P path off "a text string" utf8Size s), (s.serialize 3 utf8).length)
   | .array len xs =>
     let h := (len.head 4 xs.length).length
-    let (vs, n) := collectList P path 0 (off + h) xs
-    (Check.found (Check.len P path off "an array" xs.length len) ++ vs, h + n + len.trailer.length)
+    let r := collectList P path 0 (off + h) xs
+    (Check.found (Check.len P path off "an array" xs.length len) ++ r.1, h + r.2 + len.trailer.length)
   | .map len kvs =>
     let h := (len.head 5 kvs.length).length
-    let (vs, n) := collectPairs P path 0 (off + h) kvs
-    (Check.found (Check.len P path off "a map" kvs.length len) ++ Check.found (Check.keys P path off kvs) ++ vs,
-      h + n + len.trailer.length)
+    let r := collectPairs P path 0 (off + h) kvs
+    (Check.found (Check.len P path off "a map" kvs.length len) ++ Check.found (Check.keys P path off kvs) ++ r.1,
+      h + r.2 + len.trailer.length)
   | .tag w t v =>
-    let (vs, n) := collect P (.tagged t :: path) (off + 1 + w.bytes) v
-    (Check.found (Check.arg P path off s!"the tag number {t}" w t) ++ vs, 1 + w.bytes + n)
+    let r := collect P (.tagged t :: path) (off + 1 + w.bytes) v
+    (Check.found (Check.arg P path off s!"the tag number {t}" w t) ++ r.1, 1 + w.bytes + r.2)
   | .float w bits => (Check.found (Check.float P path off w bits), 1 + w.bytes)
   | .simple n => ([], if n < 24 then 1 else 2)
   | .bool _ | .null | .undefined => ([], 1)
@@ -345,23 +299,26 @@ def collect (P : Profile) (path : List PathStep) (off : Nat) : Encoded → List 
 def collectList (P : Profile) (path : List PathStep) (i off : Nat) : List Encoded → List Violation × Nat
   | [] => ([], 0)
   | x :: xs =>
-    let (vs, n) := collect P (.item i :: path) off x
-    let (ws, m) := collectList P path (i + 1) (off + n) xs
-    (vs ++ ws, n + m)
+    let r := collect P (.item i :: path) off x
+    let s := collectList P path (i + 1) (off + r.2) xs
+    (r.1 ++ s.1, r.2 + s.2)
 
 def collectPairs (P : Profile) (path : List PathStep) (i off : Nat) :
     List (Encoded × Encoded) → List Violation × Nat
   | [] => ([], 0)
   | (k, v) :: kvs =>
-    let (vs, n) := collect P (.key i k.forget :: path) off k
-    let (ws, m) := collect P (.value i k.forget :: path) (off + n) v
-    let (us, r) := collectPairs P path (i + 1) (off + n + m) kvs
-    (vs ++ ws ++ us, n + m + r)
+    let a := collect P (.key i k.forget :: path) off k
+    let b := collect P (.value i k.forget :: path) (off + a.2) v
+    let c := collectPairs P path (i + 1) (off + a.2 + b.2) kvs
+    (a.1 ++ b.1 ++ c.1, a.2 + b.2 + c.2)
 end
 
 /-- Every part of `e` that breaks a rule of `P`, in the order they are
-written; the first is `firstViolation`'s. -/
+written. -/
 def Profile.violations (P : Profile) (e : Encoded) : List Violation := (collect P [] 0 e).1
+
+/-- The first part of `e` that breaks a rule of `P`, if any. -/
+def Profile.firstViolation (P : Profile) (e : Encoded) : Option Violation := (P.violations e).head?
 
 /-- The part of `e` at `path` (root first). -/
 def Encoded.at? : Encoded → List PathStep → Option Encoded
@@ -372,13 +329,8 @@ def Encoded.at? : Encoded → List PathStep → Option Encoded
   | .tag _ _ v, .tagged _ :: p => Encoded.at? v p
   | _, _ => none
 
-/-- The first part of `e` that breaks a rule of `P`, if any. -/
-def Profile.firstViolation (P : Profile) (e : Encoded) : Option Violation :=
-  match check P [] 0 e with
-  | .error v => some v
-  | .ok _ => none
+/-! ## `collect` finds a violation exactly when `meets` is false -/
 
-/-! ## `check` finds a violation exactly when `meets` is false -/
 
 /-- Whether a computation succeeded. -/
 def okB {ε α : Type} : Except ε α → Bool
@@ -386,6 +338,7 @@ def okB {ε α : Type} : Except ε α → Bool
   | .error _ => false
 
 @[simp] theorem okB_pure {ε α : Type} (a : α) : okB (pure a : Except ε α) = true := rfl
+
 
 theorem okB_bind {ε α β : Type} (x : Except ε α) (f : α → Except ε β) (c : Bool)
     (hf : ∀ a, okB (f a) = c) : okB (x >>= f) = (okB x && c) := by
@@ -439,151 +392,83 @@ theorem okB_str_go {α : Type} (P : Profile) (p : List PathStep) (s : String) (s
 
 end Check
 
-mutual
-theorem okB_check (P : Profile) : ∀ (e : Encoded) (path : List PathStep) (off : Nat),
-    okB (check P path off e) = meets P e
-  | .uint w n, _, _ | .nint w n, _, _ => by
-    simp only [check, meets]; rw [okB_bind _ _ true (fun _ => rfl)]; simp
-  | .bytes s, _, _ | .text s, _, _ => by
-    simp only [check, meets]; rw [okB_bind _ _ true (fun _ => rfl)]; simp
-  | .float w bits, _, _ => by
-    simp only [check, meets]; rw [okB_bind _ _ true (fun _ => rfl)]; simp
-  | .simple _, _, _ | .bool _, _, _ | .null, _, _ | .undefined, _, _ => rfl
-  | .array len xs, path, off => by
-    simp only [check, meets]
-    rw [okB_bind _ _ (meetsList P xs) (fun _ => by
-      rw [okB_bind _ _ true (fun _ => rfl), okB_checkList]; simp)]
-    simp
-  | .map len kvs, path, off => by
-    simp only [check, meets]
-    rw [okB_bind _ _ (P.keysOk kvs && meetsPairs P kvs) (fun _ => by
-      rw [okB_bind _ _ (meetsPairs P kvs) (fun _ => by
-        rw [okB_bind _ _ true (fun _ => rfl), okB_checkPairs]; simp)]
-      simp)]
-    simp [Bool.and_assoc]
-  | .tag w t v, path, off => by
-    simp only [check, meets]
-    rw [okB_bind _ _ (meets P v) (fun _ => by
-      rw [okB_bind _ _ true (fun _ => rfl), okB_check P v]; simp)]
-    simp
+private theorem isEmpty_append {α : Type} (a b : List α) : (a ++ b).isEmpty = (a.isEmpty && b.isEmpty) := by
+  cases a <;> rfl
 
-theorem okB_checkList (P : Profile) : ∀ (xs : List Encoded) (path : List PathStep) (i off : Nat),
-    okB (checkList P path i off xs) = meetsList P xs
+theorem Check.isEmpty_found (x : Except Violation Unit) : (found x).isEmpty = okB x := by
+  cases x <;> rfl
+
+mutual
+theorem isEmpty_collect (P : Profile) : ∀ (e : Encoded) (path : List PathStep) (off : Nat),
+    (collect P path off e).1.isEmpty = meets P e
+  | .uint _ _, _, _ | .nint _ _, _, _ | .bytes _, _, _ | .text _, _, _ | .float _ _, _, _
+  | .simple _, _, _ | .bool _, _, _ | .null, _, _ | .undefined, _, _ => by
+    simp [collect, meets, Check.isEmpty_found]
+  | .array len xs, path, off => by
+    simp [collect, meets, Check.isEmpty_found, isEmpty_append, isEmpty_collectList]
+  | .map len kvs, path, off => by
+    simp [collect, meets, Check.isEmpty_found, isEmpty_append, isEmpty_collectPairs, Bool.and_assoc]
+  | .tag w t v, path, off => by
+    simp [collect, meets, Check.isEmpty_found, isEmpty_append, isEmpty_collect P v]
+
+theorem isEmpty_collectList (P : Profile) : ∀ (xs : List Encoded) (path : List PathStep) (i off : Nat),
+    (collectList P path i off xs).1.isEmpty = meetsList P xs
   | [], _, _, _ => rfl
   | x :: xs, path, i, off => by
-    simp only [checkList, meetsList]
-    have hx := okB_check P x (.item i :: path) off
-    cases hc : check P (.item i :: path) off x with
-    | error => simp_all [bind, Except.bind, okB]
-    | ok n =>
-      simp only [hc, okB] at hx
-      simp only [bind, Except.bind, ← hx, Bool.true_and]
-      rw [← okB_checkList P xs path (i + 1) (off + n)]
-      cases checkList P path (i + 1) (off + n) xs <;> rfl
+    simp [collectList, meetsList, isEmpty_append, isEmpty_collect P x, isEmpty_collectList P xs]
 
-theorem okB_checkPairs (P : Profile) :
+theorem isEmpty_collectPairs (P : Profile) :
     ∀ (kvs : List (Encoded × Encoded)) (path : List PathStep) (i off : Nat),
-      okB (checkPairs P path i off kvs) = meetsPairs P kvs
+      (collectPairs P path i off kvs).1.isEmpty = meetsPairs P kvs
   | [], _, _, _ => rfl
   | (k, v) :: kvs, path, i, off => by
-    simp only [checkPairs, meetsPairs]
-    have hk := okB_check P k (.key i k.forget :: path) off
-    cases hc : check P (.key i k.forget :: path) off k with
-    | error => simp_all [bind, Except.bind, okB]
-    | ok n =>
-      simp only [hc, okB] at hk
-      have hv := okB_check P v (.value i k.forget :: path) (off + n)
-      cases hc' : check P (.value i k.forget :: path) (off + n) v with
-      | error => simp_all [bind, Except.bind, okB]
-      | ok m =>
-        simp only [hc', okB] at hv
-        simp only [bind, Except.bind, hc', ← hk, ← hv, Bool.true_and]
-        rw [← okB_checkPairs P kvs path (i + 1) (off + n + m)]
-        cases checkPairs P path (i + 1) (off + n + m) kvs <;> rfl
+    simp [collectPairs, meetsPairs, isEmpty_append, isEmpty_collect P k, isEmpty_collect P v,
+      isEmpty_collectPairs P kvs, Bool.and_assoc]
 end
+
+/-- `violations` finds nothing exactly when every part keeps the rules. -/
+theorem violations_eq_nil (P : Profile) (e : Encoded) :
+    P.violations e = [] ↔ meets P e = true := by
+  rw [← isEmpty_collect P e [] 0, Profile.violations, List.isEmpty_iff]
 
 /-- `firstViolation` finds nothing exactly when every part keeps the rules. -/
 theorem firstViolation_eq_none (P : Profile) (e : Encoded) :
     P.firstViolation e = none ↔ meets P e = true := by
-  rw [← okB_check P e [] 0]
-  unfold Profile.firstViolation
-  cases check P [] 0 e <;> simp [okB]
+  rw [Profile.firstViolation, List.head?_eq_none_iff, violations_eq_nil]
 
 /-! ## Offsets are where the parts start -/
 
-theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
-    (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
-  cases x with
-  | error => simp [bind, Except.bind] at h
-  | ok a => exact ⟨a, rfl, h⟩
-
-theorem pure_ok {ε α : Type} {a b : α} (h : (pure a : Except ε α) = .ok b) : a = b := by
-  simp only [pure, Except.pure, Except.ok.injEq] at h; exact h
-
 open Encoded in
 mutual
-/-- What `check` counts for a part is the number of bytes it takes, so each
-offset `check` reports is where that part starts. -/
-theorem check_size (P : Profile) : ∀ (e : Encoded) (path : List PathStep) (off n : Nat),
-    check P path off e = .ok n → n = e.serialize.length
-  | .uint w n, _, _, _, h | .nint w n, _, _, _, h | .float w n, _, _, _, h => by
-    simp only [check] at h
-    obtain ⟨_, _, h⟩ := bind_ok h
-    rw [← pure_ok h]
-    try simp [serialize, argHead, length_beBytes, Nat.add_comm]
-    try (cases w <;> simp [serialize, length_beBytes, FloatWidth.bytes])
-  | .bytes s, _, _, _, h | .text s, _, _, _, h => by
-    simp only [check] at h
-    obtain ⟨_, _, h⟩ := bind_ok h
-    rw [← pure_ok h]; rfl
-  | .simple k, _, _, _, h => by
-    simp only [check] at h
-    rw [← pure_ok h]; simp only [serialize]; split <;> rfl
-  | .bool b, _, _, _, h => by cases b <;> (simp only [check] at h; rw [← pure_ok h]; rfl)
-  | .null, _, _, _, h | .undefined, _, _, _, h => by
-    simp only [check] at h; rw [← pure_ok h]; rfl
-  | .array len xs, path, off, _, h => by
-    simp only [check] at h
-    obtain ⟨_, _, h⟩ := bind_ok h
-    obtain ⟨m, hm, h⟩ := bind_ok h
-    rw [← pure_ok h, checkList_size P xs _ _ _ _ hm]
-    simp [serialize, Nat.add_assoc]
-  | .map len kvs, path, off, _, h => by
-    simp only [check] at h
-    obtain ⟨_, _, h⟩ := bind_ok h
-    obtain ⟨_, _, h⟩ := bind_ok h
-    obtain ⟨m, hm, h⟩ := bind_ok h
-    rw [← pure_ok h, checkPairs_size P kvs _ _ _ _ hm]
-    simp [serialize, Nat.add_assoc]
-  | .tag w t v, path, off, _, h => by
-    simp only [check] at h
-    obtain ⟨_, _, h⟩ := bind_ok h
-    obtain ⟨m, hm, h⟩ := bind_ok h
-    rw [← pure_ok h, check_size P v _ _ _ hm]
-    simp [serialize, argHead, length_beBytes]; omega
+/-- What `collect` counts for a part is the number of bytes it takes, so each
+offset `collect` reports is where that part starts. -/
+theorem size_collect (P : Profile) : ∀ (e : Encoded) (path : List PathStep) (off : Nat),
+    (collect P path off e).2 = e.serialize.length
+  | .uint _ _, _, _ | .nint _ _, _, _ | .float _ _, _, _ => by
+    simp [collect, serialize, argHead, length_beBytes, Nat.add_comm]
+  | .bytes _, _, _ | .text _, _, _ | .null, _, _ | .undefined, _, _ => rfl
+  | .simple _, _, _ => by simp only [collect, serialize]; split <;> rfl
+  | .bool b, _, _ => by cases b <;> rfl
+  | .array len xs, path, off => by
+    simp [collect, serialize, size_collectList, Nat.add_assoc]
+  | .map len kvs, path, off => by
+    simp [collect, serialize, size_collectPairs, Nat.add_assoc]
+  | .tag w t v, path, off => by
+    simp [collect, serialize, argHead, length_beBytes, size_collect P v]; omega
 
-theorem checkList_size (P : Profile) : ∀ (xs : List Encoded) (path : List PathStep) (i off n : Nat),
-    checkList P path i off xs = .ok n → n = (serializeList xs).length
-  | [], _, _, _, _, h => by simp only [checkList] at h; rw [← pure_ok h]; rfl
-  | x :: xs, path, i, off, _, h => by
-    simp only [checkList] at h
-    obtain ⟨a, ha, h⟩ := bind_ok h
-    obtain ⟨b, hb, h⟩ := bind_ok h
-    rw [← pure_ok h, check_size P x _ _ _ ha, checkList_size P xs _ _ _ _ hb]
-    simp [serializeList]
+theorem size_collectList (P : Profile) : ∀ (xs : List Encoded) (path : List PathStep) (i off : Nat),
+    (collectList P path i off xs).2 = (serializeList xs).length
+  | [], _, _, _ => rfl
+  | x :: xs, path, i, off => by
+    simp [collectList, serializeList, size_collect P x, size_collectList P xs]
 
-theorem checkPairs_size (P : Profile) :
-    ∀ (kvs : List (Encoded × Encoded)) (path : List PathStep) (i off n : Nat),
-      checkPairs P path i off kvs = .ok n → n = (serializePairs kvs).length
-  | [], _, _, _, _, h => by simp only [checkPairs] at h; rw [← pure_ok h]; rfl
-  | (k, v) :: kvs, path, i, off, _, h => by
-    simp only [checkPairs] at h
-    obtain ⟨a, ha, h⟩ := bind_ok h
-    obtain ⟨b, hb, h⟩ := bind_ok h
-    obtain ⟨c, hc, h⟩ := bind_ok h
-    rw [← pure_ok h, check_size P k _ _ _ ha, check_size P v _ _ _ hb,
-      checkPairs_size P kvs _ _ _ _ hc]
-    simp [serializePairs, Nat.add_assoc]
+theorem size_collectPairs (P : Profile) :
+    ∀ (kvs : List (Encoded × Encoded)) (path : List PathStep) (i off : Nat),
+      (collectPairs P path i off kvs).2 = (serializePairs kvs).length
+  | [], _, _, _ => rfl
+  | (k, v) :: kvs, path, i, off => by
+    simp [collectPairs, serializePairs, size_collect P k, size_collect P v,
+      size_collectPairs P kvs, Nat.add_assoc]
 end
 
 end Cwtch.CBOR

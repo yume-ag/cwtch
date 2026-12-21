@@ -407,10 +407,5 @@ def allViol (P : Profile) (hex : String) : List String :=
   ["byte 0, at $: the key -1 (entry 1) comes after 100, but sorts before it (length-first key order)",
    "byte 5, at $[-1]: the integer 1 is written in 2 bytes, where 1 byte would do (shortest arguments)"]
 #guard allViol .preferred "83010203" == []
--- The first is `firstViolation`'s, on every variant of a value.
-#guard
-  let v : CBOR := .map [("a", .array [1, .bytes [1, 2, 3]]), (.tag 1 300, .float .single 0x3fc00000)]
-  (preferred v).variants.all fun x => [Profile.preferred, .deterministic, .canonical7049].all fun P =>
-    (P.violations x.encoded).head?.map toString == (P.firstViolation x.encoded).map toString
 
 end CBORTest
