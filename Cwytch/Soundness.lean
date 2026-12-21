@@ -43,13 +43,31 @@ def arrReps_sound {S : Schema} {t : Ty} {f : CBOR → Option Bool}
           exact .stop hne (hf _ _ hx)
         | true =>
           simp only [hx, Option.bind_some, ite_true] at h
-          cases hr : arrReps f (Occ.dec allow) xs with
-          | none => simp [hr] at h
-          | some p =>
-            obtain ⟨k', r'⟩ := p
-            simp [hr] at h
-            obtain ⟨rfl, rfl⟩ := h
-            exact .step hne (hf _ _ hx) (ih hr)
+          -- What the rest gave follows from `h`: evaluating it again would make
+          -- a derivation quadratic in the length of the array.
+          have hr : arrReps f (Occ.dec allow) xs = some (k - 1, r) ∧ k = k - 1 + 1 := by
+            cases hr : arrReps f (Occ.dec allow) xs with
+            | none => simp [hr] at h
+            | some p => obtain ⟨k', r'⟩ := p; simp [hr] at h; obtain ⟨rfl, rfl⟩ := h; simp
+          rw [hr.2]
+          exact .step hne (hf _ _ hx) (ih hr.1)
+
+/-- A member passed over, taken back off. -/
+def PickOut.uncons : PickOut → PickOut
+  | .found (_ :: rest) => .found rest
+  | r => r
+
+/-- What picking from the rest of the members gave, from what picking from all
+of them gave, after passing over the first: with no need to pick again. -/
+theorem mapPick_rest {fk fv : CBOR → Option Bool} {cut : Bool} {kvs : List (CBOR × CBOR)}
+    {p : CBOR × CBOR} {r : PickOut}
+    (h : (mapPick fk fv cut kvs >>= fun r' => some (r'.cons p)) = some r) :
+    mapPick fk fv cut kvs = some r.uncons ∧ r = r.uncons.cons p := by
+  cases hr : mapPick fk fv cut kvs with
+  | none => simp [hr] at h
+  | some r' =>
+    simp [hr] at h; subst h
+    cases r' <;> simp [PickOut.cons, PickOut.uncons]
 
 def mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
@@ -68,11 +86,9 @@ def mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : 
       cases kb with
       | false =>
         simp only [hka, Option.bind_eq_bind, Option.bind_some, Bool.false_eq_true, ite_false] at h
-        cases hr : mapPick fk fv cut kvs with
-        | none => simp [hr] at h
-        | some r' =>
-          simp [hr] at h; subst h
-          exact .skipKey (hk _ _ hka) (ih hr)
+        have hr := mapPick_rest h
+        rw [hr.2]
+        exact .skipKey (hk _ _ hka) (ih hr.1)
       | true =>
         simp only [hka, Option.bind_eq_bind, Option.bind_some, ite_true] at h
         cases hvb : fv b with
@@ -85,11 +101,9 @@ def mapPick_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : 
             | true => simp [hvb] at h; subst h; exact .cut (hk _ _ hka) (hv _ _ hvb)
             | false =>
               simp only [hvb, Option.bind_some, Bool.false_eq_true, ite_false] at h
-              cases hr : mapPick fk fv false kvs with
-              | none => simp [hr] at h
-              | some r' =>
-                simp [hr] at h; subst h
-                exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr)
+              have hr := mapPick_rest h
+              rw [hr.2]
+              exact .skipValue (hk _ _ hka) (hv _ _ hvb) (ih hr.1)
 
 def mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : Bool}
     (hk : ∀ a b, fk a = some b → Matches S k a b) (hv : ∀ a b, fv a = some b → Matches S v a b) :
@@ -114,11 +128,18 @@ def mapReps_sound {S : Schema} {k v : Ty} {fk fv : CBOR → Option Bool} {cut : 
         | cut => simp [hp] at h'; subst h'; exact .cut hne hpick
         | found kvs' =>
           simp only [hp, Option.bind_eq_bind, Option.bind_some] at h'
-          cases hr : mapReps fk fv cut budget (Occ.dec allow) kvs' with
-          | none => simp [hr] at h'
-          | some r' =>
-            simp [hr] at h'; subst h'
-            exact .step hne hpick (ih hr)
+          -- As for `arrReps_sound`: what the rest gave follows from `h'`.
+          let pred : Option (Nat × List (CBOR × CBOR)) → Option (Nat × List (CBOR × CBOR)) :=
+            Option.map fun (n, rest) => (n - 1, rest)
+          have hr : mapReps fk fv cut budget (Occ.dec allow) kvs' = some (pred r) ∧
+              r = (pred r).map fun (n, rest) => (n + 1, rest) := by
+            cases hr : mapReps fk fv cut budget (Occ.dec allow) kvs' with
+            | none => simp [hr] at h'
+            | some r' =>
+              simp [hr] at h'; subst h'
+              cases r' <;> simp [pred]
+          rw [hr.2]
+          exact .step hne hpick (ih hr.1)
 
 def allBits_sound {S : Schema} {ctl : Ty} {f : CBOR → Option Bool}
     (hf : ∀ x b, f x = some b → Matches S ctl x b) :
