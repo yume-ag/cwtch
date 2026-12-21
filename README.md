@@ -91,7 +91,8 @@ See `docs/adr/` for the reasoning behind the larger decisions.
   (`\p{Lu}`, `\p{IsBasicLatin}`), `\d` and `\w` over all of Unicode, XML name
   characters (`\i`, `\c`) and class subtraction (`[a-z-[aeiou]]`). The tables
   in `Cwtch/Unicode.lean` are generated from the Unicode Character Database
-  (ADR 0007).
+  (ADR 0007). Repetition counts go up to 1000, and a pattern may expand to at
+  most 10000 NFA states (`(a{1000}){1000}` would need a million).
 * Groups: sequences, `//`, `?`, `*`, `+`, `n*m` (on entries and on groups),
   bareword and literal keys, `=>`, cuts (`^ =>`, and the cut of `:` keys),
   unwrapping (`~`), and references to group rules.

@@ -29,6 +29,12 @@ deriving instance ToExpr for Num
 deriving instance ToExpr for CBOR
 deriving instance ToExpr for CharClass
 deriving instance ToExpr for Regex
+
+/-- A compiled expression is written as the expression: its NFA is built again
+from it. -/
+instance : ToExpr Regex.Compiled where
+  toExpr c := mkApp (mkConst ``Regex.Compiled.ofRegex) (toExpr c.regex)
+  toTypeExpr := mkConst ``Regex.Compiled
 deriving instance ToExpr for Ty, Group
 deriving instance ToExpr for Rule
 deriving instance ToExpr for NamedRule

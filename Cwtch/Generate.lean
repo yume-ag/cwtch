@@ -261,7 +261,7 @@ def primCandidate : Ty → Gen CBOR
     | some k, .ge => CBOR.ofInt <$> intIn k (k + 65536)
     | none, _ => floatNear { n with s := n.s - 2 ^ 20 } { n with s := n.s + 2 ^ 20 }
   | .neVal _ => anyScalar
-  | .regexp _ r => .text <$> regexText r
+  | .regexp _ r => .text <$> regexText r.regex
   | .floatW w => floatOf w
   | .floatLit n => return .float .double n.toDoubleBits
   | .rangeF lo hi _ => floatNear lo hi

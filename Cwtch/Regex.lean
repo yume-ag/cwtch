@@ -8,12 +8,17 @@ RFC 8610 §3.8.3 uses the regular expressions of XML Schema (XSD, Appendix F of
 its Part 2): a pattern matches a text string when it matches the *whole*
 string, and there are no anchors (`^` and `$` are ordinary characters).
 
-`Regex.parse` reads a pattern; the resolver does this once, and the core
-keeps the parsed `Regex`. `Regex.matches` is what `.regexp` means: it compiles
-the pattern to a Thompson NFA and runs it over the text, keeping the set of
-states it can be in, so it takes time linear in the text (times the size of
-the pattern), whatever the pattern. It recurses structurally, so the kernel
-can evaluate it.
+`Regex.parse` reads a pattern, which the resolver does once. `Regex.matches`
+is what `.regexp` means: it compiles the pattern to a Thompson NFA and runs it
+over the text, keeping the set of states it can be in, so it takes time linear
+in the text (times the size of the pattern), whatever the pattern. It recurses
+structurally, so the kernel can evaluate it.
+
+The core keeps a `Regex.Compiled`: the `Regex` with its NFA, which the resolver
+builds once. Its `matches` is `Regex.matches`; compiled code runs the stored NFA
+instead (`@[csimp]`, ADR 0003), so a schema checked against many strings
+compiles each pattern once. A pattern may compile to at most
+`Regex.maxStates` states: nested repetitions multiply.
 
 Supported: characters and escapes (`\n \r \t` and escaped metacharacters),
 `.`, character classes (`[a-z]`, `[^0-9]`, and subtraction, `[a-z-[aeiou]]`),
@@ -92,47 +97,106 @@ inductive Regex.Node where
   | split (a b : Nat)
   deriving Inhabited
 
-/-- Thompson's construction: the states for `r`, numbered from `base`, which
-go on to state `next` once `r` has matched; and `r`'s first state. -/
-def Regex.compile : Regex → Nat → Nat → List Regex.Node × Nat
-  | .empty, next, _ => ([], next)
-  | .chars c, next, base => ([.char c next], base)
-  | .seq a b, next, base =>
-    let (nb, sb) := b.compile next base
-    let (na, sa) := a.compile sb (base + nb.length)
-    (nb ++ na, sa)
-  | .alt a b, next, base =>
-    let (na, sa) := a.compile next (base + 1)
-    let (nb, sb) := b.compile next (base + 1 + na.length)
-    (.split sa sb :: (na ++ nb), base)
-  | .star r, next, base =>
+/-- Thompson's construction: the states for `r` added to `nodes`, numbered from
+`nodes.size`, which go on to state `next` once `r` has matched; and `r`'s first
+state. Each state is added once, so this takes time linear in the result. -/
+def Regex.compile : Regex → Nat → Array Regex.Node → Array Regex.Node × Nat
+  | .empty, next, nodes => (nodes, next)
+  | .chars c, next, nodes =>
+    -- The size first: taken after the push, it would share `nodes`, and the
+    -- push would copy it.
+    let i := nodes.size
+    (nodes.push (.char c next), i)
+  | .seq a b, next, nodes =>
+    let (nodes, sb) := b.compile next nodes
+    a.compile sb nodes
+  | .alt a b, next, nodes =>
+    -- The split at `base` is filled in once both branches have their states.
+    let base := nodes.size
+    let (nodes, sa) := a.compile next (nodes.push .accept)
+    let (nodes, sb) := b.compile next nodes
+    (nodes.set! base (.split sa sb), base)
+  | .star r, next, nodes =>
     -- The split at `base` either goes round `r` again or leaves.
-    let (nr, sr) := r.compile base (base + 1)
-    (.split sr next :: nr, base)
+    let base := nodes.size
+    let (nodes, sr) := r.compile base (nodes.push .accept)
+    (nodes.set! base (.split sr next), base)
 
-/-- The states reachable from `todo` without reading, added to the set `seen`
-(one flag per state). `fuel` bounds the steps; each state is expanded once, so
-twice the number of states, plus `todo`, is enough. -/
-def Regex.closure (nodes : Array Regex.Node) : Nat → List Nat → Array Bool → Array Bool
-  | 0, _, seen => seen
-  | _ + 1, [], seen => seen
-  | fuel + 1, s :: todo, seen =>
-    if seen.getD s true then closure nodes fuel todo seen
-    else match (nodes[s]? : Option Regex.Node) with
-      | some (.split a b) => closure nodes fuel (a :: b :: todo) (seen.set! s true)
-      | _ => closure nodes fuel todo (seen.set! s true)
+/-- An NFA: its states (state 0 accepts) and the state it starts in. -/
+structure Regex.NFA where
+  nodes : Array Regex.Node
+  start : Nat
+  deriving Inhabited
+
+/-- The NFA for `r`. -/
+def Regex.toNFA (r : Regex) : Regex.NFA :=
+  let (nodes, start) := r.compile 0 #[.accept]
+  { nodes, start }
+
+/-- The states reachable from `todo` without reading, added to `active`. The
+states in `active` are those whose mark in `marks` is `gen`, so a new step
+starts with no state active just by using a new `gen`. `fuel` bounds the
+steps; each state is expanded once, so twice the number of states, plus
+`todo`, is enough. -/
+def Regex.NFA.closure (nodes : Array Regex.Node) (gen : Nat) :
+    Nat → List Nat → Array Nat × Array Nat → Array Nat × Array Nat
+  | 0, _, st => st
+  | _ + 1, [], st => st
+  | fuel + 1, s :: todo, (marks, active) =>
+    -- A state out of range counts as already reached, so it is never added.
+    if marks.getD s gen == gen then closure nodes gen fuel todo (marks, active)
+    else
+      let st := (marks.set! s gen, active.push s)
+      match (nodes[s]? : Option Regex.Node) with
+      | some (.split a b) => closure nodes gen fuel (a :: b :: todo) st
+      | _ => closure nodes gen fuel todo st
+
+/-- Whether the NFA, run over the whole of `s`, ends in its accepting state.
+It keeps the states it can be in (`active`), and each step looks only at
+those, so it takes time linear in `s` times the number of states at most. -/
+def Regex.NFA.run (m : Regex.NFA) (s : String) : Bool :=
+  let close (gen : Nat) (todo : List Nat) (marks : Array Nat) :=
+    closure m.nodes gen (2 * m.nodes.size + todo.length + 2) todo (marks, #[])
+  let step (st : Nat × Array Nat × Array Nat) (ch : Char) :=
+    let (gen, marks, active) := st
+    let todo := active.foldr (init := []) fun i todo =>
+      match (m.nodes[i]? : Option Regex.Node) with
+      | some (.char c next) => if c.matches ch then next :: todo else todo
+      | _ => todo
+    (gen + 1, close (gen + 1) todo marks)
+  let (gen, marks, _) := s.toList.foldl step (1, close 1 [m.start] (Array.replicate m.nodes.size 0))
+  marks.getD 0 0 == gen
 
 /-- Whether the whole of `s` matches `r`. -/
 def Regex.matches (r : Regex) (s : String) : Bool :=
-  let (ns, start) := r.compile 0 1
-  let nodes : Array Regex.Node := (Regex.Node.accept :: ns).toArray
-  let close (todo : List Nat) := closure nodes (2 * nodes.size + todo.length + 2) todo
-    (Array.replicate nodes.size false)
-  let step (states : Array Bool) (ch : Char) : Array Bool :=
-    close (nodes.zipIdx.toList.filterMap fun (n, i) => match n with
-      | .char c next => if states.getD i false && c.matches ch then some next else none
-      | _ => none)
-  (s.toList.foldl step (close [start])).getD 0 false
+  r.toNFA.run s
+
+/-- A regular expression with its NFA, built once: what `.regexp` keeps, so
+checking many strings against it compiles it only once. -/
+structure Regex.Compiled where
+  regex : Regex
+  nfa : Regex.NFA
+  nfa_eq : nfa = regex.toNFA
+
+def Regex.Compiled.ofRegex (r : Regex) : Regex.Compiled := ⟨r, r.toNFA, rfl⟩
+
+instance : Inhabited Regex.Compiled := ⟨.ofRegex default⟩
+
+instance : Repr Regex.Compiled where
+  reprPrec c p := Repr.addAppParen ("Regex.Compiled.ofRegex " ++ reprArg c.regex) p
+
+/-- Whether the whole of `s` matches the expression: `Regex.matches`, which
+compiled code replaces by running the NFA already built (`matches_eq`). -/
+def Regex.Compiled.matches (c : Regex.Compiled) (s : String) : Bool :=
+  c.regex.matches s
+
+/-- `matches`, with the NFA already built. -/
+def Regex.Compiled.matchesFast (c : Regex.Compiled) (s : String) : Bool :=
+  c.nfa.run s
+
+@[csimp] theorem Regex.Compiled.matches_eq : @Regex.Compiled.matches = @matchesFast := by
+  funext c s
+  simp only [Regex.Compiled.matches, matchesFast, Regex.matches, c.nfa_eq]
 
 /-! ## Parsing -/
 
@@ -179,14 +243,32 @@ def times (r : Regex) : Nat → Regex
 
 def opt (r : Regex) : Regex := .alt r .empty
 
+/-- `r` up to `n` times, as nested options: `(r(r(r)?)?)?`. This matches what `n`
+copies of `r?` do, but after reading some copies only the next one is open, so
+the NFA has a few states active rather than `n`. -/
+def upTo (r : Regex) : Nat → Regex
+  | 0 => .empty
+  | 1 => opt r
+  | n + 1 => opt (.seq r (upTo r n))
+
+/-- Why a pattern can't be read. `unsupported` when it is a pattern XSD allows
+but cwtch doesn't support yet; then `msg` says what, as a noun phrase. -/
+structure Error where
+  msg : String
+  unsupported : Bool := false
+  deriving Repr, BEq
+
 /-- The parser's state: the characters left. -/
-abbrev P := StateT (List Char) (Except String)
+abbrev P := StateT (List Char) (Except Error)
+
+/-- Stop at a pattern that is not one. -/
+def fail {α : Type} (msg : String) : P α := throw { msg }
 
 def peek : P (Option Char) := return (← get).head?
 def next : P Char := do
   match ← get with
   | c :: cs => set cs; return c
-  | [] => throw "the pattern ends too early"
+  | [] => fail "the pattern ends too early"
 
 /-- After `\`: a class of characters. -/
 def escape : P CharClass := do
@@ -202,13 +284,13 @@ def escape : P CharClass := do
   | 'w' => return neg nonWord
   | 'W' => return nonWord
   | 'p' | 'P' =>
-    unless (← next) == '{' do throw s!"expected \{ after \\{c}"
+    unless (← next) == '{' do fail s!"expected \{ after \\{c}"
     let mut name := ""
     repeat
       match ← next with
       | '}' => break
       | ch => name := name.push ch
-    let set ← liftM (m := Except String) (property name)
+    let set ← liftM (m := Except Error) ((property name).mapError fun msg => { msg })
     return if c == 'p' then set else .not set
   | 'i' => return nameStart
   | 'I' => return .not nameStart
@@ -216,7 +298,7 @@ def escape : P CharClass := do
   | 'C' => return .not nameChar
   | c =>
     if "\\|.-^?*+{}()[]$".contains c then return ofChar c
-    else throw s!"unknown escape \\{c}"
+    else fail s!"unknown escape \\{c}"
 
 /-- A character in a class, as a single character when it is one. -/
 def classChar : P (Option Char ⊕ CharClass) := do
@@ -226,7 +308,7 @@ def classChar : P (Option Char ⊕ CharClass) := do
     match e with
     | .ranges [(a, b)] => if a == b then return .inl (some a) else return .inr e
     | _ => return .inr e
-  else if c == '[' then throw "[ inside a class must be escaped, or follow - for subtraction"
+  else if c == '[' then fail "[ inside a class must be escaped, or follow - for subtraction"
   else return .inl (some c)
 
 /-- After `[`: the class, up to `]`. A class can end with a subtraction,
@@ -240,13 +322,13 @@ partial def charClass : P CharClass := do
     if neg then .not u else u
   let rec items (acc : List CharClass) (first : Bool) : P CharClass := do
     match ← get with
-    | [] => throw "a character class is not closed"
-    | ']' :: _ => if first then throw "an empty character class" else discard next; return build acc
+    | [] => fail "a character class is not closed"
+    | ']' :: _ => if first then fail "an empty character class" else discard next; return build acc
     | '-' :: '[' :: _ =>
-      if first then throw "a class subtraction needs something to subtract from"
+      if first then fail "a class subtraction needs something to subtract from"
       discard next; discard next
       let sub ← charClass
-      unless (← next) == ']' do throw "a class subtraction must come last in the class"
+      unless (← next) == ']' do fail "a class subtraction must come last in the class"
       return .diff (build acc) sub
     | _ =>
       match ← classChar with
@@ -261,10 +343,10 @@ partial def charClass : P CharClass := do
             discard next
             match ← classChar with
             | .inl (some b) =>
-              if b < a then throw s!"the range {a}-{b} is backwards"
+              if b < a then fail s!"the range {a}-{b} is backwards"
               items (acc ++ [.ranges [(a, b)]]) false
-            | _ => throw "a range must end with a single character"
-          | _ => throw "a character class is not closed"
+            | _ => fail "a range must end with a single character"
+          | _ => fail "a character class is not closed"
         else items (acc ++ [ofChar a]) false
   items [] true
 
@@ -275,33 +357,39 @@ def number : P Nat := do
     match ← peek with
     | some c => if c.isDigit then discard next; n := n * 10 + (c.toNat - '0'.toNat); any := true else break
     | none => break
-  unless any do throw "expected a number in {…}"
+  unless any do fail "expected a number in {…}"
   return n
 
 mutual
-partial def regExp : P Regex := do
-  let mut r ← branch
+/-- These return the expression and the number of NFA states it compiles to
+(`Regex.compile`), counted as the expression is read: the expression shares
+the repeated parts of `{n,m}`, but the NFA has a copy of each. -/
+partial def regExp : P (Regex × Nat) := do
+  let mut (r, n) ← branch
   while (← peek) == some '|' do
     discard next
-    r := .alt r (← branch)
-  return r
+    let (b, m) ← branch
+    (r, n) := (.alt r b, n + 1 + m)
+  return (r, n)
 
-partial def branch : P Regex := do
+partial def branch : P (Regex × Nat) := do
   let mut r := Regex.empty
+  let mut n := 0
   repeat
     match ← peek with
     | none | some '|' | some ')' => break
     | some _ =>
-      let p ← piece
+      let (p, m) ← piece
       r := if r matches .empty then p else .seq r p
-  return r
+      n := n + m
+  return (r, n)
 
-partial def piece : P Regex := do
-  let a ← atom
+partial def piece : P (Regex × Nat) := do
+  let (a, n) ← atom
   match ← peek with
-  | some '?' => discard next; return opt a
-  | some '*' => discard next; return .star a
-  | some '+' => discard next; return .seq a (.star a)
+  | some '?' => discard next; return (opt a, n + 1)
+  | some '*' => discard next; return (.star a, n + 1)
+  | some '+' => discard next; return (.seq a (.star a), 2 * n + 1)
   | some '{' =>
     discard next
     let lo ← number
@@ -311,37 +399,46 @@ partial def piece : P Regex := do
         if (← peek) == some '}' then discard next; pure none
         else
           let hi ← number
-          unless (← next) == '}' do throw "expected } after {n,m"
+          unless (← next) == '}' do fail "expected } after {n,m"
           pure (some hi)
-      | _ => throw "expected } or , in {…}"
-    if lo > 1000 || hi.any (· > 1000) then throw "a repetition count above 1000 is not supported yet"
+      | _ => fail "expected } or , in {…}"
+    if lo > 1000 || hi.any (· > 1000) then
+      throw { msg := "a repetition count above 1000", unsupported := true }
     match hi with
-    | none => return .seq (times a lo) (.star a)
+    | none => return (.seq (times a lo) (.star a), lo * n + n + 1)
     | some hi =>
-      if hi < lo then throw s!"in \{{lo},{hi}} the upper bound is below the lower one"
-      return .seq (times a lo) (times (opt a) (hi - lo))
-  | _ => return a
+      if hi < lo then fail s!"in \{{lo},{hi}} the upper bound is below the lower one"
+      return (.seq (times a lo) (upTo a (hi - lo)), lo * n + (hi - lo) * (n + 1))
+  | _ => return (a, n)
 
-partial def atom : P Regex := do
+partial def atom : P (Regex × Nat) := do
   match ← next with
   | '(' =>
     let r ← regExp
-    unless (← next) == ')' do throw "a group is not closed"
+    unless (← next) == ')' do fail "a group is not closed"
     return r
-  | '[' => return .chars (← charClass)
-  | '.' => return .chars (neg (.ranges [('\n', '\n'), ('\r', '\r')]))
-  | '\\' => return .chars (← escape)
+  | '[' => return (.chars (← charClass), 1)
+  | '.' => return (.chars (neg (.ranges [('\n', '\n'), ('\r', '\r')])), 1)
+  | '\\' => return (.chars (← escape), 1)
   | c =>
-    if "?*+{}])".contains c then throw s!"{c} has nothing to apply to; escape it as \\{c}"
-    return .chars (ofChar c)
+    if "?*+{}])".contains c then fail s!"{c} has nothing to apply to; escape it as \\{c}"
+    return (.chars (ofChar c), 1)
 end
 
 end Regex
 
+/-- The most NFA states a pattern may compile to. A repetition copies what it
+repeats, so nested ones multiply: `(a{1000}){1000}` would need a million. -/
+def Regex.maxStates : Nat := 10000
+
 /-- Read an XSD regular expression. -/
-def Regex.parse (pattern : String) : Except String Regex := do
-  let (r, rest) ← Regex.regExp.run pattern.toList
-  unless rest.isEmpty do throw s!"unexpected {rest.head!} in the pattern"
+def Regex.parse (pattern : String) : Except Regex.Error Regex := do
+  let ((r, n), rest) ← Regex.regExp.run pattern.toList
+  unless rest.isEmpty do throw { msg := s!"unexpected {rest.head!} in the pattern" }
+  -- With its accepting state.
+  if n + 1 > maxStates then
+    throw { msg := s!"a pattern that compiles to {n + 1} states, more than {maxStates}",
+            unsupported := true }
   return r
 
 end Cwtch

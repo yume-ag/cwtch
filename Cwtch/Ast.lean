@@ -124,7 +124,7 @@ inductive Ty where
   | neVal (c : CBOR)
   /-- Text matching a regular expression, as `.regexp` adds to a type (RFC 8610
   §3.8.3). `pattern` is the expression as written, for messages. -/
-  | regexp (pattern : String) (r : Regex)
+  | regexp (pattern : String) (r : Regex.Compiled)
   /-- What `.bits ctl` adds to a type: a uint or byte string whose set bits are
   all numbered by `ctl` (RFC 8610 §3.8.2). -/
   | bitsOf (ctl : Ty)

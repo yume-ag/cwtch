@@ -170,6 +170,29 @@ def nai : String := "nai = tstr .regexp \"[A-Za-z0-9]+@[A-Za-z0-9]+(\\\\.[A-Za-z
 #guard check "a = tstr .regexp \"\\\\d{3}-\\\\d{4}\"" "555-0100" matches .ok true
 #guard check "a = tstr .regexp \"\\\\w+\"" "a_b" matches .ok false
 #guard check "a = tstr .regexp \"a+\"" (.bytes [0x61]) matches .ok false
+-- `{n,m}`: the optional copies are nested, `(a(a)?)?`, and match as `a?a?` does.
+#guard check "a = tstr .regexp \"a{1,3}\"" "" matches .ok false
+#guard check "a = tstr .regexp \"a{1,3}\"" "aaa" matches .ok true
+#guard check "a = tstr .regexp \"a{1,3}\"" "aaaa" matches .ok false
+#guard check "a = tstr .regexp \"(ab|a){0,2}b\"" "aabb" matches .ok true
+#guard check "a = tstr .regexp \"(a?){0,3}b\"" "aab" matches .ok true
+#guard check "a = [* tstr .regexp \"[a-z]{0,200}\"]" (.array ["abc", "", "x"]) matches .ok true
+
+/-! ## `.regexp`: patterns too large, and errors
+
+A pattern compiles to at most `Regex.maxStates` NFA states. Nested repetitions
+multiply: `(a{1000}){1000}` would need a million, so it is not supported. -/
+
+#guard problems "a = tstr .regexp \"(a{1000}){1000}\"" ==
+  ["1:18: not supported yet: .regexp with a pattern that compiles to 1000001 states, more than 10000"]
+-- 9999 states and the accepting one: just within the limit.
+#guard (Regex.parse "(a{909}){11}").isOk
+#guard Regex.parse "(a{1000}){10}" matches .error { unsupported := true, .. }
+#guard Regex.parse "a{1001}" matches
+  .error { msg := "a repetition count above 1000", unsupported := true }
+#guard Regex.parse "a{" matches .error { msg := "expected a number in {…}", unsupported := false }
+#guard problems "a = tstr .regexp \"a{1001}\"" ==
+  ["1:18: not supported yet: .regexp with a repetition count above 1000"]
 
 /-! ## `.regexp` is XSD (RFC 8610 §3.8.3)
 

@@ -602,11 +602,10 @@ partial def ctrl (t : Type2) (op : Name) (arg : Type2) : M Ty := do
     match arg with
     | .value (.text p _) pos =>
       match Regex.parse p with
-      | .ok r => return .and base (.regexp p r)
+      | .ok r => return .and base (.regexp p (.ofRegex r))
       | .error e =>
-        if e.endsWith " is not supported yet" then
-          unsupported pos s!".regexp with {(e.dropEnd " is not supported yet".length).toString}"
-        else err pos s!"this is not a regular expression .regexp accepts: {e}"
+        if e.unsupported then unsupported pos s!".regexp with {e.msg}"
+        else err pos s!"this is not a regular expression .regexp accepts: {e.msg}"
     | _ => err op.pos ".regexp needs a text string, the regular expression"
   -- RFC 8610 §3.8.6, with a controller that is a single integer.
   | "lt" | "le" | "gt" | "ge" =>
