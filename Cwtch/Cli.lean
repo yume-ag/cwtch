@@ -423,11 +423,11 @@ def generateInvalid (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Conf
     match o.format with
     | .text => IO.println s!"{CBOR.toDiag value}  ({c.kind} at {c.site.path.label}; fails at {fp}: {reason})"
     | .json =>
-      IO.println (Json.obj [("index", .num i), ("rule", .str root), ("result", .str "invalid"),
-        ("hex", .str (hex bytes)), ("diag", .str (CBOR.toDiag value)),
-        ("change", .obj [("kind", .str c.kind), ("path", .str c.site.path.label),
-          ("target", .str c.site.target.describe)]),
-        ("failure", .obj [("path", .str fp), ("reason", .str reason), ("relation", .str c.relation.name)])]).render
+      IO.println (Json.line ("index", .num i) root "invalid"
+        [("hex", some (.str (hex bytes))), ("diag", some (.str (CBOR.toDiag value))),
+         ("change", some (.obj [("kind", .str c.kind), ("path", .str c.site.path.label),
+           ("target", .str c.site.target.describe)])),
+         ("failure", some (failureJson (fp, reason) [("relation", .str c.relation.name)]))]).render
     if let some dir := o.out then writeOut s!"{dir}/{fileNumber i}.cbor" bytes
   let t := n.tally
   let missed := n.missed
@@ -462,14 +462,13 @@ def generateVariants (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Con
         | none => s!"meets {", ".intercalate c.meets}"
       IO.println s!"{e.toDiag}  ({c.variant.change.name} at {place}; {why})"
     | .json =>
-      IO.println (Json.objOpt [("index", some (.num i)), ("rule", some (.str root)),
-        ("result", some (.str "valid")), ("hex", some (.str (hex bytes))), ("diag", some (.str e.toDiag)),
-        ("change", some (.obj [("kind", .str c.variant.change.name), ("path", .str place),
-          ("keeps", .bool c.keeps)])),
-        ("profiles", some (.arr (c.meets.map .str))),
-        ("profile", o.encoding.map (.str ·.describe)),
-        ("breaks", c.broken.map fun (n, v) => .obj [("rule", .str n), ("path", .str (CBOR.pathLabel v.path)),
-          ("offset", .num v.offset), ("detail", .str v.detail)])]).render
+      IO.println (Json.line ("index", .num i) root "valid"
+        [("hex", some (.str (hex bytes))), ("diag", some (.str e.toDiag)),
+         ("change", some (.obj [("kind", .str c.variant.change.name), ("path", .str place),
+           ("keeps", .bool c.keeps)])),
+         ("profiles", some (.arr (c.meets.map .str))),
+         ("profile", o.encoding.map (.str ·.describe)),
+         ("breaks", c.broken.map fun (n, v) => v.toJson (CBOR.pathLabel v.path) (rule := n))]).render
     if let some dir := o.out then writeOut s!"{dir}/{fileNumber i}.cbor" bytes
   let t := r.tally
   let more := if r.cases.size < o.count then s!" (asked for {o.count})" else ""
@@ -506,10 +505,9 @@ def generate (o : Opts) : CliM Unit := do
       let why := match failure with | some (p, m) => s!"  (refused at {p}: {m})" | none => ""
       IO.println s!"{if refused then "refused: " else ""}{CBOR.toDiag v}{why}"
     | .json =>
-      IO.println (Json.objOpt [("index", some (.num i)), ("rule", some (.str root)),
-        ("result", some (.str (if refused then "refused" else "valid"))),
-        ("hex", some (.str (hex bytes))), ("diag", some (.str (CBOR.toDiag v))),
-        ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]).render
+      IO.println (Json.line ("index", .num i) root (if refused then "refused" else "valid")
+        [("hex", some (.str (hex bytes))), ("diag", some (.str (CBOR.toDiag v))),
+         ("failure", failure.map (failureJson ·))]).render
     if let some dir := o.out then
       writeOut s!"{dir}/{if refused then "refused/" else ""}{fileNumber i}.cbor" bytes
   let mut kept := 0

@@ -80,33 +80,47 @@ def Outcome.isError : Outcome → Bool
   | .unknown | .error _ => true
   | _ => false
 
+/-! ## As JSON -/
+
+/-- A line of JSON Lines about one value: what it is (`file` or `index`),
+the rule, the result, then `fields`, without those that are `none`. -/
+def Json.line (what : String × Json) (root result : String) (fields : List (String × Option Json) := []) :
+    Json :=
+  Json.objOpt ([(what.1, some what.2), ("rule", some (.str root)), ("result", some (.str result))] ++ fields)
+
+/-- Where a value fails and why, as JSON, then `more`. -/
+def failureJson (failure : String × String) (more : List (String × Json) := []) : Json :=
+  .obj ([("path", .str failure.1), ("reason", .str failure.2)] ++ more)
+
+/-- A part that breaks a rule of a profile, as JSON: the rule (by default its
+name), the part's path, the byte string it is in if any, its offset and the
+detail, then `more`. -/
+def CBOR.Violation.toJson (v : CBOR.Violation) (path : String) (embedded : Option String := none)
+    (rule := v.rule.name) (more : List (String × Option Json) := []) : Json :=
+  Json.objOpt ([("rule", some (.str rule)), ("path", some (.str path)), ("embedded", embedded.map .str),
+    ("offset", some (.num v.offset)), ("detail", some (.str v.detail))] ++ more)
+
+/-- An encoding failure as JSON, with the part if `part`. -/
+def Strict.EncodingFailure.toJson (f : Strict.EncodingFailure) (part : Bool) : Json :=
+  f.violation.toJson f.location f.embeddedLabel?
+    (more := [("part", if part then f.part.get.map .str else none)])
+
 /-- One input's outcome as a line of JSON Lines, with its tree if `full`. -/
 def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
-  | .valid tree =>
-    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "valid")),
-      ("tree", tree.map Annot.toJson)]
+  | .valid tree => Json.line ("file", .str path) root "valid" [("tree", tree.map Annot.toJson)]
   | .invalid failure tree =>
-    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "invalid")),
-      ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)]),
-      ("tree", if full then some tree.toJson else none)]
+    Json.line ("file", .str path) root "invalid"
+      [("failure", failure.map (failureJson ·)), ("tree", if full then some tree.toJson else none)]
   | .encoding profile f schema failure all =>
-    let violation (f : Strict.EncodingFailure) (part : Bool) : Json :=
-      Json.objOpt [("rule", some (.str f.violation.rule.name)),
-        ("path", some (.str f.location)), ("embedded", f.embeddedLabel?.map .str),
-        ("offset", some (.num f.violation.offset)), ("detail", some (.str f.violation.detail)),
-        ("part", if part then f.part.get.map .str else none)]
-    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "encoding")),
-      ("profile", some (.str profile)),
-      ("encoding", some (violation f true)),
-      ("violations", if all.isEmpty then none else some (.arr (all.map (violation · false)))),
-      ("schema", some (.str (match schema with
-        | some true => "valid" | some false => "invalid" | none => "unknown"))),
-      ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]
-  | .unknown =>
-    .obj [("file", .str path), ("rule", .str root), ("result", .str "unknown"),
-      ("error", .str outOfFuelMsg)]
-  | .error msg =>
-    .obj [("file", .str path), ("rule", .str root), ("result", .str "error"), ("error", .str msg)]
+    Json.line ("file", .str path) root "encoding"
+      [("profile", some (.str profile)),
+       ("encoding", some (f.toJson true)),
+       ("violations", if all.isEmpty then none else some (.arr (all.map (·.toJson false)))),
+       ("schema", some (.str (match schema with
+         | some true => "valid" | some false => "invalid" | none => "unknown"))),
+       ("failure", failure.map (failureJson ·))]
+  | .unknown => Json.line ("file", .str path) root "unknown" [("error", some (.str outOfFuelMsg))]
+  | .error msg => Json.line ("file", .str path) root "error" [("error", some (.str msg))]
 
 /-- One input's outcome as text, the lines without a final newline: for
 standard error if `isError`, otherwise for standard output. -/
