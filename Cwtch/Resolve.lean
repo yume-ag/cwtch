@@ -463,6 +463,55 @@ def valueTy (pos : Pos) : Value → M Ty
   | .float src => return .floatLit (← floatLit pos src)
   | .bytes _ b _ => pure (.bytesLit b)
 
+/-- `#mt` or `#mt.ai` (RFC 8610 §3.6): a major type, with an additional
+information value. -/
+def major : Nat → Option Nat → Pos → M Ty
+  | 0, none, _ => pure .uint
+  | 1, none, _ => pure .nint
+  | 2, none, _ => pure .bstr
+  | 3, none, _ => pure .tstr
+  | 4, none, _ => pure (.array (.entry .many .any))
+  | 5, none, _ => pure (.map (.kv .many .any .any false))
+  | 7, some 20, _ => pure (.boolLit false)
+  | 7, some 21, _ => pure (.boolLit true)
+  | 7, some 22, _ => pure .null
+  | 7, some 25, _ => pure (.floatW .half)
+  | 7, some 26, _ => pure (.floatW .single)
+  | 7, some 27, _ => pure (.floatW .double)
+  | 7, some 23, _ => pure .undefined
+  | 6, none, _ => pure (.tagIn .uint .any)
+  | 6, some n, _ => pure (.tag n .any)
+  -- Any simple value or float (a float of any width fits in a double).
+  | 7, none, _ => pure (.alt (.simpleIn 0 255) (.floatW .double))
+  | 7, some 24, _ => pure (.simpleIn 32 255)
+  | 7, some ai, pos =>
+    if ai < 20 then pure (.simpleIn ai ai)
+    else err pos s!"#7.{ai} isn't a value: the additional information {ai} is reserved"
+  -- `#mt.ai` for the other major types: the items whose argument can be
+  -- written with additional information `ai` (RFC 8610 §2.2.3, §3.6), so
+  -- `#0.24` is 0 to 255, preferred serialization or not.
+  | mt, some ai, pos => do
+    let (lo, hi) ← match ai with
+      | 24 => pure (0, 2 ^ 8 - 1)
+      | 25 => pure (0, 2 ^ 16 - 1)
+      | 26 => pure (0, 2 ^ 32 - 1)
+      | 27 => pure (0, 2 ^ 64 - 1)
+      | 31 =>
+        if 2 ≤ mt && mt ≤ 5 then unsupported pos s!"#{mt}.31: indefinite lengths, which validation can't see"
+        else err pos s!"#{mt}.31 isn't a value: the additional information 31 is reserved for major type {mt}"
+      | _ =>
+        if ai < 24 then pure (ai, ai)
+        else err pos s!"#{mt}.{ai} isn't a value: the additional information {ai} is reserved"
+    match mt with
+    | 0 => return if lo == hi then .intLit lo else .range lo hi
+    | 1 => return if lo == hi then .intLit (-1 - lo) else .range (-1 - (hi : Int)) (-1 - (lo : Int))
+    | 2 => return .size .bstr lo hi
+    | 3 => return .size .tstr lo hi
+    | 4 => return .array (.entry ⟨lo, some hi⟩ .any)
+    | 5 => return .map (.kv ⟨lo, some hi⟩ .any .any false)
+    | _ => err pos s!"#{mt}.{ai}: there is no major type {mt}"
+  | mt, none, pos => err pos s!"#{mt}: there is no major type {mt}"
+
 mutual
 /-- Rule `n` of these files, used as a type with arguments `args`: its
 definitions, lowered, with references to rules that are just another name
@@ -522,7 +571,7 @@ partial def unwrapped (n : Name) (args : List (Ty ⊕ Group)) : M (Ty ⊕ Group)
       | some t => if args.isEmpty then pure t else err n.pos s!"{n.str} is not generic"
       | none => err n.pos s!"unknown rule {n.str}"
   match t with
-  | .tag _ t | .tagIn _ t => return .inl t
+  | .tagIn _ t => return .inl t
   | .array g | .map g => return .inr g
   -- A chain of names that ends at an external rule.
   | .ref m _ => unsupported n.pos (inOther m)
@@ -552,66 +601,71 @@ partial def ty1 : Type1 → M Ty
         | some i => return .param i
         | none => return .intLit (← bound t)
       return .rangeOf (← side pl lo) (← side ph hi) incl
-  | .ctrl t op arg => do
-    match op.str with
-    | "size" =>
-      let base ← ty2 t
-      checkTarget op.pos "size" base [.uint, .bytes, .text] "text strings, byte strings and unsigned integers"
-      let nat (i : Int) : M Nat := do
-        if i < 0 then err op.pos ".size can't be negative" else pure i.toNat
-      -- The controller is a type: a choice of sizes and ranges of sizes. Each
-      -- is a span `lo .. hi`, or none if it is empty.
-      let span : Type1 → M (Option (Nat × Nat))
-        | .range lo incl hi => do
-          let l ← nat (← bound lo)
-          let h ← bound hi
-          let h := if incl then h else h - 1
-          return if h < l then none else some (l, h.toNat)
-        | .plain t2 => do let n ← nat (← bound t2); return some (n, n)
-        | _ => err op.pos ".size needs a size, a range of sizes, or a choice of them"
-      let alts : List Type1 := match arg with
-        | .paren (.choice ts) => ts
-        | t2 => [.plain t2]
-      let spans := (← alts.mapM span).filterMap id
-      if spans.isEmpty then return .nothing ".size with no sizes"
-      return .and base (altAll (spans.map fun (l, h) => .sizeIn l h))
-    | "cbor" | "cborseq" =>
-      let base ← ty2 t
-      checkTarget op.pos op.str base [.bytes] "byte strings"
-      return .cbor base (← ty2 arg) (op.str == "cborseq")
-    -- RFC 8610 §3.8.5: both have the semantics of an intersection.
-    | "and" | "within" => return .and (← ty2 t) (← ty2 arg)
-    | "bits" => return .bits (← ty2 t) (← ty2 arg)
-    -- RFC 8610 §3.8.3, with the expression as a text literal.
-    | "regexp" =>
-      let base ← ty2 t
-      match arg with
-      | .value (.text p _) pos =>
-        match Regex.parse p with
-        | .ok r => return .and base (.regexp p r)
-        | .error e =>
-          if e.endsWith " is not supported yet" then
-            unsupported pos s!".regexp with {(e.dropEnd " is not supported yet".length).toString}"
-          else err pos s!"this is not a regular expression .regexp accepts: {e}"
-      | _ => err op.pos ".regexp needs a text string, the regular expression"
-    -- RFC 8610 §3.8.6, with a controller that is a single integer.
-    | "lt" | "le" | "gt" | "ge" =>
-      let cmp : CmpOp := match op.str with
-        | "lt" => .lt | "le" => .le | "gt" => .gt | _ => .ge
-      let base ← ty2 t
-      checkTarget op.pos op.str base DataKind.numbers "numbers"
-      let n ← match arg with
-        | .value (.float src) pos => floatLit pos src
-        | _ => pure (Num.ofInt (← bound arg))
-      return .and base (.cmp cmp n)
-    -- `.default` implies `.ne` (§3.8.6): the default value isn't sent.
-    | "eq" | "ne" | "default" =>
-      let base ← ty2 t
-      let eq := op.str == "eq"
-      let some c ← controllerValue arg |
-        err op.pos s!".{op.str} needs a single value as its controller: a number, a text or byte string, true, false, null, undefined, or an array, map or tag of them"
-      return .and base (if eq then .eqVal c else .neVal c)
-    | o => unsupported op.pos s!"the control operator .{o}"
+  | .ctrl t op arg => ctrl t op arg
+
+/-- `t .op arg`, a control operator (RFC 8610 §3.8). -/
+partial def ctrl (t : Type2) (op : Name) (arg : Type2) : M Ty := do
+  match op.str with
+  | "size" => size op (← ty2 t) arg
+  | "cbor" | "cborseq" =>
+    let base ← ty2 t
+    checkTarget op.pos op.str base [.bytes] "byte strings"
+    return .cbor base (← ty2 arg) (op.str == "cborseq")
+  -- RFC 8610 §3.8.5: both have the semantics of an intersection.
+  | "and" | "within" => return .and (← ty2 t) (← ty2 arg)
+  | "bits" => return .bits (← ty2 t) (← ty2 arg)
+  -- RFC 8610 §3.8.3, with the expression as a text literal.
+  | "regexp" =>
+    let base ← ty2 t
+    match arg with
+    | .value (.text p _) pos =>
+      match Regex.parse p with
+      | .ok r => return .and base (.regexp p r)
+      | .error e =>
+        if e.endsWith " is not supported yet" then
+          unsupported pos s!".regexp with {(e.dropEnd " is not supported yet".length).toString}"
+        else err pos s!"this is not a regular expression .regexp accepts: {e}"
+    | _ => err op.pos ".regexp needs a text string, the regular expression"
+  -- RFC 8610 §3.8.6, with a controller that is a single integer.
+  | "lt" | "le" | "gt" | "ge" =>
+    let cmp : CmpOp := match op.str with
+      | "lt" => .lt | "le" => .le | "gt" => .gt | _ => .ge
+    let base ← ty2 t
+    checkTarget op.pos op.str base DataKind.numbers "numbers"
+    let n ← match arg with
+      | .value (.float src) pos => floatLit pos src
+      | _ => pure (Num.ofInt (← bound arg))
+    return .and base (.cmp cmp n)
+  -- `.default` implies `.ne` (§3.8.6): the default value isn't sent.
+  | "eq" | "ne" | "default" =>
+    let base ← ty2 t
+    let eq := op.str == "eq"
+    let some c ← controllerValue arg |
+      err op.pos s!".{op.str} needs a single value as its controller: a number, a text or byte string, true, false, null, undefined, or an array, map or tag of them"
+    return .and base (if eq then .eqVal c else .neVal c)
+  | o => unsupported op.pos s!"the control operator .{o}"
+
+/-- `base .size arg` (RFC 8610 §3.8.1), where `op` is the `.size` itself. -/
+partial def size (op : Name) (base : Ty) (arg : Type2) : M Ty := do
+  checkTarget op.pos "size" base [.uint, .bytes, .text] "text strings, byte strings and unsigned integers"
+  let nat (i : Int) : M Nat := do
+    if i < 0 then err op.pos ".size can't be negative" else pure i.toNat
+  -- The controller is a type: a choice of sizes and ranges of sizes. Each
+  -- is a span `lo .. hi`, or none if it is empty.
+  let span : Type1 → M (Option (Nat × Nat))
+    | .range lo incl hi => do
+      let l ← nat (← bound lo)
+      let h ← bound hi
+      let h := if incl then h else h - 1
+      return if h < l then none else some (l, h.toNat)
+    | .plain t2 => do let n ← nat (← bound t2); return some (n, n)
+    | _ => err op.pos ".size needs a size, a range of sizes, or a choice of them"
+  let alts : List Type1 := match arg with
+    | .paren (.choice ts) => ts
+    | t2 => [.plain t2]
+  let spans := (← alts.mapM span).filterMap id
+  if spans.isEmpty then return .nothing ".size with no sizes"
+  return .and base (altAll (spans.map fun (l, h) => .sizeIn l h))
 
 /-- The single value the controller of `.eq`, `.ne` or `.default` stands for, as
 a data item: its type, lowered, if that has one value (`Ty.singleton?`),
@@ -684,51 +738,7 @@ partial def ty2 : Type2 → M Ty
       | n => if n.isPrim then pure (.tagIn n c)
         else err pos "the number of a tag must be a choice of integers, ranges or primitive types such as uint"
     tags (← ty0 num)
-  | .major 0 none _ => pure .uint
-  | .major 1 none _ => pure .nint
-  | .major 2 none _ => pure .bstr
-  | .major 3 none _ => pure .tstr
-  | .major 4 none _ => pure (.array (.entry .many .any))
-  | .major 5 none _ => pure (.map (.kv .many .any .any false))
-  | .major 7 (some 20) _ => pure (.boolLit false)
-  | .major 7 (some 21) _ => pure (.boolLit true)
-  | .major 7 (some 22) _ => pure .null
-  | .major 7 (some 25) _ => pure (.floatW .half)
-  | .major 7 (some 26) _ => pure (.floatW .single)
-  | .major 7 (some 27) _ => pure (.floatW .double)
-  | .major 7 (some 23) _ => pure .undefined
-  | .major 6 none _ => pure (.tagIn .uint .any)
-  | .major 6 (some n) _ => pure (.tag n .any)
-  -- Any simple value or float (a float of any width fits in a double).
-  | .major 7 none _ => pure (.alt (.simpleIn 0 255) (.floatW .double))
-  | .major 7 (some 24) _ => pure (.simpleIn 32 255)
-  | .major 7 (some ai) pos =>
-    if ai < 20 then pure (.simpleIn ai ai)
-    else err pos s!"#7.{ai} isn't a value: the additional information {ai} is reserved"
-  -- `#mt.ai` for the other major types: the items whose argument can be
-  -- written with additional information `ai` (RFC 8610 §2.2.3, §3.6), so
-  -- `#0.24` is 0 to 255, preferred serialization or not.
-  | .major mt (some ai) pos => do
-    let (lo, hi) ← match ai with
-      | 24 => pure (0, 2 ^ 8 - 1)
-      | 25 => pure (0, 2 ^ 16 - 1)
-      | 26 => pure (0, 2 ^ 32 - 1)
-      | 27 => pure (0, 2 ^ 64 - 1)
-      | 31 =>
-        if 2 ≤ mt && mt ≤ 5 then unsupported pos s!"#{mt}.31: indefinite lengths, which validation can't see"
-        else err pos s!"#{mt}.31 isn't a value: the additional information 31 is reserved for major type {mt}"
-      | _ =>
-        if ai < 24 then pure (ai, ai)
-        else err pos s!"#{mt}.{ai} isn't a value: the additional information {ai} is reserved"
-    match mt with
-    | 0 => return if lo == hi then .intLit lo else .range lo hi
-    | 1 => return if lo == hi then .intLit (-1 - lo) else .range (-1 - (hi : Int)) (-1 - (lo : Int))
-    | 2 => return .size .bstr lo hi
-    | 3 => return .size .tstr lo hi
-    | 4 => return .array (.entry ⟨lo, some hi⟩ .any)
-    | 5 => return .map (.kv ⟨lo, some hi⟩ .any .any false)
-    | _ => err pos s!"#{mt}.{ai}: there is no major type {mt}"
-  | .major mt none pos => err pos s!"#{mt}: there is no major type {mt}"
+  | .major mt ai pos => major mt ai pos
   | .any _ => pure .any
 
 partial def grp : Group0 → M Group
