@@ -1,5 +1,6 @@
 import Cwtch.CBOR.Encode
 import Cwtch.CBOR.Decode
+import Cwtch.Util
 
 /-!
 # The decoder reads exactly the encodings
@@ -467,19 +468,15 @@ theorem chunk_inv {α : Type} [Content α] (bytes : α → List UInt8)
     {n : Nat} {bs : List UInt8} {c : Chunk α} {rest : List UInt8}
     (h : chunk start w n bs = .ok (c, rest)) :
     c.w = w ∧ (bytes c.val).length = n ∧ bs = bytes c.val ++ rest := by
-  unfold chunk at h
-  cases ht : take n bs with
-  | error => simp [ht, bind, Except.bind] at h
-  | ok p =>
-    obtain ⟨b, bs'⟩ := p
-    obtain ⟨hl, rfl⟩ := take_inv ht
-    simp only [ht, bind, Except.bind] at h
-    split at h
-    · rename_i a hr
-      simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      simp [hb _ _ hr, hl]
-    · simp [fail] at h
+  rw [chunk, Except.bind_eq_ok] at h
+  obtain ⟨⟨b, bs'⟩, ht, h⟩ := h
+  obtain ⟨hl, rfl⟩ := take_inv ht
+  dsimp only at h
+  split at h
+  · rename_i a hr
+    cases h
+    simp [hb _ _ hr, hl]
+  · simp [fail] at h
 
 theorem chunks_inv {α : Type} [Content α] (bytes : α → List UInt8)
     (hb : ∀ b a, Content.read b = some a → bytes a = b) (mt : Nat) :
@@ -492,41 +489,29 @@ theorem chunks_inv {α : Type} [Content α] (bytes : α → List UInt8)
   | k + 1, b :: bs, cs, rest, h => by
     unfold chunks at h
     split at h
-    · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+    · cases h
       simp_all [Str.fits, Str.chunks]
     split at h
     · simp [fail] at h
     rename_i hmt
-    cases ha : argument (b :: bs) (b &&& 31).toNat bs with
-    | error => rw [ha] at h; simp [bind, Except.bind] at h
-    | ok p =>
-      obtain ⟨arg, bs'⟩ := p
-      rw [ha] at h; simp only [bind, Except.bind] at h
-      split at h
-      · rename_i w n _ heq
-        simp only [Prod.mk.injEq] at heq
-        obtain ⟨rfl, rfl⟩ := heq
-        obtain ⟨hf, hhead⟩ := head_of_argument ha
-        cases hc : (chunk (b :: bs) w n bs' : Except Failure (Chunk α × List UInt8)) with
-        | error => simp [hc] at h
-        | ok q =>
-          obtain ⟨c, bs''⟩ := q
-          obtain ⟨rfl, hl, rfl⟩ := chunk_inv bytes hb hc
-          simp only [hc] at h
-          cases hcs : (chunks mt k bs'' : Except Failure (List (Chunk α) × List UInt8)) with
-          | error => simp [hcs] at h
-          | ok r =>
-            obtain ⟨cs', rest'⟩ := r
-            simp only [hcs, Except.ok.injEq, Prod.mk.injEq] at h
-            obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨hf', rfl⟩ := chunks_inv bytes hb mt k bs'' cs' rest' hcs
-            simp only [Decidable.not_not] at hmt
-            refine ⟨?_, ?_⟩
-            · simp_all [Str.fits, Str.chunks]
-            · rw [hhead, hmt]
-              simp [Str.serialize.chunk, hl]
-      · simp [fail] at h
+    simp only [Decidable.not_not] at hmt
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨arg, bs'⟩, ha, h⟩ := h
+    split at h
+    · rename_i w n _ heq
+      cases heq
+      obtain ⟨hf, hhead⟩ := head_of_argument ha
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨c, bs''⟩, hc, h⟩ := h
+      obtain ⟨rfl, hl, rfl⟩ := chunk_inv bytes hb hc
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨cs', rest'⟩, hcs, h⟩ := h
+      cases h
+      obtain ⟨hf', rfl⟩ := chunks_inv bytes hb mt k _ _ _ hcs
+      refine ⟨by simp_all [Str.fits, Str.chunks], ?_⟩
+      rw [hhead, hmt]
+      simp [Str.serialize.chunk, hl]
+    · simp [fail] at h
 
 theorem float_inv {w : FloatWidth} {bs : List UInt8} {e : Encoded} {rest : List UInt8}
     (h : Decode.float w bs = .ok (e, rest)) :
@@ -587,137 +572,106 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
     · rename_i h7
       rw [← initial_split ib, h7]
       exact simple_inv h
-    cases ha : argument (ib :: bs) (ib &&& 31).toNat bs with
-    | error => rw [ha] at h; simp [bind, Except.bind] at h
-    | ok p =>
-    obtain ⟨arg, bs'⟩ := p
-    rw [ha] at h; simp only [bind, Except.bind] at h
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨arg, bs'⟩, ha, h⟩ := h
+    dsimp only at h
     split at h
     -- Integers
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
-      simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+      cases h
       rw [hmt] at hhead
       exact ⟨by simp [wellFormed, hf], by simp [serialize, hhead]⟩
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
-      simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+      cases h
       rw [hmt] at hhead
       exact ⟨by simp [wellFormed, hf], by simp [serialize, hhead]⟩
     -- Byte strings
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
       rw [hmt] at hhead
-      cases hc : (chunk (ib :: bs) w n bs' : Except Failure (Chunk (List UInt8) × List UInt8)) with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨c, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hw, hl, rfl⟩ := chunk_inv id (fun _ _ h => bytes_read_list h) hc
-        subst hw hl
-        exact ⟨by simpa [wellFormed, Str.fits, Str.chunks] using hf,
-          by simp [serialize, Str.serialize, Str.serialize.chunk, hhead]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨c, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hw, hl, rfl⟩ := chunk_inv id (fun _ _ h => bytes_read_list h) hc
+      subst hw hl
+      exact ⟨by simpa [wellFormed, Str.fits, Str.chunks] using hf,
+        by simp [serialize, Str.serialize, Str.serialize.chunk, hhead]⟩
     · rename_i _ _ hmt
       obtain ⟨h31, rfl⟩ := argument_none ha
       have hib : ib = initial 2 31 := by rw [← initial_split ib, hmt, h31]
-      cases hc : (chunks 2 budget bs' : Except Failure (List (Chunk (List UInt8)) × List UInt8)) with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨cs, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hf, rfl⟩ := chunks_inv id (fun _ _ h => bytes_read_list h) 2 _ _ _ _ hc
-        exact ⟨by simpa [wellFormed] using hf, by simp [serialize, Str.serialize, hib]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨cs, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hf, rfl⟩ := chunks_inv id (fun _ _ h => bytes_read_list h) 2 _ _ _ _ hc
+      exact ⟨by simpa [wellFormed] using hf, by simp [serialize, Str.serialize, hib]⟩
     -- Text strings
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
       rw [hmt] at hhead
-      cases hc : (chunk (ib :: bs) w n bs' : Except Failure (Chunk String × List UInt8)) with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨c, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hw, hl, rfl⟩ := chunk_inv utf8 (fun _ _ h => bytes_read_text h) hc
-        subst hw hl
-        exact ⟨by simpa [wellFormed, Str.fits, Str.chunks] using hf,
-          by simp [serialize, Str.serialize, Str.serialize.chunk, hhead]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨c, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hw, hl, rfl⟩ := chunk_inv utf8 (fun _ _ h => bytes_read_text h) hc
+      subst hw hl
+      exact ⟨by simpa [wellFormed, Str.fits, Str.chunks] using hf,
+        by simp [serialize, Str.serialize, Str.serialize.chunk, hhead]⟩
     · rename_i _ _ hmt
       obtain ⟨h31, rfl⟩ := argument_none ha
       have hib : ib = initial 3 31 := by rw [← initial_split ib, hmt, h31]
-      cases hc : (chunks 3 budget bs' : Except Failure (List (Chunk String) × List UInt8)) with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨cs, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hf, rfl⟩ := chunks_inv utf8 (fun _ _ h => bytes_read_text h) 3 _ _ _ _ hc
-        exact ⟨by simpa [wellFormed] using hf, by simp [serialize, Str.serialize, hib]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨cs, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hf, rfl⟩ := chunks_inv utf8 (fun _ _ h => bytes_read_text h) 3 _ _ _ _ hc
+      exact ⟨by simpa [wellFormed] using hf, by simp [serialize, Str.serialize, hib]⟩
     -- Arrays
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
       rw [hmt] at hhead
-      cases hc : items budget d n bs' with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨xs, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hwf, rfl, rfl⟩ := items_inv budget d _ _ _ _ hc
-        exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
-          by simp [serialize, Length.head, Length.trailer, hhead]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨xs, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hwf, rfl, rfl⟩ := items_inv budget d _ _ _ _ hc
+      exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
+        by simp [serialize, Length.head, Length.trailer, hhead]⟩
     · rename_i _ _ hmt
       obtain ⟨h31, rfl⟩ := argument_none ha
       have hib : ib = initial 4 31 := by rw [← initial_split ib, hmt, h31]
-      cases hc : itemsUntilBreak budget d budget bs' with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨xs, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hwf, rfl⟩ := itemsUntilBreak_inv budget d _ _ _ _ hc
-        exact ⟨by simp [wellFormed, Length.fits, hwf],
-          by simp [serialize, Length.head, Length.trailer, hib]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨xs, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hwf, rfl⟩ := itemsUntilBreak_inv budget d _ _ _ _ hc
+      exact ⟨by simp [wellFormed, Length.fits, hwf],
+        by simp [serialize, Length.head, Length.trailer, hib]⟩
     -- Maps
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
       rw [hmt] at hhead
-      cases hc : pairs budget d n bs' with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨kvs, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hwf, rfl, rfl⟩ := pairs_inv budget d _ _ _ _ hc
-        exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
-          by simp [serialize, Length.head, Length.trailer, hhead]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨kvs, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hwf, rfl, rfl⟩ := pairs_inv budget d _ _ _ _ hc
+      exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
+        by simp [serialize, Length.head, Length.trailer, hhead]⟩
     · rename_i _ _ hmt
       obtain ⟨h31, rfl⟩ := argument_none ha
       have hib : ib = initial 5 31 := by rw [← initial_split ib, hmt, h31]
-      cases hc : pairsUntilBreak budget d budget bs' with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨kvs, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hwf, rfl⟩ := pairsUntilBreak_inv budget d _ _ _ _ hc
-        exact ⟨by simp [wellFormed, Length.fits, hwf],
-          by simp [serialize, Length.head, Length.trailer, hib]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨kvs, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hwf, rfl⟩ := pairsUntilBreak_inv budget d _ _ _ _ hc
+      exact ⟨by simp [wellFormed, Length.fits, hwf],
+        by simp [serialize, Length.head, Length.trailer, hib]⟩
     -- Tags
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
       rw [hmt] at hhead
-      cases hc : item budget d bs' with
-      | error => rw [hc] at h; simp at h
-      | ok q =>
-        obtain ⟨v, rest'⟩ := q
-        rw [hc] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hwf, rfl⟩ := item_inv budget d _ _ _ hc
-        exact ⟨by simp [wellFormed, hf, hwf], by simp [serialize, hhead]⟩
+      rw [Except.bind_eq_ok] at h
+      obtain ⟨⟨v, rest'⟩, hc, h⟩ := h
+      cases h
+      obtain ⟨hwf, rfl⟩ := item_inv budget d _ _ _ hc
+      exact ⟨by simp [wellFormed, hf, hwf], by simp [serialize, hhead]⟩
     -- No indefinite length, and no other major type
     all_goals simp [fail] at h
 
@@ -727,25 +681,17 @@ theorem items_inv (budget d : Nat) : ∀ (n : Nat) (bs : List UInt8) (xs : List 
     items budget d n bs = .ok (xs, rest) →
       wellFormedList xs = true ∧ xs.length = n ∧ bs = serializeList xs ++ rest
   | 0, bs, xs, rest, h => by
-    simp only [items, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
+    rw [items] at h; cases h
     simp [wellFormedList, serializeList]
   | n + 1, bs, xs, rest, h => by
-    simp only [items, bind, Except.bind] at h
-    cases hx : item budget d bs with
-    | error => rw [hx] at h; simp at h
-    | ok q =>
-      obtain ⟨x, bs'⟩ := q
-      rw [hx] at h; simp only at h
-      cases hxs : items budget d n bs' with
-      | error => rw [hxs] at h; simp at h
-      | ok r =>
-        obtain ⟨xs', rest'⟩ := r
-        rw [hxs] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hw, rfl⟩ := item_inv budget d _ _ _ hx
-        obtain ⟨hws, rfl, rfl⟩ := items_inv budget d _ _ _ _ hxs
-        simp [wellFormedList, serializeList, hw, hws]
+    rw [items, Except.bind_eq_ok] at h
+    obtain ⟨⟨x, bs'⟩, hx, h⟩ := h
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨xs', rest'⟩, hxs, h⟩ := h
+    cases h
+    obtain ⟨hw, rfl⟩ := item_inv budget d _ _ _ hx
+    obtain ⟨hws, rfl, rfl⟩ := items_inv budget d _ _ _ _ hxs
+    simp [wellFormedList, serializeList, hw, hws]
   termination_by n => (d, n + 1)
 
 theorem pairs_inv (budget d : Nat) :
@@ -753,31 +699,20 @@ theorem pairs_inv (budget d : Nat) :
       pairs budget d n bs = .ok (kvs, rest) →
       wellFormedPairs kvs = true ∧ kvs.length = n ∧ bs = serializePairs kvs ++ rest
   | 0, bs, kvs, rest, h => by
-    simp only [pairs, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
+    rw [pairs] at h; cases h
     simp [wellFormedPairs, serializePairs]
   | n + 1, bs, kvs, rest, h => by
-    simp only [pairs, bind, Except.bind] at h
-    cases hk : item budget d bs with
-    | error => rw [hk] at h; simp at h
-    | ok q =>
-      obtain ⟨k, bs'⟩ := q
-      rw [hk] at h; simp only at h
-      cases hv : item budget d bs' with
-      | error => rw [hv] at h; simp at h
-      | ok q' =>
-        obtain ⟨v, bs''⟩ := q'
-        rw [hv] at h; simp only at h
-        cases hkvs : pairs budget d n bs'' with
-        | error => rw [hkvs] at h; simp at h
-        | ok r =>
-          obtain ⟨kvs', rest'⟩ := r
-          rw [hkvs] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨hwk, rfl⟩ := item_inv budget d _ _ _ hk
-          obtain ⟨hwv, rfl⟩ := item_inv budget d _ _ _ hv
-          obtain ⟨hws, rfl, rfl⟩ := pairs_inv budget d _ _ _ _ hkvs
-          simp [wellFormedPairs, serializePairs, hwk, hwv, hws]
+    rw [pairs, Except.bind_eq_ok] at h
+    obtain ⟨⟨k, bs'⟩, hk, h⟩ := h
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨v, bs''⟩, hv, h⟩ := h
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨kvs', rest'⟩, hkvs, h⟩ := h
+    cases h
+    obtain ⟨hwk, rfl⟩ := item_inv budget d _ _ _ hk
+    obtain ⟨hwv, rfl⟩ := item_inv budget d _ _ _ hv
+    obtain ⟨hws, rfl, rfl⟩ := pairs_inv budget d _ _ _ _ hkvs
+    simp [wellFormedPairs, serializePairs, hwk, hwv, hws]
   termination_by n => (d, n + 1)
 
 theorem itemsUntilBreak_inv (budget d : Nat) :
@@ -789,24 +724,16 @@ theorem itemsUntilBreak_inv (budget d : Nat) :
   | k + 1, b :: bs, xs, rest, h => by
     unfold itemsUntilBreak at h
     split at h
-    · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+    · cases h
       simp_all [wellFormedList, serializeList]
-    simp only [bind, Except.bind] at h
-    cases hx : item budget d (b :: bs) with
-    | error => rw [hx] at h; simp at h
-    | ok q =>
-      obtain ⟨x, bs'⟩ := q
-      rw [hx] at h; simp only at h
-      cases hxs : itemsUntilBreak budget d k bs' with
-      | error => rw [hxs] at h; simp at h
-      | ok r =>
-        obtain ⟨xs', rest'⟩ := r
-        rw [hxs] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hw, hb⟩ := item_inv budget d _ _ _ hx
-        obtain ⟨hws, rfl⟩ := itemsUntilBreak_inv budget d _ _ _ _ hxs
-        simp [wellFormedList, serializeList, hw, hws, hb]
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨x, bs'⟩, hx, h⟩ := h
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨xs', rest'⟩, hxs, h⟩ := h
+    cases h
+    obtain ⟨hw, hb⟩ := item_inv budget d _ _ _ hx
+    obtain ⟨hws, rfl⟩ := itemsUntilBreak_inv budget d _ _ _ _ hxs
+    simp [wellFormedList, serializeList, hw, hws, hb]
   termination_by k => (d, k + 1)
 
 theorem pairsUntilBreak_inv (budget d : Nat) :
@@ -818,30 +745,19 @@ theorem pairsUntilBreak_inv (budget d : Nat) :
   | k + 1, b :: bs, kvs, rest, h => by
     unfold pairsUntilBreak at h
     split at h
-    · simp only [Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+    · cases h
       simp_all [wellFormedPairs, serializePairs]
-    simp only [bind, Except.bind] at h
-    cases hk : item budget d (b :: bs) with
-    | error => rw [hk] at h; simp at h
-    | ok q =>
-      obtain ⟨key, bs'⟩ := q
-      rw [hk] at h; simp only at h
-      cases hv : item budget d bs' with
-      | error => rw [hv] at h; simp at h
-      | ok q' =>
-        obtain ⟨v, bs''⟩ := q'
-        rw [hv] at h; simp only at h
-        cases hkvs : pairsUntilBreak budget d k bs'' with
-        | error => rw [hkvs] at h; simp at h
-        | ok r =>
-          obtain ⟨kvs', rest'⟩ := r
-          rw [hkvs] at h; simp only [Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨hwk, hb⟩ := item_inv budget d _ _ _ hk
-          obtain ⟨hwv, rfl⟩ := item_inv budget d _ _ _ hv
-          obtain ⟨hws, rfl⟩ := pairsUntilBreak_inv budget d _ _ _ _ hkvs
-          simp [wellFormedPairs, serializePairs, hwk, hwv, hws, hb]
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨key, bs'⟩, hk, h⟩ := h
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨v, bs''⟩, hv, h⟩ := h
+    rw [Except.bind_eq_ok] at h
+    obtain ⟨⟨kvs', rest'⟩, hkvs, h⟩ := h
+    cases h
+    obtain ⟨hwk, hb⟩ := item_inv budget d _ _ _ hk
+    obtain ⟨hwv, rfl⟩ := item_inv budget d _ _ _ hv
+    obtain ⟨hws, rfl⟩ := pairsUntilBreak_inv budget d _ _ _ _ hkvs
+    simp [wellFormedPairs, serializePairs, hwk, hwv, hws, hb]
   termination_by k => (d, k + 1)
 end
 
