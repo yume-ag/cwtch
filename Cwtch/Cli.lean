@@ -357,7 +357,7 @@ def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
   | .encoding profile f schema failure all =>
     let violation (f : Strict.EncodingFailure) (part : Bool) : Json :=
       Json.objOpt [("rule", some (.str f.violation.rule.name)),
-        ("path", some (.str f.location)), ("embedded", f.embedded.map .str),
+        ("path", some (.str f.location)), ("embedded", f.embeddedLabel?.map .str),
         ("offset", some (.num f.violation.offset)), ("detail", some (.str f.violation.detail)),
         ("part", if part then f.part.get.map .str else none)]
     Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "encoding")),
@@ -424,7 +424,7 @@ def validate (o : Opts) : CliM Unit := do
         if paths.size > 1 then IO.println ""
       | .encoding profile f schema failure all =>
         let v := f.violation
-        let place := match f.embedded with
+        let place := match f.embeddedLabel? with
           | some p => s!"in the CBOR in the byte string at {p}, byte {v.offset} of it"
           | none => s!"byte {v.offset}"
         IO.println s!"encoding: {path} isn't written as {profile} requires\n  {place}, at {f.location}: {v.detail} ({v.rule.name})"
@@ -512,7 +512,7 @@ def generateInvalid (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Conf
     let some (bytes, value) := writeIn o.encoding schema o.fuel (some false) c.value
       | dropped := dropped + 1
     i := i + 1
-    let (fp, reason) := c.failure
+    let (fp, reason) := (c.failure.1.label, c.failure.2)
     match o.format with
     | .text => IO.println s!"{CBOR.toDiag value}  ({c.kind} at {c.site.path.label}; fails at {fp}: {reason})"
     | .json =>

@@ -30,6 +30,8 @@ derivation, and the tree is a single node saying so.
 
 namespace Cwtch
 
+open Derivation
+
 inductive Status where
   | ok
   | fail (msg : String)
@@ -39,6 +41,9 @@ inductive Status where
 structure Annot where
   /-- Where this part is in its parent: `$`, `[3]`, `["fee"]`, `#6.24`, `<cbor>`. -/
   label : String
+  /-- The step from its parent to this part, which `label` renders: `none` at
+  the root, and for a summary of parts (`…`). -/
+  step : Option Step := none
   /-- The value, briefly. -/
   value : String
   /-- For a map member, the key type of the entry that picked it. -/
@@ -52,6 +57,11 @@ structure Annot where
   deriving Inhabited
 
 def Annot.failed (a : Annot) : Bool := a.status matches .fail _
+
+/-- The label of the part reached by `step`, or of the root. -/
+def stepLabel : Option Step → String
+  | none => "$"
+  | some s => s.label
 
 /-! ## Describing types and data -/
 
@@ -163,23 +173,25 @@ def Ty.brief (t : Ty) : String := shorten t.describe
 def outOfFuelMsg : String :=
   "out of fuel: the schema nests too deeply here, or refers to itself without end"
 
-def unchecked (label : String) (v : CBOR) : Annot := { label, value := v.short, status := .unchecked }
+def unchecked (step : Step) (v : CBOR) : Annot :=
+  { label := step.label, step, value := v.short, status := .unchecked }
 
-/-- Where a map in `v` has a key twice (ADR 0011), as annotated data labelled
-`label`: the parts on the way down, failing, and the map, saying which key.
+/-- Where a map in `v` has a key twice (ADR 0011), as annotated data reached
+by `step`: the parts on the way down, failing, and the map, saying which key.
 `none` if every map in `v` has distinct keys. -/
-partial def dupAnnot? (label : String) (v : CBOR) : Option Annot :=
+partial def dupAnnot? (step : Option Step) (v : CBOR) : Option Annot :=
   let node (msg : String) (children : List Annot := []) : Annot :=
-    { label, value := v.short, status := .fail msg, children }
+    { label := stepLabel step, step, value := v.short, status := .fail msg, children }
   let inside (c : Option Annot) := c.map fun a => node "" [a]
   match v with
-  | .array xs => inside (xs.zipIdx.findSome? fun (x, i) => dupAnnot? s!"[{i}]" x)
+  | .array xs => inside (xs.zipIdx.findSome? fun (x, i) => dupAnnot? (some (.item i)) x)
   | .map kvs =>
     match CBOR.dupKey? kvs with
     | some k =>
       some (node s!"the key {CBOR.toDiag k} appears more than once: a map's keys must be distinct (RFC 8949 §5.6)")
-    | none => inside (kvs.findSome? fun (k, w) => dupAnnot? (keyLabel k) k <|> dupAnnot? (keyLabel k) w)
-  | .tag n w => inside (dupAnnot? s!"#6.{n}" w)
+    | none => inside (kvs.zipIdx.findSome? fun ((k, w), i) =>
+      dupAnnot? (some (.member i k)) k <|> dupAnnot? (some (.member i k)) w)
+  | .tag n w => inside (dupAnnot? (some (.tagged n)) w)
   | _ => none
 
 /-! ## Building the tree
@@ -240,26 +252,26 @@ structure MapView where
 
 mutual
 /-- The derivation `d`, as annotated data. -/
-partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : String)
+partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (step : Option Step)
     (rules : List String) (d : Matches S t v b) : Annot :=
   let node (msg : String) (children : List Annot := []) : Annot :=
-    { label, value := v.short, rules, ty := some t.brief, children,
+    { label := stepLabel step, step, value := v.short, rules, ty := some t.brief, children,
       status := if b then .ok else .fail msg }
   let mismatch := node s!"expected {t.brief}"
   match t, v, d with
   | .ref n _, _, .ref _ d' =>
-    let a := d'.annot label (rules ++ [n])
+    let a := d'.annot step (rules ++ [n])
     -- The status is this node's own outcome, which is the same as the rule's.
     { a with status := if b then .ok else a.status }
   | .ref n _, _, .refNone _ => node s!"there is no type rule {n}"
   | .param i, _, .param => node s!"generic parameter {i} has no argument"
-  | _, _, .altL d' => d'.annot label rules
+  | _, _, .altL d' => d'.annot step rules
   | _, _, .altR d1 d2 =>
-    if b then d2.annot label rules else
+    if b then d2.annot step rules else
     -- Of the alternatives tried, show the one the data has the shape of.
     match (d1.altLeaves ++ d2.altLeaves).filter (·.2.2.shapeOk) with
     | [⟨a, _, da⟩] =>
-      let inner := da.annot label rules
+      let inner := da.annot step rules
       { inner with ty := some t.brief, status := match inner.status with
           | .fail m => .fail s!"matches none of the choices; as {a.brief}: {m}"
           | s => s }
@@ -272,9 +284,10 @@ partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : S
         "stands for the nearest double, which is a different number")
     else mismatch
   | _, _, .prim _ => mismatch
-  | _, .bytes _, .cbor _ _ dw => node "what the bytes hold doesn't match" [dw.annot "<cbor>" []]
-  | _, .bytes _, .cborDup (w := w) _ _ =>
-    node "what the bytes hold is not valid CBOR: a map in it has a key twice" (dupAnnot? "<cbor>" w).toList
+  | .cborOf _ seq, .bytes _, .cbor _ _ dw =>
+    node "what the bytes hold doesn't match" [dw.annot (some (.embedded seq)) []]
+  | .cborOf _ seq, .bytes _, .cborDup (w := w) _ _ =>
+    node "what the bytes hold is not valid CBOR: a map in it has a key twice" (dupAnnot? (some (.embedded seq)) w).toList
   | .cborOf _ seq, .bytes bs, .cborUndecodable _ =>
     node <| if seq then "the bytes don't hold a sequence of CBOR items"
       else match CBOR.decodeList bs with
@@ -288,7 +301,7 @@ partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : S
   | _, _, .bitsOther _ => node ".bits needs a uint or a byte string"
   | _, _, .andL d1 =>
     -- The target fails: show it, as the whole type.
-    { d1.annot label rules with ty := some t.brief }
+    { d1.annot step rules with ty := some t.brief }
   | .and _ c, _, .and _ d2 =>
     match c with
     | .sizeIn lo hi =>
@@ -300,7 +313,7 @@ partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : S
       | _ => mismatch
     | _ =>
       -- The control fails: show why, as the whole type.
-      let inner := d2.annot label rules
+      let inner := d2.annot step rules
       { inner with ty := some t.brief, status := if b then .ok else inner.status }
   | _, .array xs, .array da =>
     let r := da.view 0
@@ -308,28 +321,28 @@ partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : S
     let indexed := (xs.drop k).zipIdx k
     match r.err with
     | some e =>
-      let others := (indexed.drop (r.items.length - k)).map fun (x, i) => unchecked s!"[{i}]" x
+      let others := (indexed.drop (r.items.length - k)).map fun (x, i) => unchecked (.item i) x
       node e (r.items ++ others)
     | none =>
       let extra := indexed.map fun (x, i) =>
         -- The first leftover item stopped a repetition: show why it didn't match it.
         match (if i == k then r.stops.find? (·.at_ == k) else none) with
-        | some s => { s.item.getD (unchecked s!"[{i}]" x) with status := .fail s.msg }
-        | none => { unchecked s!"[{i}]" x with status := .fail "left over: the array should end before it" }
+        | some s => { s.item.getD (unchecked (.item i) x) with status := .fail s.msg }
+        | none => { unchecked (.item i) x with status := .fail "left over: the array should end before it" }
       let msg := if extra.isEmpty then "" else s!"{plural extra.length "item"} left over, from item {k}"
       node msg (r.items ++ extra)
   | _, _, .arrayOther _ => mismatch
-  | _, .map _, .map dm =>
-    let r := dm.view
+  | _, .map kvs, .map dm =>
+    let r := dm.view kvs
     match r.err with
-    | some e => node e (r.members ++ r.rest.map fun (k, v) => unchecked (keyLabel k) v)
+    | some e => node e (r.members ++ r.rest.map fun (k, v) => unchecked (.member (memberIdx kvs k) k) v)
     | none =>
       let extra := r.rest.map fun (k, v) =>
-        { unchecked (keyLabel k) v with status := .fail "not allowed: no entry of the map's group picks it" }
+        { unchecked (.member (memberIdx kvs k) k) v with status := .fail "not allowed: no entry of the map's group picks it" }
       let msg := if extra.isEmpty then "" else s!"{plural extra.length "member"} not allowed"
       node msg (r.members ++ extra)
   | _, _, .mapOther _ => mismatch
-  | _, .tag m _, .tagIn _ dw => node "the tagged item doesn't match" [dw.annot s!"#6.{m}" []]
+  | _, .tag m _, .tagIn _ dw => node "the tagged item doesn't match" [dw.annot (some (.tagged m)) []]
   | .tagIn num _, .tag m _, .tagInOther _ => node s!"expected tag {num.describe}, found tag {m}"
   | _, _, .tagInNot _ => mismatch
 
@@ -364,9 +377,9 @@ partial def entryView {S : Schema} {t : Ty} {xs : List CBOR} {k : Nat} {rest : L
     (occ : Occ) (t' : Ty) (what : String) (dr : ArrReps S t occ.hi xs k rest)
     (offset : Nat) : ArrView :=
   let (taken, stopper) := dr.items
-  let items := taken.zipIdx offset |>.map fun (⟨_, dx⟩, i) => dx.annot s!"[{i}]" []
+  let items := taken.zipIdx offset |>.map fun (⟨_, dx⟩, i) => dx.annot (some (.item i)) []
   let at_ := offset + taken.length
-  let stopAnnot := stopper.map fun ⟨_, dx⟩ => dx.annot s!"[{at_}]" []
+  let stopAnnot := stopper.map fun ⟨_, dx⟩ => dx.annot (some (.item at_)) []
   -- The repetition stopped at an item that doesn't match, not at its bound.
   let stops := match stopAnnot with
     | some a =>
@@ -402,7 +415,7 @@ partial def ArrGReps.view {S : Schema} {g : Group} {lo : Nat} {allow : Option Na
         | none, some e => s!"as {e}"
         | none, none => "as it doesn't match from here"
       { acc with stops := acc.stops ++
-          [{ at_ := offset, item := rr.items.find? (·.label == s!"[{offset}]"),
+          [{ at_ := offset, item := rr.items.find? (·.step == some (.item offset)),
              msg := s!"left over: a repetition of ({g'.describe}) stopped here, {why}" }] }
     else
     { items := acc.items ++ rr.items, consumed := acc.consumed + rr.consumed, stops := acc.stops,
@@ -412,38 +425,39 @@ partial def ArrGReps.view {S : Schema} {g : Group} {lo : Nat} {allow : Option Na
     let rr := dg.view offset
     dnext.view occ g' (k + 1) (offset + rr.consumed) (acc.append rr)
 
-/-- What the derivation `d` of a map group says about the members. -/
+/-- What the derivation `d` of a map group says about the members, of `all`. -/
 partial def MapMatch.view {S : Schema} {g : Group} {kvs : List (CBOR × CBOR)} {r : MapOut}
-    (d : MapMatch S g kvs r) : MapView :=
+    (all : List (CBOR × CBOR)) (d : MapMatch S g kvs r) : MapView :=
   match g, d with
   | _, .empty => { rest := kvs }
   | .entry _ t, .entryNoKey => { rest := kvs, err := some s!"{t.brief} has no key, so it can't match a map member" }
   | .kv occ k v cut, .kv dr =>
-    dr.view occ k v ((bareKey? k cut).elim s!"{k.brief} => {v.brief}" fun l => s!"{l}: {v.brief}") [] 0
+    dr.view all occ k v ((bareKey? k cut).elim s!"{k.brief} => {v.brief}" fun l => s!"{l}: {v.brief}") [] 0
   | _, .seq d1 d2 =>
-    let a := d1.view
-    let b := d2.view
+    let a := d1.view all
+    let b := d2.view all
     { b with members := a.members ++ b.members }
-  | _, .seqFail d1 | _, .seqCut d1 | _, .altL d1 | _, .altCut d1 => d1.view
+  | _, .seqFail d1 | _, .seqCut d1 | _, .altL d1 | _, .altCut d1 => d1.view all
   | _, .altR d1 d2 =>
-    let r2 := d2.view
+    let r2 := d2.view all
     if r2.err.isNone then r2 else
     -- Neither matched: show the one that got further.
-    let r1 := d1.view
+    let r1 := d1.view all
     let r := if r1.members.length ≥ r2.members.length then r1 else r2
     { r with err := some s!"none of the choices match; {r.err.getD ""}" }
   | .ref n _, .refNone _ => { rest := kvs, err := some s!"there is no group rule {n}" }
-  | _, .ref _ d' => d'.view
-  | .rep occ g', .rep dg => dg.view occ g' 0 []
+  | _, .ref _ d' => d'.view all
+  | .rep occ g', .rep dg => dg.view all occ g' 0 []
 
 /-- A repeated entry `occ k => v`, described as `what`, from the derivation of
-its picks: `picked` so far, `n` of them. -/
+its picks among the members `all`: `picked` so far, `n` of them. -/
 partial def MapReps.view {S : Schema} {k v : Ty} {cut : Bool} {allow : Option Nat}
-    {kvs : List (CBOR × CBOR)} {r : Option (Nat × List (CBOR × CBOR))} (occ : Occ)
+    {kvs : List (CBOR × CBOR)} {r : Option (Nat × List (CBOR × CBOR))}
+    (all : List (CBOR × CBOR)) (occ : Occ)
     (kt vt : Ty) (what : String) (picked : List Annot) (n : Nat) (d : MapReps S k v cut allow kvs r) :
     MapView :=
   let member {ok : Bool} (m : PickedMember S v ok) : Annot :=
-    { m.d.annot (keyLabel m.key) [] with key := some kt.brief }
+    { m.d.annot (some (.member (memberIdx all m.key) m.key)) [] with key := some kt.brief }
   let done : MapView :=
     if occ.lo ≤ n then { members := picked, rest := kvs }
     else { members := picked, rest := kvs, err := some s!"missing {what}" }
@@ -467,30 +481,30 @@ partial def MapReps.view {S : Schema} {k v : Ty} {cut : Bool} {allow : Option Na
     let picked := match dp.hit? with
       | some m => picked ++ [member m]
       | none => picked
-    dnext.view occ kt vt what picked (n + 1)
+    dnext.view all occ kt vt what picked (n + 1)
 
 /-- A repeated map group `occ g`, from the derivation of its repetitions: `k`
-done so far, `acc` the members they picked. -/
+done so far, `acc` the members of `all` they picked. -/
 partial def MapGReps.view {S : Schema} {g : Group} {lo : Nat} {allow : Option Nat}
-    {kvs : List (CBOR × CBOR)} {r : MapOut} (occ : Occ) (g' : Group) (k : Nat)
+    {kvs : List (CBOR × CBOR)} {r : MapOut} (all : List (CBOR × CBOR)) (occ : Occ) (g' : Group) (k : Nat)
     (acc : List Annot) : MapGReps S g lo allow kvs r → MapView
   | .full => { members := acc, rest := kvs }
   | .stop _ dg =>
     if occ.lo ≤ k then { members := acc, rest := kvs } else
-    let rr := dg.view
+    let rr := dg.view all
     let msg := s!"expected at least {plural occ.lo "repetition"} of ({g'.describe}), found {k}; {rr.err.getD ""}"
     { members := acc ++ rr.members, rest := rr.rest, err := some msg }
-  | .cut _ dg => let rr := dg.view; { rr with members := acc ++ rr.members }
-  | .empty _ dg _ => let rr := dg.view; { rr with members := acc ++ rr.members }
-  | .step _ dg _ dnext => dnext.view occ g' (k + 1) (acc ++ dg.view.members)
+  | .cut _ dg => let rr := dg.view all; { rr with members := acc ++ rr.members }
+  | .empty _ dg _ => let rr := dg.view all; { rr with members := acc ++ rr.members }
+  | .step _ dg _ dnext => dnext.view all occ g' (k + 1) (acc ++ (dg.view all).members)
 
 end
 /-- `v`, annotated against the root of `S`. -/
 def annotate (S : Schema) (v : CBOR) (fuel := defaultFuel) : Annot :=
   -- A map with a key twice makes `v` invalid whatever it matches (ADR 0011).
-  if let some a := dupAnnot? "$" v then a else
+  if let some a := dupAnnot? none v then a else
   match deriveRoot S v fuel with
-  | some ⟨_, d⟩ => d.annot "$" []
+  | some ⟨_, d⟩ => d.annot none []
   -- Out of fuel: there is no derivation to show.
   | none => { label := "$", value := v.short, ty := some S.root, status := .fail outOfFuelMsg }
 
@@ -506,15 +520,19 @@ theorem explain_eq_none {S : Schema} {v : CBOR} {fuel : Nat} :
 
 /-! ## Printing -/
 
-/-- The first failure, following the first failing child down: the labels on
-the way, and the reason. -/
-partial def Annot.firstFailure (a : Annot) : Option (String × String) :=
+/-- The first failure, following the first failing child down: its path from
+this part, and the reason. -/
+partial def Annot.firstFailureAt (a : Annot) : Option (Path × String) :=
   match a.status with
   | .fail msg =>
     match a.children.find? (·.failed) with
-    | some c => (c.firstFailure).map fun (p, m) => (a.label ++ p, m)
-    | none => some (a.label, if msg.isEmpty then "doesn't match" else msg)
+    | some c => c.firstFailureAt.map fun (p, m) => (a.step.toList ++ p, m)
+    | none => some (a.step.toList, if msg.isEmpty then "doesn't match" else msg)
   | _ => none
+
+/-- The first failure of a tree for a whole value, with its path rendered. -/
+def Annot.firstFailure (a : Annot) : Option (String × String) :=
+  a.firstFailureAt.map fun (p, m) => (p.label, m)
 
 def Status.mark : Status → String
   | .ok => "✓"

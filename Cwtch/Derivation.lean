@@ -86,7 +86,13 @@ def MapPick.culprit? {S : Schema} {k v : Ty} {cut : Bool} {kvs : List (CBOR × C
 
 namespace Derivation
 
-/-! ## Paths into a value -/
+/-! ## Paths into a value
+
+A path is data: it says which item, member, tag content or embedded value to
+step into at each level. Rendering it, as `$[1]["fee"]#6.24<cbor>`, is for
+people; places are compared as paths, never as rendered labels, which shorten
+long keys.
+-/
 
 /-- One step into a value. -/
 inductive Step where
@@ -94,21 +100,42 @@ inductive Step where
   | item (i : Nat)
   /-- The value of the `i`th member of a map, whose key is `k`. -/
   | member (i : Nat) (k : CBOR)
+  /-- The key of the `i`th member of a map, `k`. -/
+  | key (i : Nat) (k : CBOR)
   /-- What a tag, numbered `n`, holds. -/
   | tagged (n : Nat)
   /-- What a byte string holds, as `.cbor` reads it (as an array with `seq`). -/
   | embedded (seq : Bool)
   deriving Inhabited
 
+/-- Two steps go to the same place: a member (or its key) is known by its
+index, and its key is there to label it. -/
+instance : BEq Step where
+  beq
+    | .item i, .item j | .member i _, .member j _ | .key i _, .key j _ | .tagged i, .tagged j => i == j
+    | .embedded s, .embedded t => s == t
+    | _, _ => false
+
 abbrev Path := List Step
 
-/-- A path as `Explain` labels the parts of a value: `$[1]["fee"]#6.24<cbor>`. -/
-def Path.label (p : Path) : String :=
-  p.foldl (init := "$") fun s step => match step with
-    | .item i => s ++ s!"[{i}]"
-    | .member _ k => s ++ keyLabel k
-    | .tagged n => s ++ s!"#6.{n}"
-    | .embedded _ => s ++ "<cbor>"
+/-- A step as `Explain` labels the parts of a value: `[1]`, `["fee"]`,
+`#6.24`, `<cbor>`. Keys are shortened, unless `full`. -/
+def Step.label (full : Bool := false) : Step → String
+  | .item i => s!"[{i}]"
+  | .member _ k => if full then s!"[{CBOR.toDiag k}]" else keyLabel k
+  | .key _ k => s!"<key {if full then CBOR.toDiag k else keyText k}>"
+  | .tagged n => s!"#6.{n}"
+  | .embedded _ => "<cbor>"
+
+/-- A path as `Explain` labels the parts of a value: `$[1]["fee"]#6.24<cbor>`.
+Keys are shortened, unless `full`. -/
+def Path.label (p : Path) (full : Bool := false) : String :=
+  p.foldl (init := "$") fun s step => s ++ step.label full
+
+/-- Where the member with key `k` is among the members `kvs` of a map, whose
+keys are distinct. -/
+def memberIdx (kvs : List (CBOR × CBOR)) (k : CBOR) : Nat :=
+  (kvs.findIdx? fun (a, _) => CBOR.eqNested (CBOR.depth a + 1) a k).getD 0
 
 /-- What a byte string holds, if `.cbor` (or `.cborseq`, as an array) can read
 it. -/
@@ -119,6 +146,7 @@ def valueAt? : CBOR → Path → Option CBOR
   | v, [] => some v
   | .array xs, .item i :: p => xs[i]? >>= (valueAt? · p)
   | .map kvs, .member i _ :: p => kvs[i]? >>= fun (_, w) => valueAt? w p
+  | .map kvs, .key i _ :: p => kvs[i]? >>= fun (k, _) => valueAt? k p
   | .tag _ w, .tagged _ :: p => valueAt? w p
   | .bytes b, .embedded seq :: p => embeddedValue seq b >>= (valueAt? · p)
   | _, _ => none
@@ -254,7 +282,7 @@ partial def _root_.Cwtch.MapReps.sites {S : Schema} {k v : Ty} {cut : Bool} {all
     match dp.hit? with
     | some m =>
       -- Where the member is among all of the map's members.
-      let i := (all.findIdx? fun (a, _) => CBOR.eqNested (CBOR.depth a + 1) a m.key).getD 0
+      let i := memberIdx all m.key
       m.d.sites (path ++ [.member i m.key]) rule true ++
         dnext.sites path rule occ kt vt cut' all (picked ++ [i])
     | none => dnext.sites path rule occ kt vt cut' all picked

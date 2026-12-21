@@ -43,6 +43,35 @@ def inner : Path := toA ++ [.tagged 24, .embedded false]
 -- A sequence's items are encoded one after another.
 #guard embed true (.array [1, 2]) |> (·.toDiag == "h'0102'")
 
+/-! ## Places are paths, not labels
+
+Labels shorten keys to 30 characters, so two keys that agree that far get the
+same label. Where a near miss fails, from where it was changed, is worked out
+on paths, which tell the members apart.
+-/
+
+def longKey (n : Nat) : CBOR := .text s!"a-rather-long-key-that-shares-a-prefix-{n}"
+
+#guard Path.label [.member 0 (longKey 1)] == Path.label [.member 1 (longKey 2)]
+#guard Path.label [.member 0 (longKey 1)] (full := true) == "$[\"a-rather-long-key-that-shares-a-prefix-1\"]"
+#guard relation [.member 0 (longKey 1)] [.member 1 (longKey 2)] == .elsewhere
+#guard relation [.member 0 (longKey 1)] [.member 0 (longKey 1)] == .at_
+#guard relation [.item 1] [.item 1, .member 0 (longKey 1)] == .inside
+#guard relation [.item 1, .tagged 24, .embedded false] [.item 1] == .above
+#guard relation [.item 1] [.item 10] == .elsewhere
+
+/-- A choice decided by the first member, whose key shares its first 30
+characters with the second's. -/
+def longKeys : Schema :=
+  let k (n : Nat) := (longKey n).toDiag
+  schema s!"m = \{ ({k 1} => 0, {k 2} => uint) // ({k 1} => 1, {k 2} => tstr) }" "m"
+
+-- Changing the first member's 0 to 1 takes the second choice, which fails at
+-- the second member: elsewhere, though the two have the same label. Comparing
+-- labels made it `at`.
+#guard (nearMisses longKeys {} 1 20).cases.any fun c =>
+  c.1.kind == "literal" && c.1.site.path.label == c.1.failure.1.label && c.1.relation == .elsewhere
+
 /-! ## Sites -/
 
 /-- The sites of the first value generated for `S`, as the label of each path
@@ -108,7 +137,7 @@ def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
 #guard has (schema "a = #6.24(bstr .cbor uint)" "a") ["tag", "untagged", "cbor"]
 -- Inside embedded CBOR: an integer of the other sign, encoded again.
 #guard (nearMisses (schema "a = bstr .cbor [uint]" "a") {} 1 40).cases.any fun c =>
-  c.1.failure.1 == "$<cbor>[0]"
+  c.1.failure.1.label == "$<cbor>[0]"
 -- Each near miss of a simple record fails at the part changed, or inside it.
 #guard (nearMisses (schema "p = {name: tstr, age: 0..150, ? email: tstr}" "p") {} 1 30).cases.all
   fun c => c.1.relation != .elsewhere

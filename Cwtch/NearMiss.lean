@@ -43,6 +43,9 @@ def modifyAt (f : CBOR → Option CBOR) : CBOR → Path → Option CBOR
   | .map kvs, .member i _ :: p => do
     let (k, w) ← kvs[i]?
     return .map (kvs.set i (k, ← modifyAt f w p))
+  | .map kvs, .key i _ :: p => do
+    let (k, w) ← kvs[i]?
+    return .map (kvs.set i (← modifyAt f k p, w))
   | .tag n w, .tagged _ :: p => .tag n <$> modifyAt f w p
   -- What the bytes hold must be writable too, or the bytes would hold something else.
   | .bytes b, .embedded seq :: p => do
@@ -325,16 +328,11 @@ inductive Relation where
 def Relation.name : Relation → String
   | .at_ => "at" | .inside => "inside" | .above => "above" | .elsewhere => "elsewhere"
 
-/-- Whether the path labelled `b` is the one labelled `a` or goes into it. -/
-def under (a b : String) : Bool :=
-  b.startsWith a && match (b.toList.drop a.length).head? with
-    | none => true
-    | some c => c == '[' || c == '#' || c == '<'
-
-def relation (changed failed : String) : Relation :=
+/-- Where the part at `failed` is from the part at `changed`. -/
+def relation (changed failed : Path) : Relation :=
   if changed == failed then .at_
-  else if under changed failed then .inside
-  else if under failed changed then .above
+  else if changed.isPrefixOf failed then .inside
+  else if failed.isPrefixOf changed then .above
   else .elsewhere
 
 /-- A near miss: a valid value with one change, which the validator refuses. -/
@@ -344,7 +342,7 @@ structure Case where
   kind : String
   site : Site
   /-- Where the validator's first failure is, and its reason. -/
-  failure : String × String
+  failure : Path × String
   relation : Relation
   deriving Inhabited
 
@@ -438,8 +436,8 @@ def Run.try {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) : Run S fu
     ({ r with out.tally.absorbed := r.out.tally.absorbed + 1 }, false)
   | none => ({ r with out.tally.unknown := r.out.tally.unknown + 1 }, false)
   | some false =>
-    let failure := (annotate S m.value fuel).firstFailure.getD ("$", "")
-    let rel := relation m.site.path.label failure.1
+    let failure := (annotate S m.value fuel).firstFailureAt.getD ([], "")
+    let rel := relation m.site.path failure.1
     let r := if rel == .elsewhere then { r with out.tally.elsewhere := r.out.tally.elsewhere + 1 } else r
     let r := r.count m fun c => { c with kept := c.kept + 1 }
     let c : Case := { value := m.value, kind := m.kind, site := m.site, failure, relation := rel }

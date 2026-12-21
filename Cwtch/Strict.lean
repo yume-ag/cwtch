@@ -15,27 +15,39 @@ namespace Cwtch.Strict
 
 open CBOR Derivation
 
+/-- A step of the path of a violation, as a step into the value. -/
+def _root_.Cwtch.Derivation.Step.ofPathStep : PathStep → Step
+  | .item i => .item i
+  | .key i k => .key i k
+  | .value i k => .member i k
+  | .tagged n => .tagged n
+
 /-- A part whose encoding breaks a rule of the profile. -/
 structure EncodingFailure where
   /-- The path of the byte string whose content (under `.cbor` or
   `.cborseq`) the part is in, if it is in one. Offsets are then from the
   start of that content. -/
-  embedded : Option String := none
+  embedded : Option Path := none
+  /-- Where the part is in the data: through the byte string it is in, if it
+  is in one. -/
+  path : Path
   violation : Violation
   /-- The part, in diagnostic notation with encoding indicators: worked out
   only when shown. -/
   part : Thunk (Option String)
   deriving Inhabited
 
-/-- Where the part is: its path, through the byte string it is in. -/
-def EncodingFailure.location (f : EncodingFailure) : String :=
-  match f.embedded with
-  | none => pathLabel f.violation.path
-  | some p => p ++ "<cbor>" ++ ((pathLabel f.violation.path).drop 1).toString
+/-- Where the part is, with keys in full: `$["a"]<cbor>[0]`. -/
+def EncodingFailure.location (f : EncodingFailure) : String := f.path.label (full := true)
+
+/-- The path of the byte string the part is in, if it is in one, with keys in
+full. -/
+def EncodingFailure.embeddedLabel? (f : EncodingFailure) : Option String :=
+  f.embedded.map (·.label (full := true))
 
 /-- A violation in `e`, with the part it is about. -/
 def failureOf (e : Encoded) (v : Violation) : EncodingFailure :=
-  { violation := v, part := Thunk.mk fun _ => (e.at? v.path).map (·.toDiag) }
+  { path := v.path.map .ofPathStep, violation := v, part := Thunk.mk fun _ => (e.at? v.path).map (·.toDiag) }
 
 /-- Every part of `e` that breaks a rule of `P`, in order. -/
 def topLevel (P : Profile) (e : Encoded) : List EncodingFailure :=
@@ -63,7 +75,8 @@ def embeddedFailures {S : Schema} {v : CBOR} (P : Profile) (d : Matches S (.ref 
     match site.target with
     | .cbor seq =>
       match valueAt? v site.path with
-      | some (.bytes b) => (contentFailures P seq b).map ({ · with embedded := some site.path.label })
+      | some (.bytes b) => (contentFailures P seq b).map fun f =>
+        { f with embedded := some site.path, path := site.path ++ .embedded seq :: f.path }
       | _ => []
     | _ => []
 

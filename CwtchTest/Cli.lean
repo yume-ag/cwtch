@@ -120,6 +120,22 @@ def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO St
       "before it\",\"part\":\"{\\\"name\\\": \\\"Ada\\\", \\\"age\\\": 200}\"},\"schema\":\"invalid\"," ++
       "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
 
+-- The path of a part in embedded CBOR is the byte string's, then the part's,
+-- with keys in full throughout: here the key is longer than a label shows.
+#guard
+  let key : CBOR := .text "a-rather-long-key-that-shares-a-prefix-1"
+  let S := match schemaOfText "m = {* tstr => bstr .cbor {* int => int}}" with
+    | .ok S => S
+    | .error _ => { rules := [], root := "m" }
+  -- The embedded map's keys, 2 then 1, aren't in bytewise order.
+  let v : CBOR := .map [(key, .bytes (CBOR.encode (.map [(2, 0), (1, 0)])))]
+  match CBOR.decodeEncoded (CBOR.encodeBytes v) with
+  | .ok e =>
+    (Strict.failures .deterministic S e false defaultFuel).map (fun f => (f.location, f.embeddedLabel?)) ==
+      [("$[\"a-rather-long-key-that-shares-a-prefix-1\"]<cbor>",
+        some "$[\"a-rather-long-key-that-shares-a-prefix-1\"]")]
+  | .error _ => false
+
 -- A key twice is invalid even where `any` matches the map (ADR 0011): the
 -- command's verdict is `validate`'s.
 #eval show IO Unit from do
