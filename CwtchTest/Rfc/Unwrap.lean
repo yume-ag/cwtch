@@ -51,8 +51,17 @@ namespace Rfc.Unwrap
 #guard check "a = {field4: ~time}" (.map [("field4", .tag 1 1363896240)]) matches .ok false
 -- A rule that is just `~t`, for a tag `t`, is a type.
 #guard check "a = u / tstr  u = ~t  t = #6.1(uint)" 1 matches .ok true
+-- In parentheses, and through a name for a tag of the prelude.
+#guard check "a = [~t]  t = (#6.1(tstr))" (.array ["x"]) matches .ok true
+#guard check "a = [~t]  t = (#6.1(tstr))" (.array [1]) matches .ok false
+#guard check "a = ~t  t = (#6.1(tstr))" "x" matches .ok true
+#guard check "a = [~t]  t = time" (.array [1]) matches .ok true
+#guard check "a = [~t]  t = time" (.array ["x"]) matches .ok false
 -- Something else still can't be unwrapped.
 #guard problems "a = [~b]  b = uint / tstr" == ["1:7: error: b is not an array, a map or a tag, so it can't be unwrapped"]
+#guard problems "a = [~b]  b = (uint, tstr)" == ["1:7: error: b is not an array, a map or a tag, so it can't be unwrapped"]
+-- Names that lead back to themselves.
+#guard problems "a = [~t]  t = u  u = t" == ["1:7: error: ~t refers to itself"]
 
 /-! ## Choices from groups (§3.10) -/
 

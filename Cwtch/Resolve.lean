@@ -207,15 +207,26 @@ def prelude (n : String) : Option Ty :=
   | _ => none
 
 
+/-- A type without the parentheses around it, if it is only that. -/
+partial def unparen : Type0 → Type0
+  | .choice [.plain (.paren t)] => unparen t
+  | t => t
+
 /-- Whether `~n` exposes a type: whether rule `n`, following rules that are just
 another name, is a tag (RFC 8610 §3.7: `~` exposes the group of an array or
-a map, and the type of a tag). `fuel` bounds the chain. -/
+a map, and the type of a tag). `fuel` bounds the chain.
+
+Only `kinds` uses this, since a rule's kind is needed before it can be
+lowered. Lowering `~n` itself looks at what `n` lowers to (`unwrapped`); this
+reads the same shapes from the syntax, so that the two agree. -/
 def unwrapsTag (infos : Std.HashMap String Info) : Nat → String → Bool
   | 0, _ => false
   | fuel + 1, n => match infos[n]? with
-    | some { bodies := [.type (.choice [.plain (.tag ..)])], .. } => true
-    | some { bodies := [.type (.choice [.plain (.ref m [])])], params := [], .. } =>
-      unwrapsTag infos fuel m.str
+    | some { bodies := [.type t], params, .. } =>
+      match unparen t with
+      | .choice [.plain (.tag ..)] | .choice [.plain (.tagOf ..)] => true
+      | .choice [.plain (.ref m [])] => params.isEmpty && unwrapsTag infos fuel m.str
+      | _ => false
     | none => (prelude n matches some (.tag ..))
     | _ => false
 
@@ -426,19 +437,10 @@ def useRule (n : Name) (nargs : Nat) : M String := do
   modify fun deps => if deps.contains n.str then deps else deps.push n.str
   return cddlName
 
-/-- The value of an integer rule, following names (`a = b`, `b = 10`). -/
-def intRule? (infos : Std.HashMap String Info) (extern : Std.HashMap String Extern) :
-    Nat → String → Option Int
-  | 0, _ => none
-  | fuel + 1, n => do
-    let some i := infos[n]? | (extern[n]?.bind (·.int?))
-    let [.type t] := i.bodies | none
-    unless i.params.isEmpty do none
-    match t.asInt? with
-    | some v => some v
-    | none => do
-      let (m, []) ← t.asRef? | none
-      intRule? infos extern fuel m.str
+/-- The value of the external integer rule the core refers to as `m`. -/
+def externInt? (m : String) : M (Option Int) := do
+  return (← read).extern.fold (init := none) fun r _ e =>
+    r <|> if e.cddlName == m then e.int? else none
 
 /-- A float literal: the double nearest to it (ADR 0005). A literal beyond the
 range of doubles is an error, rather than an infinity. -/
@@ -455,20 +457,71 @@ def valueTy (pos : Pos) : Value → M Ty
   | .float src => return .floatLit (← floatLit pos src)
   | .bytes _ b _ => pure (.bytesLit b)
 
+mutual
+/-- Rule `n` of these files, used as a type with arguments `args`: its
+definitions, lowered, with references to rules that are just another name
+followed (`unalias`). `inOther` and `inItself` are as for `ruleInfo`; a chain
+of names that comes back to a rule on it is the second. -/
+partial def ruleTy (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) (inOther inItself : String) :
+    M Ty := do
+  let i ← ruleInfo n pos args.length inOther inItself
+  if (← read).kinds[n]? == some .group then err pos s!"{n} is a group, but a type is expected here"
+  withReader (bind i args n) do
+    unalias pos inOther inItself ((← bodiesType i).subst (tyArgs args))
+
+/-- `t`, or, if it refers to a rule of these files, what that rule lowers to,
+following references until one isn't to a rule of these files. -/
+partial def unalias (pos : Pos) (inOther inItself : String) : Ty → M Ty
+  | .ref m as => do
+    if (← read).infos.contains m then ruleTy m pos (as.map .inl) inOther inItself
+    else return .ref m as
+  | t => return t
+
+/-- The value of rule `n`, if it lowers to an integer: `n = 10`, `n = (10)`,
+`n = m` with `m = 10`, `n = #0.10`, or an external integer rule. -/
+partial def intValue? (n : Name) : M (Option Int) := do
+  let ctx ← read
+  unless ctx.infos.contains n.str do return ctx.extern[n.str]?.bind (·.int?)
+  -- A rule that can't be lowered, or is generic, is not an integer here; its
+  -- own problems are reported with it.
+  let t ← try ruleTy n.str n.pos [] "" "" catch _ => return none
+  match t with
+  | .intLit i => return some i
+  | .ref m [] => externInt? m
+  | _ => return none
+
 /-- A range bound: an integer, or the name of an integer rule. -/
-def bound (t : Type2) : M Int := do
+partial def bound (t : Type2) : M Int := do
   match t with
   | .value (.int i _) _ => return i
   | .value (.float _) pos => err pos "a range can't mix an integer and a float bound"
   | .ref n [] =>
-    let ctx ← read
-    match intRule? ctx.infos ctx.extern (ctx.infos.size + 1) n.str with
+    match ← intValue? n with
     | some i => return i
     | none => err n.pos s!"{n.str} is not defined as an integer, so it can't bound a range"
   | .value _ pos => err pos "a range bound must be an integer"
   | _ => err (← read).rulePos "a range bound must be an integer or the name of one"
 
-mutual
+/-- What `~n` exposes (RFC 8610 §3.7), from what `n` lowers to: the type
+inside a tag, or the group inside an array or a map. -/
+partial def unwrapped (n : Name) (args : List (Ty ⊕ Group)) : M (Ty ⊕ Group) := do
+  let ctx ← read
+  let inOther (m : String) := s!"~{n.str}: {m} is defined in another block or module, so its group isn't known here"
+  let notWrapped := s!"{n.str} is not an array, a map or a tag, so it can't be unwrapped"
+  if ctx.kinds[n.str]? == some .group then err n.pos notWrapped
+  let t ← if ctx.infos.contains n.str then
+      ruleTy n.str n.pos args (inOther n.str) s!"~{n.str} refers to itself"
+    else if ctx.extern.contains n.str then unsupported n.pos (inOther n.str)
+    else match primitive n.str <|> prelude n.str with
+      | some t => if args.isEmpty then pure t else err n.pos s!"{n.str} is not generic"
+      | none => err n.pos s!"unknown rule {n.str}"
+  match t with
+  | .tag _ t | .tagIn _ t => return .inl t
+  | .array g | .map g => return .inr g
+  -- A chain of names that ends at an external rule.
+  | .ref m _ => unsupported n.pos (inOther m)
+  | _ => err n.pos notWrapped
+
 partial def ty0 : Type0 → M Ty
   | .choice alts => return altAll (← alts.mapM ty1)
 
@@ -555,12 +608,12 @@ partial def ty1 : Type1 → M Ty
     | o => unsupported op.pos s!"the control operator .{o}"
 
 /-- The single value the controller of `.eq`, `.ne` or `.default` stands for, as
-a data item: its type, lowered, if that has one value (`Ty.singleton?`), or
-the value of an integer rule it names. -/
+a data item: its type, lowered, if that has one value (`Ty.singleton?`),
+following a rule it names to what that rule lowers to. -/
 partial def controllerValue (t : Type2) : M (Option CBOR) := do
-  if let .ref _ [] := t then
-    if let some i ← (try some <$> bound t catch _ => pure none) then return some (CBOR.ofInt i)
-  return (← ty2 t).singleton?
+  let ty ← ty2 t
+  let ty ← try unalias (← read).rulePos "" "" ty catch _ => pure ty
+  return ty.singleton?
 
 /-- A generic argument, which must be a type. -/
 partial def arg (t : Type1) : M Ty := do
@@ -569,9 +622,8 @@ partial def arg (t : Type1) : M Ty := do
       unsupported n.pos s!"a group ({n.str}) as a generic argument"
   -- An integer rule is passed as its value, so that it can bound a range.
   if let .plain (.ref n []) := t then
-    let ctx ← read
-    unless ctx.params.contains n.str do
-      if let some i := intRule? ctx.infos ctx.extern (ctx.infos.size + 1) n.str then
+    unless (← read).params.contains n.str do
+      if let some i ← intValue? n then
         if ← isRule n.str then discard <| useRule n 0
         return .intLit i
   ty1 t
@@ -608,14 +660,14 @@ partial def ty2 : Type2 → M Ty
   | .array g => .array <$> grp g
   | .unwrap n args => do
     -- `~t` for a tag `t` is the type inside it; otherwise `~` exposes a group.
-    if unwrapsTag (← read).infos ((← read).infos.size + 1) n.str then
-      if let .entry .one none t ← ruleGroup n.str n.pos (← args.mapM argOf) true then return t
-    err n.pos s!"~{n.str} is a group, so it can only be an entry of a group"
+    match ← unwrapped n (← args.mapM argOf) with
+    | .inl t => return t
+    | .inr _ => err n.pos s!"~{n.str} is a group, so it can only be an entry of a group"
   | .enum g pos => do choiceOf pos (← grp g)
   | .enumRef n args => do
     unless (← kindOf n.str) == some .group do
       err n.pos s!"{n.str} is not a group, so & can't make a choice from it"
-    choiceOf n.pos (← ruleGroup n.str n.pos (← args.mapM argOf) false)
+    choiceOf n.pos (← ruleGroup n.str n.pos (← args.mapM argOf))
   | .tag (some n) t _ => .tag n <$> ty0 t
   | .tag none t _ => .tagIn .uint <$> ty0 t
   | .tagOf num t pos => do
@@ -676,28 +728,12 @@ partial def ty2 : Type2 → M Ty
 partial def grp : Group0 → M Group
   | .choice alts => return altGAll (← alts.mapM fun items => return seqAll (← items.mapM (entry ·.entry)))
 
-/-- The group of rule `n` of these files, with arguments `args`: with `unwrap`,
-the group inside its array or map; otherwise the group it defines. -/
-partial def ruleGroup (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) (unwrap : Bool) : M Group := do
-  let what := if unwrap then s!"~{n}" else s!"&{n}"
-  -- A tag from the prelude, such as `time`, unwraps to the type inside it.
-  if !(← read).infos.contains n then
-    if let (true, some (.tag _ t)) := (unwrap, prelude n) then return .entry .one none t
+/-- The group rule `n` of these files defines, with arguments `args`, for `&`. -/
+partial def ruleGroup (n : String) (pos : Pos) (args : List (Ty ⊕ Group)) : M Group := do
   let i ← ruleInfo n pos args.length
-    s!"{what}: {n} is defined in another block or module, so its group isn't known here"
-    s!"{what} refers to itself"
-  let g ← withReader (bind i args n) do
-    if unwrap then
-      -- `~` strips one layer: the group of an array or a map, or the type of a
-      -- tag (as an entry), following rules that are just another name.
-      match i.bodies with
-      | [.type (.choice [.plain (.array g)])] | [.type (.choice [.plain (.map g)])] => grp g
-      | [.type (.choice [.plain (.tag _ t _)])] => return .entry .one none (← ty0 t)
-      | [.type (.choice [.plain (.ref m [])])] =>
-        if i.params.isEmpty && (← isRule m.str) then ruleGroup m.str pos [] true
-        else err pos s!"{n} is not an array, a map or a tag, so it can't be unwrapped"
-      | _ => err pos s!"{n} is not an array, a map or a tag, so it can't be unwrapped"
-    else bodiesGroup i
+    s!"&{n}: {n} is defined in another block or module, so its group isn't known here"
+    s!"&{n} refers to itself"
+  let g ← withReader (bind i args n) (bodiesGroup i)
   return g.subst (tyArgs args)
 
 /-- A generic argument: a type, or a group (a group rule, or a parameter bound
@@ -740,7 +776,7 @@ partial def choiceOf (pos : Pos) (g : Group) : M Ty := do
     | .entry _ _ t => pure [t]
     | .kv _ _ v _ => pure [v]
     | .seq a b | .alt a b => return (← values a) ++ (← values b)
-    | .ref m as => do values (← ruleGroup m pos (as.map .inl) false)
+    | .ref m as => do values (← ruleGroup m pos (as.map .inl))
     | .rep _ g => values g
   match ← values g with
   -- No entries: an empty choice, which matches nothing (RFC 8610 §2.2.2.2).
@@ -751,7 +787,9 @@ partial def entry : Entry → M Group
   | .member o none t => do
     -- `~name` splices in the group inside an array or map.
     if let .choice [.plain (.unwrap n args)] := t then
-      let g ← ruleGroup n.str n.pos (← args.mapM argOf) true
+      let g := match ← unwrapped n (← args.mapM argOf) with
+        | .inl t => .entry .one none t
+        | .inr g => g
       return repIf o g
     -- The name of a group rule (or of a parameter bound to a group) splices
     -- that group in.

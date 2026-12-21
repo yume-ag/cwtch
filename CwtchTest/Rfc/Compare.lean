@@ -209,6 +209,13 @@ namespace Rfc.Compare
 #guard check "a = {? p: [* uint] .default [0, 0]}" (.map [("p", .array [0, 1])]) matches .ok true
 -- The integer rule a controller names.
 #guard check "a = uint .ne zero  zero = 0" 0 matches .ok false
+-- Any rule with a single value, through names and parentheses.
+#guard check "a = tstr .eq on  on = \"on\"" "on" matches .ok true
+#guard check "a = tstr .eq on  on = \"on\"" "off" matches .ok false
+#guard check "a = tstr .eq x  x = y  y = (\"on\")" "on" matches .ok true
+#guard check "a = tstr .eq x  x = y  y = (\"on\")" "off" matches .ok false
+#guard check "a = {? p: [* uint] .default origin}  origin = [0, 0]"
+  (.map [("p", .array [0, 0])]) matches .ok false
 -- What isn't a single value, or a target that isn't a number.
 #guard problems "a = uint .eq (1 / 2)" ==
   ["1:11: error: .eq needs a single value as its controller: a number, a text or byte string, true, false, null, undefined, or an array, map or tag of them"]

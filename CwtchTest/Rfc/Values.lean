@@ -27,6 +27,13 @@ namespace Rfc.Values
 #guard check "a = 0 ... 10" 9 matches .ok true
 #guard check "a = 0 ... 10" 10 matches .ok false
 
+-- A bound may name a rule whose value is an integer, through names,
+-- parentheses or `#0.n`.
+#guard check "a = 0 .. top  top = max  max = (3)" 3 matches .ok true
+#guard check "a = 0 .. top  top = max  max = (3)" 4 matches .ok false
+#guard check "a = 0 .. top  top = #0.7" 7 matches .ok true
+#guard problems "a = 0 .. a" == ["1:10: error: a is not defined as an integer, so it can't bound a range"]
+
 /-! ## Float literal *values* (RFC 8610 §2.2.1)
 
 §2.2.1: the value notation inherits integer (NR1) vs floating-point (NR2/NR3)
