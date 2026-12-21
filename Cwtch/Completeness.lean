@@ -310,10 +310,10 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     exact ⟨n + 1, by simp [checkTy, hty, hn]⟩
   | _, _, _, .refNone hty => ⟨1, by simp [checkTy, hty]⟩
   | _, _, _, .param => ⟨1, by simp [checkTy]⟩
-  | _, _, _, .altL d => by
+  | _, _, _, .altL d | _, _, _, .andL d => by
     obtain ⟨n, hn⟩ := matches_complete d
     exact ⟨n + 1, by simp [checkTy, hn]⟩
-  | _, _, _, .altR d1 d2 => by
+  | _, _, _, .altR d1 d2 | _, _, _, .and d1 d2 => by
     obtain ⟨n1, h1⟩ := matches_complete d1
     obtain ⟨n2, h2⟩ := matches_complete d2
     refine ⟨n1 + n2 + 1, ?_⟩
@@ -331,14 +331,6 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     exact ⟨n + 1, by simp [checkTy, hp, hn]⟩
   | _, _, _, .tagInOther hp => ⟨1, by simp [checkTy, hp]⟩
   | _, v, _, .tagInNot hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
-  | _, _, _, .andL d => by
-    obtain ⟨n, hn⟩ := matches_complete d
-    exact ⟨n + 1, by simp [checkTy, hn]⟩
-  | _, _, _, .and d1 d2 => by
-    obtain ⟨n1, h1⟩ := matches_complete d1
-    obtain ⟨n2, h2⟩ := matches_complete d2
-    refine ⟨n1 + n2 + 1, ?_⟩
-    simp [checkTy, checkTy_le h1 (by omega : n1 ≤ n1 + n2), checkTy_le h2 (by omega : n2 ≤ n1 + n2)]
   | _, _, _, .bitsOther hs => ⟨1, by simp [checkTy, hs]⟩
   | _, _, _, .bits hs db => by
     obtain ⟨n, hn⟩ := bitsOk_complete db
@@ -373,24 +365,13 @@ theorem arrReps_complete {S : Schema} : ∀ {t allow xs k r}, ArrReps S t allow 
 
 theorem arrMatch_complete {S : Schema} : ∀ {g xs r}, ArrMatch S g xs r → ∃ n, arrG S n g xs = some r
   | _, _, _, .empty => ⟨1, by simp [arrG]⟩
-  | _, _, _, .entry d => by
+  | _, _, _, .entry d | _, _, _, .kv d => by
     obtain ⟨n, hn⟩ := arrReps_complete d
     exact ⟨n + 1, by simp [arrG, hn]⟩
-  | _, _, _, .kv d => by
-    obtain ⟨n, hn⟩ := arrReps_complete d
-    exact ⟨n + 1, by simp [arrG, hn]⟩
-  | _, _, _, .seq d1 d2 => by
-    obtain ⟨n1, h1⟩ := arrMatch_complete d1
-    obtain ⟨n2, h2⟩ := arrMatch_complete d2
-    refine ⟨n1 + n2 + 1, ?_⟩
-    simp [arrG, arrG_le h1 (by omega : n1 ≤ n1 + n2), arrG_le h2 (by omega : n2 ≤ n1 + n2)]
-  | _, _, _, .seqFail d => by
+  | _, _, _, .seqFail d | _, _, _, .altL d => by
     obtain ⟨n, hn⟩ := arrMatch_complete d
     exact ⟨n + 1, by simp [arrG, hn]⟩
-  | _, _, _, .altL d => by
-    obtain ⟨n, hn⟩ := arrMatch_complete d
-    exact ⟨n + 1, by simp [arrG, hn]⟩
-  | _, _, _, .altR d1 d2 => by
+  | _, _, _, .seq d1 d2 | _, _, _, .altR d1 d2 => by
     obtain ⟨n1, h1⟩ := arrMatch_complete d1
     obtain ⟨n2, h2⟩ := arrMatch_complete d2
     refine ⟨n1 + n2 + 1, ?_⟩
@@ -423,12 +404,7 @@ theorem arrGReps_complete {S : Schema} : ∀ {g lo allow xs r}, ArrGReps S g lo 
 theorem mapPick_complete {S : Schema} : ∀ {k v cut kvs r}, MapPick S k v cut kvs r →
     ∃ n, mapPick (checkTy S n k) (checkTy S n v) cut kvs = some r
   | _, _, _, _, _, .nil => ⟨0, by simp [mapPick]⟩
-  | _, _, _, _, _, .hit dk dv => by
-    obtain ⟨n1, h1⟩ := matches_complete dk
-    obtain ⟨n2, h2⟩ := matches_complete dv
-    refine ⟨n1 + n2, ?_⟩
-    simp [mapPick, checkTy_le h1 (by omega : n1 ≤ n1 + n2), checkTy_le h2 (by omega : n2 ≤ n1 + n2)]
-  | _, _, _, _, _, .cut dk dv => by
+  | _, _, _, _, _, .hit dk dv | _, _, _, _, _, .cut dk dv => by
     obtain ⟨n1, h1⟩ := matches_complete dk
     obtain ⟨n2, h2⟩ := matches_complete dv
     refine ⟨n1 + n2, ?_⟩
@@ -451,10 +427,7 @@ theorem mapPick_complete {S : Schema} : ∀ {k v cut kvs r}, MapPick S k v cut k
 theorem mapReps_complete {S : Schema} : ∀ {k v cut allow kvs r}, MapReps S k v cut allow kvs r →
     ∃ n, ∀ b, kvs.length ≤ b → mapReps (checkTy S n k) (checkTy S n v) cut (b + 1) allow kvs = some r
   | _, _, _, _, _, _, .full => ⟨0, fun _ _ => by simp [mapReps]⟩
-  | _, _, _, _, _, _, .stop hne dp => by
-    obtain ⟨n, hn⟩ := mapPick_complete dp
-    exact ⟨n, fun _ _ => by simp [mapReps, hne, hn]⟩
-  | _, _, _, _, _, _, .cut hne dp => by
+  | _, _, _, _, _, _, .stop hne dp | _, _, _, _, _, _, .cut hne dp => by
     obtain ⟨n, hn⟩ := mapPick_complete dp
     exact ⟨n, fun _ _ => by simp [mapReps, hne, hn]⟩
   | _, _, _, _, _, _, .step hne dp dr => by
@@ -474,24 +447,10 @@ theorem mapMatch_complete {S : Schema} : ∀ {g kvs r}, MapMatch S g kvs r → �
   | _, kvs, _, .kv d => by
     obtain ⟨n, hn⟩ := mapReps_complete d
     exact ⟨n + 1, by simp [mapG, hn kvs.length (Nat.le_refl _)]⟩
-  | _, _, _, .seq d1 d2 => by
-    obtain ⟨n1, h1⟩ := mapMatch_complete d1
-    obtain ⟨n2, h2⟩ := mapMatch_complete d2
-    refine ⟨n1 + n2 + 1, ?_⟩
-    simp [mapG, mapG_le h1 (by omega : n1 ≤ n1 + n2), mapG_le h2 (by omega : n2 ≤ n1 + n2)]
-  | _, _, _, .seqFail d => by
+  | _, _, _, .seqFail d | _, _, _, .seqCut d | _, _, _, .altL d | _, _, _, .altCut d => by
     obtain ⟨n, hn⟩ := mapMatch_complete d
     exact ⟨n + 1, by simp [mapG, hn]⟩
-  | _, _, _, .seqCut d => by
-    obtain ⟨n, hn⟩ := mapMatch_complete d
-    exact ⟨n + 1, by simp [mapG, hn]⟩
-  | _, _, _, .altL d => by
-    obtain ⟨n, hn⟩ := mapMatch_complete d
-    exact ⟨n + 1, by simp [mapG, hn]⟩
-  | _, _, _, .altCut d => by
-    obtain ⟨n, hn⟩ := mapMatch_complete d
-    exact ⟨n + 1, by simp [mapG, hn]⟩
-  | _, _, _, .altR d1 d2 => by
+  | _, _, _, .seq d1 d2 | _, _, _, .altR d1 d2 => by
     obtain ⟨n1, h1⟩ := mapMatch_complete d1
     obtain ⟨n2, h2⟩ := mapMatch_complete d2
     refine ⟨n1 + n2 + 1, ?_⟩
@@ -507,10 +466,7 @@ theorem mapMatch_complete {S : Schema} : ∀ {g kvs r}, MapMatch S g kvs r → �
 theorem mapGReps_complete {S : Schema} : ∀ {g lo allow kvs r}, MapGReps S g lo allow kvs r →
     ∃ n, ∀ b, kvs.length ≤ b → mapGReps (mapG S n g) (b + 1) lo allow kvs = some r
   | _, _, _, _, _, .full => ⟨0, fun _ _ => by simp [mapGReps]⟩
-  | _, _, _, _, _, .stop hne d => by
-    obtain ⟨n, hn⟩ := mapMatch_complete d
-    exact ⟨n, fun _ _ => by simp [mapGReps, hne, hn]⟩
-  | _, _, _, _, _, .cut hne d => by
+  | _, _, _, _, _, .stop hne d | _, _, _, _, _, .cut hne d => by
     obtain ⟨n, hn⟩ := mapMatch_complete d
     exact ⟨n, fun _ _ => by simp [mapGReps, hne, hn]⟩
   | _, _, _, _, _, .empty hne d hl => by
