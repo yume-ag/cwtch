@@ -146,10 +146,23 @@ file are compile errors. Rules that use what the core can't express yet are
 left out with a warning, along with the rules that depend on them, so the
 rest of a large schema stays usable.
 
-Lake doesn't know that a Lean file depends on the `.cddl` files it reads, and it
-rebuilds a module only when its source changes (touching it isn't enough). After
-changing only a `.cddl` file, check the Lean file directly with
-`lake env lean File.lean`, or change the Lean file.
+Lake can't see from a Lean file that it reads `.cddl` files, so tell it in
+the lakefile: an `input_dir` (or `input_file`) target for the files, listed in
+the library's `needs`. Changing one of them then rebuilds the library's
+modules. This repository does that for its tests:
+
+```toml
+[[input_dir]]
+name = "testCddl"
+path = "CwtchTest/cddl"
+text = true
+filter = {extension = ["cddl"]}
+
+[[lean_lib]]
+name = "CwtchTest"
+needs = ["testCddl"]
+```
+
 
 ## The `cwtch` command
 

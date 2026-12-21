@@ -6,8 +6,18 @@ testDriver = "CwtchTest"
 [[lean_lib]]
 name = "Cwtch"
 
+# `cddl_file` reads these files while the tests compile. Lake can't see that
+# from the Lean files, so the tests depend on the files' contents (`needs`):
+# changing one rebuilds the test modules.
+[[input_dir]]
+name = "testCddl"
+path = "CwtchTest/cddl"
+text = true
+filter = {extension = ["cddl"]}
+
 [[lean_lib]]
 name = "CwtchTest"
+needs = ["testCddl"]
 
 [[lean_exe]]
 name = "cwtch"

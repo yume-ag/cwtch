@@ -24,10 +24,9 @@ Errors in the file are errors here. Rules that use what the core can't
 express yet are left out with a warning, as are the rules that depend on
 them.
 
-Lake doesn't know that the Lean file depends on the `.cddl` file, and it
-rebuilds a module only when its source changes (touching it isn't enough). After
-changing only the `.cddl` file, check the Lean file directly with
-`lake env lean File.lean`, or change the Lean file.
+Lake can't see that the Lean file depends on the `.cddl` file. List the file
+(an `input_file` or `input_dir` target) in the library's `needs` in the
+lakefile, so that changing it rebuilds the library's modules.
 -/
 
 namespace Cwtch.Syntax
