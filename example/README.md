@@ -26,6 +26,7 @@ $CWYTCH validate --cbor person-valid.cbor person.cddl
 | --- | --- | --- |
 | `person-valid.cbor` | `person.cddl` | valid |
 | `person-valid.hex` | `person.cddl`, with `--hex` | valid |
+| `person-indefinite.hex` | `person.cddl`, with `--hex` | valid, but the map has an indefinite length: not with `--encoding preferred` |
 | `person-bad-age.cbor` | `person.cddl` | `age` is 200, outside `0 .. 150` |
 | `person-no-name.cbor` | `person.cddl` | `name` is missing |
 | `person-bad-phone.cbor` | `person.cddl` | a phone's kind is `"fax"` |
@@ -38,6 +39,7 @@ $CWYTCH validate --cbor person-valid.cbor person.cddl
 | `envelope-bad-message.cbor` | `envelope.cddl` | the message inside the bytes has a text sequence number |
 | `envelope-short-signature.cbor` | `envelope.cddl` | a signature is 63 bytes, not 64 |
 | `envelope-not-cbor.cbor` | `envelope.cddl` | the payload bytes aren't CBOR |
+| `envelope-unsorted.cbor` | `envelope.cddl` | valid, but the message's keys aren't sorted: not with `--encoding deterministic` |
 
 `CwytchTest/Examples.lean` checks these verdicts. Lake reruns it only when that
 file changes, so after changing only files here, run

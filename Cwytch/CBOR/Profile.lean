@@ -105,6 +105,46 @@ def named : List (String × Profile) :=
   [("well-formed", wellFormed), ("preferred", preferred), ("deterministic", deterministic),
     ("canonical-7049", canonical7049)]
 
+/-- The rules a profile can be built from, by name, each as a profile with only
+that rule. -/
+def rules : List (String × Profile) :=
+  [("definite-lengths", { definite := true }), ("shortest-arguments", { shortestArgs := true }),
+    ("shortest-floats", { shortestFloats := true }), ("bytewise-keys", { keyOrder := .bytewise }),
+    ("length-first-keys", { keyOrder := .lengthFirst }), ("distinct-keys", { distinctKeys := true })]
+
+/-- Every rule of `P` and of `Q`. They can't ask for different key orders. -/
+def union (P Q : Profile) : Except String Profile := do
+  let keyOrder ← match P.keyOrder, Q.keyOrder with
+    | .any, o | o, .any => pure o
+    | o, o' => if o = o' then pure o else throw "a profile can't ask for two key orders"
+  let P' : Profile := {
+    definite := P.definite || Q.definite
+    shortestArgs := P.shortestArgs || Q.shortestArgs
+    shortestFloats := P.shortestFloats || Q.shortestFloats
+    keyOrder := keyOrder
+    distinctKeys := P.distinctKeys || Q.distinctKeys }
+  pure P'
+
+/-- A profile as the command line writes it: names of profiles and rules,
+separated by commas, for all their rules (`deterministic`,
+`well-formed,definite-lengths`). -/
+def parse (s : String) : Except String Profile :=
+  (s.splitOn ",").foldlM (init := wellFormed) fun P part =>
+    let name := part.trimAscii.toString
+    match (named ++ rules).lookup name with
+    | some Q => union P Q
+    | none =>
+      let known := ", ".intercalate ((named ++ rules).map (·.1))
+      throw s!"unknown profile or rule {name}: use one of {known}"
+
+/-- The name of a profile: a named one's, or its rules. -/
+def describe (P : Profile) : String :=
+  match named.find? (·.2 == P) with
+  | some (n, _) => n
+  | none =>
+    let rs := rules.filter fun (_, Q) => (union P Q).toOption == some P
+    ", ".intercalate (rs.map (·.1))
+
 /-! ## The rules for one part -/
 
 /-- An argument `n` written with width `w`. -/
@@ -335,6 +375,15 @@ def checkPairs (P : Profile) (path : List PathStep) (i off : Nat) :
     let r ← checkPairs P path (i + 1) (off + n + m) kvs
     pure (n + m + r)
 end
+
+/-- The part of `e` at `path` (root first). -/
+def Encoded.at? : Encoded → List PathStep → Option Encoded
+  | e, [] => some e
+  | .array _ xs, .item i :: p => xs[i]? >>= (Encoded.at? · p)
+  | .map _ kvs, .key i _ :: p => kvs[i]? >>= fun (k, _) => Encoded.at? k p
+  | .map _ kvs, .value i _ :: p => kvs[i]? >>= fun (_, v) => Encoded.at? v p
+  | .tag _ _ v, .tagged _ :: p => Encoded.at? v p
+  | _, _ => none
 
 /-- The first part of `e` that breaks a rule of `P`, if any. -/
 def Profile.firstViolation (P : Profile) (e : Encoded) : Option Violation :=

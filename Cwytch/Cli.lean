@@ -8,6 +8,7 @@ import Cwytch.Explain
 import Cwytch.Json
 import Cwytch.Generate
 import Cwytch.NearMiss
+import Cwytch.Strict
 
 /-!
 # The `cwytch` command
@@ -38,7 +39,8 @@ Usage:
   cwytch rules    SCHEMA...   List the rules of a schema, and whether each can
                               be used for validation.
   cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
-                  (--cbor DATA)... [--cbor-list FILE] SCHEMA...
+                  [--encoding PROFILE] (--cbor DATA)... [--cbor-list FILE]
+                  SCHEMA...
                               Check CBOR data against a rule (by default the
                               first rule of the schema). If it doesn't match,
                               show where and why, on the parts of the data
@@ -68,8 +70,25 @@ Options:
                     matched (✓), failed (✗) or wasn't checked against (·).
       --format F    text (the default), or json: one JSON object per input,
                     on its own line (JSON Lines), with the fields file, rule,
-                    result (valid, invalid, unknown or error), failure (path
-                    and reason) or error, and with --annotate the tree.
+                    result (valid, invalid, encoding, unknown or error),
+                    failure (path and reason) or error, and with --annotate
+                    the tree.
+      --encoding P  Also check how the data is written, against the profile
+                    P: preferred (definite lengths, shortest arguments and
+                    floats; RFC 8949 §4.1), deterministic (preferred, with
+                    map keys sorted bytewise and distinct; §4.2.1),
+                    canonical-7049 (RFC 7049 §3.9) or well-formed (any), or
+                    rules separated by commas: definite-lengths,
+                    shortest-arguments, shortest-floats, bytewise-keys,
+                    length-first-keys, distinct-keys. The CBOR the schema
+                    says a byte string holds (.cbor, .cborseq) is checked too,
+                    for valid data. Data written otherwise has result
+                    encoding, with the first part that breaks a rule (path,
+                    byte offset, and the part with encoding indicators such
+                    as [_ 1] and 0_0), and what the schema says of it: in json,
+                    the fields profile, encoding (rule, path, embedded,
+                    offset, detail, part) and schema (valid, invalid or
+                    unknown), with failure if it doesn't match.
       --fuel N      How far the validator may go before giving up (default
                     256). Deeply nested data may need more; a run that
                     gives up has no verdict (result unknown, exit status 2),
@@ -108,7 +127,8 @@ Options for generate:
   -r and --fuel are as for validate. A summary goes to standard error. Exit
   status 1 if no value was generated.
 
-Exit status: 0 for success, 1 if a schema has errors or data is not valid,
+Exit status: 0 for success, 1 if a schema has errors or data is not valid
+(or not written as --encoding asks),
 2 if an input couldn't be read or got no verdict (with several inputs, the
 others are still checked).
 
@@ -136,6 +156,7 @@ structure Opts where
   invalid : Bool := false
   coverage : Bool := false
   out : Option String := none
+  encoding : Option CBOR.Profile := none
   files : Array String := #[]
 
 /-- The value of a numeric option. -/
@@ -160,13 +181,17 @@ def parseOpts : List String → Opts → Except String Opts
   | "--invalid" :: rest, o => parseOpts rest { o with invalid := true }
   | "--coverage" :: rest, o => parseOpts rest { o with coverage := true }
   | "--out" :: d :: rest, o => parseOpts rest { o with out := some d }
+  | "--encoding" :: p :: rest, o =>
+    match CBOR.Profile.parse p with
+    | .ok P => parseOpts rest { o with encoding := some P }
+    | .error e => .error s!"--encoding: {e}"
   | "--hex" :: rest, o => parseOpts rest { o with hex := true }
   | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o with annotate := true }
   | "--" :: rest, o => .ok { o with files := o.files ++ rest.toArray }
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
       if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format", "--fuel",
-          "--count", "--seed", "--depth", "--out"].contains a then .error s!"{a} needs a value"
+          "--count", "--seed", "--depth", "--out", "--encoding"].contains a then .error s!"{a} needs a value"
       else .error s!"unknown option {a}"
     else parseOpts rest { o with files := o.files.push a }
 
@@ -246,6 +271,10 @@ inductive Outcome where
   | valid (tree : Option Annot)
   /-- It doesn't match: the first failure (path and reason), and the tree. -/
   | invalid (failure : Option (String × String)) (tree : Annot)
+  /-- Its encoding breaks a rule of the profile asked for: where, and what the
+  schema says (`none` for no verdict), with the first failure if it doesn't match. -/
+  | encoding (profile : String) (f : Strict.EncodingFailure) (schema : Option Bool)
+    (failure : Option (String × String))
   /-- The validator ran out of fuel, so there is no verdict: more fuel may give one. -/
   | unknown
   /-- It couldn't be read as CBOR, so there is no verdict. -/
@@ -254,18 +283,27 @@ inductive Outcome where
 /-- Check the data in `path` (or standard input, for `-`) against `schema`,
 within `fuel`. `full` keeps the whole tree; otherwise an invalid one is pruned
 to its failures. -/
-def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defaultFuel) :
-    IO Outcome := do
+def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defaultFuel)
+    (profile : Option CBOR.Profile := none) : IO Outcome := do
   let read : IO ByteArray := if path == "-" then do readAll (← IO.getStdin) else IO.FS.readBinFile path
   let raw ← match ← read.toBaseIO with
     | .ok b => pure b
     -- The first line: the rest repeats the path.
     | .error e => return .error s!"can't read it: {((toString e).splitOn "\n").head!}"
   let some bytes := cborBytes raw hex | return .error "it is not hex"
-  match CBOR.decode bytes with
+  match CBOR.decodeEncoded bytes with
   | .error e => return .error s!"it is not CBOR the validator can read: {e}"
-  | .ok v =>
-    match checkTy schema fuel (.ref schema.root []) v with
+  | .ok enc =>
+    let v := enc.forget
+    let verdict := checkTy schema fuel (.ref schema.root []) v
+    -- The encoding of the data, then of the CBOR its byte strings hold.
+    let bad := profile.bind fun P =>
+      (Strict.topLevel P enc).orElse fun _ =>
+        if verdict == some true then Strict.embeddedFailure P schema v fuel else none
+    if let some f := bad then
+      let failure := if verdict == some false then (annotate schema v fuel).firstFailure else none
+      return .encoding (profile.map (·.describe) |>.getD "") f verdict failure
+    match verdict with
     | some true => return .valid (if full then some (annotate schema v fuel) else none)
     | some false =>
       let a := annotate schema v fuel
@@ -281,6 +319,16 @@ def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
     Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "invalid")),
       ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)]),
       ("tree", if full then some tree.toJson else none)]
+  | .encoding profile f schema failure =>
+    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "encoding")),
+      ("profile", some (.str profile)),
+      ("encoding", some (Json.objOpt [("rule", some (.str f.violation.rule.name)),
+        ("path", some (.str f.location)), ("embedded", f.embedded.map .str),
+        ("offset", some (.num f.violation.offset)), ("detail", some (.str f.violation.detail)),
+        ("part", f.part.map .str)])),
+      ("schema", some (.str (match schema with
+        | some true => "valid" | some false => "invalid" | none => "unknown"))),
+      ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]
   | .unknown =>
     .obj [("file", .str path), ("rule", .str root), ("result", .str "unknown"),
       ("error", .str outOfFuelMsg)]
@@ -321,7 +369,7 @@ def validate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
   let mut code : UInt32 := 0
   for path in paths do
-    let out ← checkInput schema o.hex o.annotate path o.fuel
+    let out ← checkInput schema o.hex o.annotate path o.fuel o.encoding
     match o.format with
     | .json => IO.println (out.toJson path root o.annotate).render
     | .text =>
@@ -336,9 +384,21 @@ def validate (o : Opts) : CliM Unit := do
         IO.println s!"invalid: {path} does not match {root}{first}\n\n{tree.render}"
         -- Set the next input apart from the tree.
         if paths.size > 1 then IO.println ""
+      | .encoding profile f schema failure =>
+        let v := f.violation
+        let place := match f.embedded with
+          | some p => s!"in the CBOR in the byte string at {p}, byte {v.offset} of it"
+          | none => s!"byte {v.offset}"
+        IO.println s!"encoding: {path} isn't written as {profile} requires\n  {place}, at {f.location}: {v.detail} ({v.rule.name})"
+        if let some part := f.part then IO.println s!"  the part: {shorten part 70}"
+        IO.println (match schema, failure with
+          | some true, _ => s!"  apart from that, it matches {root}"
+          | some false, some (p, m) => s!"  it doesn't match {root} either: at {p}: {m}"
+          | some false, none => s!"  it doesn't match {root} either"
+          | none, _ => s!"  no verdict on whether it matches {root}: {outOfFuelMsg}")
       | .unknown => IO.eprintln s!"cwytch: {path}: no verdict: {outOfFuelMsg} (try more --fuel)"
       | .error msg => IO.eprintln s!"cwytch: {path}: {msg}"
-    code := max code (match out with | .valid _ => 0 | .invalid .. => 1 | _ => 2)
+    code := max code (match out with | .valid _ => 0 | .invalid .. | .encoding .. => 1 | _ => 2)
   -- The results are already written; only the exit status is left.
   if code != 0 then throw { msg := "", code }
 

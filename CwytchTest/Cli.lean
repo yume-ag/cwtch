@@ -75,4 +75,49 @@ def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO St
   unless (missing.splitOn "\"result\":\"error\",\"error\":\"can't read it: ").length == 2 do
     throw (IO.userError s!"unexpected: {missing}")
 
+/-! ## Checking how inputs are written (`--encoding`) -/
+
+#guard (match parseOpts ["--encoding", "deterministic"] {} with
+  | .ok o => o.encoding == some .deterministic
+  | .error _ => false)
+#guard opts ["--encoding", "tidy"] ==
+  "--encoding: unknown profile or rule tidy: use one of well-formed, preferred, deterministic, " ++
+    "canonical-7049, definite-lengths, shortest-arguments, shortest-floats, bytewise-keys, " ++
+    "length-first-keys, distinct-keys"
+#guard opts ["--encoding"] == "--encoding needs a value"
+
+def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO String := do
+  let .ok S := schemaOfText (← IO.FS.readFile s!"example/{spec}")
+    | throw (IO.userError s!"{spec} doesn't give a schema")
+  return ((← checkInput S hex false s!"example/{file}" (profile := some P)).toJson file rule false).render
+
+#eval show IO Unit from do
+  let expect (got want : String) : IO Unit :=
+    unless got == want do throw (IO.userError s!"got {got}\nwanted {want}")
+  -- The map has an indefinite length, which preferred serialization doesn't allow.
+  expect (← strictLine "person.cddl" "person" "person-indefinite.hex" true .preferred)
+    ("{\"file\":\"person-indefinite.hex\",\"rule\":\"person\",\"result\":\"encoding\"," ++
+      "\"profile\":\"preferred\",\"encoding\":{\"rule\":\"definite lengths\",\"path\":\"$\"," ++
+      "\"offset\":0,\"detail\":\"a map has an indefinite length\",\"part\":" ++
+      "\"{_ \\\"name\\\": \\\"Ada\\\", \\\"age\\\": 36, \\\"phones\\\": [[\\\"work\\\", " ++
+      "\\\"555-0100\\\"]], \\\"nickname\\\": \\\"Countess\\\"}\"},\"schema\":\"valid\"}")
+  expect (← strictLine "person.cddl" "person" "person-indefinite.hex" true .wellFormed)
+    "{\"file\":\"person-indefinite.hex\",\"rule\":\"person\",\"result\":\"valid\"}"
+  -- The keys of the message inside the payload aren't sorted.
+  expect (← strictLine "envelope.cddl" "envelope" "envelope-unsorted.cbor" false .preferred)
+    "{\"file\":\"envelope-unsorted.cbor\",\"rule\":\"envelope\",\"result\":\"valid\"}"
+  expect (← strictLine "envelope.cddl" "envelope" "envelope-unsorted.cbor" false .deterministic)
+    ("{\"file\":\"envelope-unsorted.cbor\",\"rule\":\"envelope\",\"result\":\"encoding\"," ++
+      "\"profile\":\"deterministic\",\"encoding\":{\"rule\":\"bytewise key order\"," ++
+      "\"path\":\"$[0]#6.24<cbor>\",\"embedded\":\"$[0]#6.24\",\"offset\":0," ++
+      "\"detail\":\"the key 1 (entry 1) comes after 2, but sorts before it\"," ++
+      "\"part\":\"{2: \\\"hello\\\", 1: 7}\"},\"schema\":\"valid\"}")
+  -- Not written as asked, and not valid either.
+  expect (← strictLine "person.cddl" "person" "person-bad-age.cbor" false .deterministic)
+    ("{\"file\":\"person-bad-age.cbor\",\"rule\":\"person\",\"result\":\"encoding\"," ++
+      "\"profile\":\"deterministic\",\"encoding\":{\"rule\":\"bytewise key order\",\"path\":\"$\"," ++
+      "\"offset\":0,\"detail\":\"the key \\\"age\\\" (entry 1) comes after \\\"name\\\", but sorts " ++
+      "before it\",\"part\":\"{\\\"name\\\": \\\"Ada\\\", \\\"age\\\": 200}\"},\"schema\":\"invalid\"," ++
+      "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
+
 end CliTest

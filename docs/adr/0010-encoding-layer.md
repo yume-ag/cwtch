@@ -5,8 +5,10 @@ Date: 2026-12-21
 ## Status
 
 Accepted. In progress: `Encoded` (Cwytch/CBOR/Encoded.lean), the decoder
-(Cwytch/CBOR/Decode.lean, RoundTrip.lean) and profiles (Cwytch/CBOR/Profile.lean)
-are done.
+(Cwytch/CBOR/Decode.lean, RoundTrip.lean), profiles (Cwytch/CBOR/Profile.lean)
+and `validate --encoding` (Cwytch/Strict.lean) are done. Embedded CBOR is
+checked only for valid data, whose derivation says which byte strings hold
+CBOR.
 
 ## Context
 

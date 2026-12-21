@@ -133,7 +133,7 @@ open Encoded in
 /-- `e` serializes to `h` and decodes to `forget e`. -/
 def ser (e : Encoded) (h : String) : Bool :=
   hexOf e.serialize == h &&
-    (decode ⟨e.serialize.toArray⟩).toOption.map toDiag == some (toDiag e.forget)
+    (decode ⟨e.serialize.toArray⟩).toOption.map CBOR.toDiag == some (CBOR.toDiag e.forget)
 
 #guard ser (.uint .w1 0) "1800"
 #guard ser (.uint .w8 1) "1b0000000000000001"
@@ -265,5 +265,50 @@ example (v : CBOR) : meets { definite := true, shortestArgs := true } (preferred
   meets_preferred v
 example (P : Profile) (e : Encoded) : P.firstViolation e = none ↔ meets P e = true :=
   firstViolation_eq_none P e
+
+end CBORTest
+
+namespace CBORTest
+
+/-! ## Diagnostic notation with encoding indicators (RFC 8949 §8.1) -/
+
+def ediag (h : String) : String :=
+  match decodeEncoded (bytesOf h) with
+  | .ok e => e.toDiag
+  | .error e => toString e
+
+#guard ediag "00" == "0"
+#guard ediag "1800" == "0_0"
+#guard ediag "1b0000000000000001" == "1_3"
+#guard ediag "390009" == "-10_1"
+#guard ediag "9fff" == "[_ ]"
+#guard ediag "9f018202039f0405ffff" == "[_ 1, [2, 3], [_ 4, 5]]"
+#guard ediag "980101" == "[_0 1]"
+#guard ediag "9800" == "[_0]"
+#guard ediag "5f42010243030405ff" == "(_ h'0102', h'030405')"
+#guard ediag "5f5801aaff" == "(_ h'aa'_0)"
+#guard ediag "5fff" == "''_"
+#guard ediag "7fff" == "\"\"_"
+#guard ediag "780161" == "\"a\"_0"
+#guard ediag "bf61610161629f0203ffff" == "{_ \"a\": 1, \"b\": [_ 2, 3]}"
+#guard ediag "b9000100f6" == "{_1 0: null}"
+#guard ediag "d9001800" == "24_1(0)"
+#guard ediag "fb3ff8000000000000" == "1.5_3"
+#guard ediag "f5" == "true"
+
+/-! ## Profiles on the command line -/
+
+#guard (Profile.parse "deterministic").toOption == some .deterministic
+#guard (Profile.parse "preferred, bytewise-keys,distinct-keys").toOption == some .deterministic
+#guard (Profile.parse "preferred,bytewise-keys,distinct-keys").toOption.map (·.describe) ==
+  some "deterministic"
+#guard (Profile.parse "definite-lengths,distinct-keys").toOption.map (·.describe) ==
+  some "definite-lengths, distinct-keys"
+#guard (match Profile.parse "bytewise-keys,length-first-keys" with
+  | .error e => e == "a profile can't ask for two key orders"
+  | .ok _ => false)
+#guard (Profile.parse "deterministic,canonical-7049").toOption.isNone
+#guard (Profile.parse "strict").toOption.isNone
+#guard Profile.wellFormed.describe == "well-formed"
 
 end CBORTest

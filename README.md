@@ -36,6 +36,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
 | `Cwytch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
 | `Cwytch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `check`, which finds the first part that breaks one, proved to agree with `meets` |
+| `Cwytch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
 | `Cwytch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
@@ -155,7 +156,7 @@ cwytch check    SCHEMA...   # report every problem in a schema
 cwytch format   SCHEMA...   # print a schema in a standard layout
 cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
-                (--cbor DATA)... [--cbor-list FILE] SCHEMA...
+                [--encoding PROFILE] (--cbor DATA)... [--cbor-list FILE] SCHEMA...
 cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
                 [--invalid [--coverage]] [--format text|json] [--out DIR] SCHEMA...
 ```
@@ -183,13 +184,37 @@ its own line (JSON Lines):
 {"file":"c.cbor","rule":"pairs","result":"error","error":"it is not CBOR the validator can read: byte 2: the input ends in the middle of an item"}
 ```
 
-`result` is `valid` or `invalid`; `unknown` when the validator ran out of
-fuel (deeply nested data may need more `--fuel`; more never changes a
-verdict); or `error` when the input couldn't be read as CBOR. The last two
-have no verdict. With `--annotate`, each object also has a
+`result` is `valid`, `invalid` or `encoding` (see below); `unknown` when
+the validator ran out of fuel (deeply nested data may need more `--fuel`;
+more never changes a verdict); or `error` when the input couldn't be read as
+CBOR. The last two have no verdict. With `--annotate`, each object also has a
 `tree`: the annotated data shown below, as nested objects with the fields
 `label`, `value`, `key` (for a map member), `rules`, `ty`, `status` (`ok`,
 `fail` or `unchecked`), `reason` and `children`.
+
+`--encoding PROFILE` also checks how the data is written (ADR 0010):
+`preferred` (definite lengths, shortest arguments and floats; RFC 8949 §4.1),
+`deterministic` (preferred, with map keys sorted bytewise and distinct;
+§4.2.1), `canonical-7049` (RFC 7049 §3.9, keys shorter first), or rules
+separated by commas (`definite-lengths,distinct-keys`). For valid data, the
+CBOR the schema says a byte string holds (`.cbor`, `.cborseq`) is checked
+too. Data written otherwise has result `encoding`: the first part that breaks
+a rule, in diagnostic notation with RFC 8949's encoding indicators (`[_ ...]`
+for an indefinite length, `0_0` for an argument written longer than needed),
+and what the schema says of the data:
+
+```
+$ cwytch validate --encoding deterministic --cbor envelope-unsorted.cbor envelope.cddl
+encoding: envelope-unsorted.cbor isn't written as deterministic requires
+  in the CBOR in the byte string at $[0]#6.24, byte 0 of it, at $[0]#6.24<cbor>: the key 1 (entry 1) comes after 2, but sorts before it (bytewise key order)
+  the part: {2: "hello", 1: 7}
+  apart from that, it matches envelope
+```
+
+In JSON the object has `profile`, `encoding` (`rule`, `path`, `embedded`,
+`offset`, `detail`, `part`) and `schema` (`valid`, `invalid` or `unknown`).
+So a data set can be sorted into data that is invalid, and data that is
+valid but written in a way a consumer may refuse.
 
 When data doesn't match, `validate` says where and why, and shows the data
 annotated with the rules and types its parts were matched against, pruned to
@@ -315,17 +340,12 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
   can't unfold the decoder, which uses well-founded recursion. Validation
   at run time, and `validate_sound`, are unaffected.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
-* Map keys aren't checked for uniqueness.
 
 ## Possible next steps
 
 * Validating real Conway transactions: every rule of cuddle's conway.cddl
   can now be used.
-* Proving more about the decoder: that it accepts only well-formed CBOR,
-  and what it does with encodings other than the encoder's (indefinite
-  lengths, longer arguments).
 * Differential testing against cuddle's validator on generated data.
-* A generator, with a proof that everything it produces is valid.
 * Schema inclusion ("is every Babbage value still valid under Conway?") for
   the fragment without control operators.
 

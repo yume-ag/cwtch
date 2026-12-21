@@ -35,7 +35,8 @@ def cases : List (String × String × Bool) :=
   , ("envelope.cddl", "envelope-tagged-set.cbor", true)
   , ("envelope.cddl", "envelope-bad-message.cbor", false)
   , ("envelope.cddl", "envelope-short-signature.cbor", false)
-  , ("envelope.cddl", "envelope-not-cbor.cbor", false) ]
+  , ("envelope.cddl", "envelope-not-cbor.cbor", false)
+  , ("envelope.cddl", "envelope-unsorted.cbor", true) ]
 
 #eval show IO Unit from do
   for (spec, data, want) in cases do
@@ -44,6 +45,8 @@ def cases : List (String × String × Bool) :=
       throw (IO.userError s!"{data}: expected {if want then "valid" else "invalid"}")
   unless ← verdict "person.cddl" "person-valid.hex" (hex := true) do
     throw (IO.userError "person-valid.hex: expected valid")
+  unless ← verdict "person.cddl" "person-indefinite.hex" (hex := true) do
+    throw (IO.userError "person-indefinite.hex: expected valid")
 
 -- The messy file parses, and formats the same way twice.
 #eval show IO Unit from do
