@@ -432,9 +432,6 @@ end
 
 /-! ## Candidates, checked -/
 
-/-- `S` with `rule` as its root. -/
-def Schema.at (S : Schema) (rule : String) : Schema := { S with root := rule }
-
 /-- Whether `v` can be written as CBOR and read back as itself: every
 integer, length and tag number in it below 2^64, and nested no deeper than
 the decoder reads. A value can be valid without being writable (`uint` has

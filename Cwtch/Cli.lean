@@ -274,13 +274,6 @@ partial def readAll (s : IO.FS.Stream) (acc : ByteArray := .empty) : IO ByteArra
   let chunk ← s.read 65536
   if chunk.isEmpty then return acc else readAll s (acc ++ chunk)
 
-def readBytes (path : String) : CliM ByteArray := do
-  let read : IO ByteArray := do
-    if path == "-" then readAll (← IO.getStdin) else IO.FS.readBinFile path
-  match ← read.toBaseIO with
-  | .ok s => pure s
-  | .error e => failWith s!"cwtch: can't read {path}: {e}"
-
 /-- Parse every file of a schema. -/
 def parseAll (files : Array String) : CliM (Array Surface.File) := do
   if files.isEmpty then failWith "cwtch: no schema given (see cwtch --help)"
@@ -384,8 +377,7 @@ def validate (o : Opts) : CliM Unit := do
 
 /-- Bytes in hex, lower case. -/
 def hex (b : List UInt8) : String :=
-  let digit (n : UInt8) : Char := "0123456789abcdef".toList[n.toNat]!
-  String.ofList (b.flatMap fun x => [digit (x / 16), digit (x % 16)])
+  String.join (b.map CBOR.hexByte)
 
 /-- `n` as five digits or more. -/
 def fileNumber (n : Nat) : String :=
