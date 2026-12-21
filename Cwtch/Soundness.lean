@@ -217,7 +217,15 @@ def sound (S : Schema) : ∀ fuel,
     refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;>
       simp [checkTy, arrG, mapG] at h
   | fuel + 1 =>
-    obtain ⟨ihT, ihA, ihM⟩ := sound S fuel
+    -- Eta-expanded, so that running this doesn't build `sound S fuel` (and so
+    -- every smaller fuel) before it is needed: building a derivation then
+    -- costs time in proportion to the data, not to the fuel.
+    have ihT : ∀ t v b, checkTy S fuel t v = some b → Matches S t v b :=
+      fun t v b h => (sound S fuel).1 t v b h
+    have ihA : ∀ g xs r, arrG S fuel g xs = some r → ArrMatch S g xs r :=
+      fun g xs r h => (sound S fuel).2.1 g xs r h
+    have ihM : ∀ g kvs r, mapG S fuel g kvs = some r → MapMatch S g kvs r :=
+      fun g kvs r h => (sound S fuel).2.2 g kvs r h
     refine ⟨?_, ?_, ?_⟩
     · intro t v b h
       cases t with
@@ -382,5 +390,28 @@ theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fu
     Valid S v := by
   simp only [validate, beq_iff_eq] at h
   exact valid_of_checkRoot h
+
+
+/-! ## Derivations of what the validator did -/
+
+/-- The validator's outcome for `v` against `t`, with its derivation: why
+matching gave that outcome, as the semantics says. `none` when out of fuel.
+Building the derivation costs time in proportion to the data, whatever the
+fuel. -/
+def derive (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Option (Σ b, Matches S t v b) :=
+  match h : checkTy S fuel t v with
+  | some b => some ⟨b, (sound S fuel).1 t v b h⟩
+  | none => none
+
+/-- `derive` gives the validator's outcome. -/
+theorem derive_outcome (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) :
+    (derive S fuel t v).map (·.1) = checkTy S fuel t v := by
+  unfold derive
+  split <;> simp_all
+
+/-- The derivation for the root of `S`: of the validator's outcome for the root
+rule. -/
+def deriveRoot (S : Schema) (v : CBOR) (fuel := defaultFuel) : Option (Σ b, Matches S (.ref S.root []) v b) :=
+  derive S fuel (.ref S.root []) v
 
 end Cwtch

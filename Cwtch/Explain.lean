@@ -1,4 +1,4 @@
-import Cwtch.Completeness
+import Cwtch.Soundness
 import Cwtch.CBOR.Decode
 
 /-!
