@@ -1,4 +1,5 @@
 import Cwtch.Semantics
+import Std.Data.HashMap
 
 /-!
 # An executable validator
@@ -315,6 +316,372 @@ def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → Option MapOut
       | none => some .fail
     | .rep o g => mapGReps (mapG S fuel g) (kvs.length + 1) o.lo o.hi kvs
 end
+
+/-! ## Group repetition and rule lookup, fast
+
+Compiled code uses `checkTyFast` in place of `checkTy`, through `@[csimp]`
+(ADR 0003). It differs from `checkTy` in two ways:
+
+* Each list of items or members comes with its length. The check that a
+  repeated group consumed something (`ys.length < xs.length`) and the budgets
+  (`xs.length + 1`) then don't walk the list again, which made each step of a
+  repetition linear and the repetition quadratic. What `arrReps` and `mapReps`
+  leave is as long as what they were given less what they took.
+* Rules are looked up in a hash map, built once for each call, in place of
+  `Schema.lookup`'s walk along the list of rules. -/
+
+/-- An outcome of matching a group against an array, with the length of what
+is left. -/
+def withLen : Option (List CBOR) → Option (List CBOR × Nat) :=
+  Option.map fun ys => (ys, ys.length)
+
+/-- An outcome of matching a group against a map, with the number of members
+left (0 unless `.ok`). -/
+def MapOut.withLen : MapOut → MapOut × Nat
+  | .ok kvs => (.ok kvs, kvs.length)
+  | r => (r, 0)
+
+/-- `Schema.type?`, with rules looked up by `look`. -/
+def typeIn (look : String → Option Rule) (n : String) (args : List Ty) : Option Ty :=
+  match look n with
+  | some (.type _ t) => some (if args.isEmpty then t else t.subst args)
+  | _ => none
+
+/-- `Schema.group?`, with rules looked up by `look`. -/
+def groupIn (look : String → Option Rule) (n : String) (args : List Ty) : Option Group :=
+  match look n with
+  | some (.group _ g) => some (if args.isEmpty then g else g.subst args)
+  | _ => none
+
+theorem typeIn_lookup (S : Schema) : typeIn S.lookup = S.type? := rfl
+theorem groupIn_lookup (S : Schema) : groupIn S.lookup = S.group? := rfl
+
+/-- The rules of `S` by name; the first of two with the same name wins, as in
+`Schema.lookup`. -/
+def Schema.index (S : Schema) : Std.HashMap String Rule :=
+  S.rules.foldr (fun p m => m.insert p.1 p.2) ∅
+
+theorem Schema.index_get (S : Schema) (n : String) : S.index[n]? = S.lookup n := by
+  unfold Schema.index Schema.lookup
+  induction S.rules with
+  | nil => simp
+  | cons p rules ih =>
+    obtain ⟨k, r⟩ := p
+    simp only [List.foldr_cons, Std.HashMap.getElem?_insert, ih, List.lookup]
+    by_cases h : n = k
+    · subst h; simp
+    · have hb : (n == k) = false := by simpa using h
+      simp [hb, Ne.symm h]
+
+/-- `arrReps` leaves the items it doesn't take. -/
+theorem arrReps_length {f : CBOR → Option Bool} :
+    ∀ {allow xs k rest}, arrReps f allow xs = some (k, rest) → rest.length + k = xs.length
+  | _, [], k, rest, h => by simp [arrReps] at h; obtain ⟨rfl, rfl⟩ := h; rfl
+  | allow, x :: xs, k, rest, h => by
+    simp only [arrReps] at h
+    split at h
+    · simp at h; obtain ⟨rfl, rfl⟩ := h; simp
+    · obtain ⟨b, -, h⟩ := Option.bind_eq_some_iff.1 h
+      split at h
+      · obtain ⟨⟨k', r'⟩, hr, h⟩ := Option.bind_eq_some_iff.1 h
+        simp at h; obtain ⟨rfl, rfl⟩ := h
+        have := arrReps_length hr; simp; omega
+      · simp at h; obtain ⟨rfl, rfl⟩ := h; simp
+
+/-- A pick takes out exactly one member. -/
+theorem mapPick_found_length {fk fv : CBOR → Option Bool} {cut : Bool} :
+    ∀ {kvs kvs'}, mapPick fk fv cut kvs = some (.found kvs') → kvs'.length + 1 = kvs.length := by
+  intro kvs
+  induction kvs with
+  | nil => intro kvs' h; simp [mapPick] at h
+  | cons p kvs ih =>
+    obtain ⟨a, b⟩ := p
+    intro kvs' h
+    -- Passing over the first member keeps it in what is left.
+    have rest (h : (mapPick fk fv cut kvs >>= fun r => pure (r.cons (a, b))) = some (.found kvs')) :
+        kvs'.length + 1 = ((a, b) :: kvs).length := by
+      obtain ⟨r, hr, hc⟩ := Option.bind_eq_some_iff.1 h
+      cases r <;> simp [PickOut.cons] at hc; subst hc; simp [ih hr]
+    simp only [mapPick] at h
+    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.1 h
+    split at h
+    · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.1 h
+      split at h
+      · simp at h; subst h; simp
+      · split at h
+        · simp at h
+        · exact rest h
+    · exact rest h
+
+/-- `mapReps` leaves the members it doesn't take. -/
+theorem mapReps_length {fk fv : CBOR → Option Bool} {cut : Bool} :
+    ∀ {budget allow kvs k rest}, mapReps fk fv cut budget allow kvs = some (some (k, rest)) →
+      rest.length + k = kvs.length
+  | 0, _, _, _, _, h => by simp [mapReps] at h
+  | budget + 1, allow, kvs, k, rest, h => by
+    simp only [mapReps] at h
+    split at h
+    · simp at h; obtain ⟨rfl, rfl⟩ := h; simp
+    · obtain ⟨p, hp, h⟩ := Option.bind_eq_some_iff.1 h
+      split at h
+      · simp at h; obtain ⟨rfl, rfl⟩ := h; simp
+      · simp at h
+      · rename_i kvs' 
+        obtain ⟨o, ho, h⟩ := Option.bind_eq_some_iff.1 h
+        cases o with
+        | none => simp at h
+        | some o =>
+          obtain ⟨k', r'⟩ := o
+          simp at h; obtain ⟨rfl, rfl⟩ := h
+          have h1 := mapReps_length ho
+          have h2 := mapPick_found_length hp
+          omega
+
+/-- `arrGReps` on items `xs` of length `n`, with `f` given and giving lengths. -/
+def arrGRepsN (f : List CBOR → Nat → Option (Option (List CBOR × Nat))) :
+    Nat → Nat → Option Nat → List CBOR → Nat → Option (Option (List CBOR × Nat))
+  | 0, _, _, _, _ => none
+  | budget + 1, lo, allow, xs, n =>
+    if allow = some 0 then some (if lo = 0 then some (xs, n) else none) else do
+    match ← f xs n with
+    | none => return (if lo = 0 then some (xs, n) else none)
+    | some (ys, m) =>
+      if m < n then arrGRepsN f budget (lo - 1) (Occ.dec allow) ys m
+      else return some (xs, n)
+
+theorem arrGRepsN_eq {f : List CBOR → Option (Option (List CBOR))}
+    {f' : List CBOR → Nat → Option (Option (List CBOR × Nat))}
+    (hf : ∀ xs, f' xs xs.length = withLen <$> f xs) :
+    ∀ budget lo allow xs,
+      arrGRepsN f' budget lo allow xs xs.length = withLen <$> arrGReps f budget lo allow xs
+  | 0, _, _, _ => by simp [arrGRepsN, arrGReps]
+  | budget + 1, lo, allow, xs => by
+    simp only [arrGRepsN, arrGReps]
+    split
+    · split <;> simp [withLen]
+    · rw [hf]
+      cases f xs with
+      | none => simp
+      | some r =>
+        cases r with
+        | none => split <;> simp [withLen]
+        | some ys =>
+          simp only [withLen, Option.map_some, Option.bind_eq_bind, Option.bind_some,
+            Option.map_eq_map]
+          split
+          · exact arrGRepsN_eq hf budget _ _ ys
+          · simp
+
+/-- `mapGReps` on members `kvs` of length `n`, with `f` given and giving
+lengths. -/
+def mapGRepsN (f : List (CBOR × CBOR) → Nat → Option (MapOut × Nat)) :
+    Nat → Nat → Option Nat → List (CBOR × CBOR) → Nat → Option (MapOut × Nat)
+  | 0, _, _, _, _ => none
+  | budget + 1, lo, allow, kvs, n =>
+    if allow = some 0 then some (if lo = 0 then (.ok kvs, n) else (.fail, 0)) else do
+    match ← f kvs n with
+    | (.fail, _) => return (if lo = 0 then (.ok kvs, n) else (.fail, 0))
+    | (.cut, _) => return (.cut, 0)
+    | (.ok kvs', m) =>
+      if m < n then mapGRepsN f budget (lo - 1) (Occ.dec allow) kvs' m
+      else return (.ok kvs, n)
+
+theorem mapGRepsN_eq {f : List (CBOR × CBOR) → Option MapOut}
+    {f' : List (CBOR × CBOR) → Nat → Option (MapOut × Nat)}
+    (hf : ∀ kvs, f' kvs kvs.length = MapOut.withLen <$> f kvs) :
+    ∀ budget lo allow kvs,
+      mapGRepsN f' budget lo allow kvs kvs.length = MapOut.withLen <$> mapGReps f budget lo allow kvs
+  | 0, _, _, _ => by simp [mapGRepsN, mapGReps]
+  | budget + 1, lo, allow, kvs => by
+    simp only [mapGRepsN, mapGReps]
+    split
+    · split <;> simp [MapOut.withLen]
+    · rw [hf]
+      cases f kvs with
+      | none => simp
+      | some r =>
+        cases r with
+        | fail => split <;> simp [MapOut.withLen]
+        | cut => simp [MapOut.withLen]
+        | ok kvs' =>
+          simp only [MapOut.withLen, Option.map_eq_map, Option.map_some, Option.bind_eq_bind,
+            Option.bind_some]
+          split
+          · exact mapGRepsN_eq hf budget _ _ kvs'
+          · simp [MapOut.withLen]
+
+/-- `repsOut`, with the number of members left, given `n` before. -/
+def repsOutN (o : Occ) (n : Nat) : Option (Nat × List (CBOR × CBOR)) → MapOut × Nat
+  | none => (.cut, 0)
+  | some (k, rest) => if o.lo ≤ k then (.ok rest, n - k) else (.fail, 0)
+
+mutual
+/-- `checkTy`, with rules looked up by `look`. -/
+def checkTyN (look : String → Option Rule) : Nat → Ty → CBOR → Option Bool
+  | 0, _, _ => none
+  | fuel + 1, t, v =>
+    match t with
+    | .cborOf inner seq =>
+      match v with
+      | .bytes b =>
+        match CBOR.decodeContent seq b with
+        | some w => if w.distinct then checkTyN look fuel inner w else some false
+        | none => some false
+      | _ => some false
+    | .ref n args =>
+      match typeIn look n args with
+      | some t => checkTyN look fuel t v
+      | none => some false
+    | .param _ => some false
+    | .alt a b => do if ← checkTyN look fuel a v then return true else checkTyN look fuel b v
+    | .array g =>
+      match v with
+      | .array xs => (fun r => arrDone (r.map Prod.fst)) <$> arrGN look fuel g xs xs.length
+      | _ => some false
+    | .map g =>
+      match v with
+      | .map kvs => (fun r => r.1.done) <$> mapGN look fuel g kvs kvs.length
+      | _ => some false
+    | .tagIn num t =>
+      match v with
+      | .tag m w => if primMatch num (.uint m) then checkTyN look fuel t w else some false
+      | _ => some false
+    | .and a b => do if ← checkTyN look fuel a v then checkTyN look fuel b v else return false
+    | .bitsOf ctl =>
+      match setBits v with
+      | some ns => allBits (checkTyN look fuel ctl) ns
+      | none => some false
+    | t => some (primMatch t v)
+
+/-- `arrG` on items `xs` of length `n`, giving the length of what is left. -/
+def arrGN (look : String → Option Rule) :
+    Nat → Group → List CBOR → Nat → Option (Option (List CBOR × Nat))
+  | 0, _, _, _ => none
+  | fuel + 1, g, xs, n =>
+    match g with
+    | .empty => some (some (xs, n))
+    | .entry o t | .kv o _ t _ => do
+      let (k, rest) ← arrReps (checkTyN look fuel t) o.hi xs
+      return if o.lo ≤ k then some (rest, n - k) else none
+    | .seq a b => do
+      match ← arrGN look fuel a xs n with
+      | some (ys, m) => arrGN look fuel b ys m
+      | none => return none
+    | .alt a b => do
+      match ← arrGN look fuel a xs n with
+      | some r => return some r
+      | none => arrGN look fuel b xs n
+    | .ref name args =>
+      match groupIn look name args with
+      | some g => arrGN look fuel g xs n
+      | none => some none
+    | .rep o g => arrGRepsN (arrGN look fuel g) (n + 1) o.lo o.hi xs n
+
+/-- `mapG` on members `kvs` of length `n`, giving the number left. -/
+def mapGN (look : String → Option Rule) :
+    Nat → Group → List (CBOR × CBOR) → Nat → Option (MapOut × Nat)
+  | 0, _, _, _ => none
+  | fuel + 1, g, kvs, n =>
+    match g with
+    | .empty => some (.ok kvs, n)
+    | .entry _ _ => some (.fail, 0)
+    | .kv o k v cut =>
+      repsOutN o n <$> mapReps (checkTyN look fuel k) (checkTyN look fuel v) cut (n + 1) o.hi kvs
+    | .seq a b => do
+      match ← mapGN look fuel a kvs n with
+      | (.ok kvs', m) => mapGN look fuel b kvs' m
+      | r => return r
+    | .alt a b => do
+      match ← mapGN look fuel a kvs n with
+      | (.fail, _) => mapGN look fuel b kvs n
+      | r => return r
+    | .ref name args =>
+      match groupIn look name args with
+      | some g => mapGN look fuel g kvs n
+      | none => some (.fail, 0)
+    | .rep o g => mapGRepsN (mapGN look fuel g) (n + 1) o.lo o.hi kvs n
+end
+
+theorem arrDone_withLen : (fun r => arrDone (Option.map Prod.fst r)) ∘ withLen = arrDone := by
+  funext r; cases r <;> rfl
+
+theorem done_withLen : (fun r => r.1.done) ∘ MapOut.withLen = MapOut.done := by
+  funext r; cases r <;> rfl
+
+/-- The fast definitions compute the reference ones. -/
+theorem checkTyN_eq (S : Schema) : ∀ fuel,
+    checkTyN S.lookup fuel = checkTy S fuel ∧
+    (∀ g xs, arrGN S.lookup fuel g xs xs.length = withLen <$> arrG S fuel g xs) ∧
+    (∀ g kvs, mapGN S.lookup fuel g kvs kvs.length = MapOut.withLen <$> mapG S fuel g kvs)
+  | 0 => ⟨by funext t v; simp [checkTyN, checkTy], by simp [arrGN, arrG],
+      by simp [mapGN, mapG]⟩
+  | fuel + 1 => by
+    obtain ⟨hT, hA, hM⟩ := checkTyN_eq S fuel
+    refine ⟨?_, ?_, ?_⟩
+    · funext t v
+      cases t <;> simp [checkTyN, checkTy, hT, hA, hM, typeIn_lookup, arrDone_withLen, done_withLen]
+    · intro g xs
+      cases g with
+      | empty => simp [arrGN, arrG, withLen]
+      | entry o t | kv o _ t _ =>
+        simp only [arrGN, arrG, hT]
+        rcases h : arrReps (checkTy S fuel t) o.hi xs with _ | ⟨k, rest⟩
+        · rfl
+        · have := arrReps_length h
+          simp only [Option.bind_eq_bind, Option.bind_some, Functor.map]
+          split <;> simp [withLen]; omega
+      | seq a b =>
+        simp only [arrGN, arrG, hA]
+        cases arrG S fuel a xs with
+        | none => rfl
+        | some r => cases r <;> simp [withLen, hA]
+      | alt a b =>
+        simp only [arrGN, arrG, hA]
+        cases arrG S fuel a xs with
+        | none => rfl
+        | some r => cases r <;> simp [withLen]
+      | ref name args =>
+        simp only [arrGN, arrG, groupIn_lookup]
+        cases S.group? name args <;> simp [withLen, hA]
+      | rep o g => exact arrGRepsN_eq (hA g) _ _ _ _
+    · intro g kvs
+      cases g with
+      | empty => simp [mapGN, mapG, MapOut.withLen]
+      | entry => simp [mapGN, mapG, MapOut.withLen]
+      | kv o k v cut =>
+        simp only [mapGN, mapG, hT]
+        rcases h : mapReps (checkTy S fuel k) (checkTy S fuel v) cut (kvs.length + 1) o.hi kvs
+          with _ | _ | ⟨n, rest⟩
+        · rfl
+        · rfl
+        · have := mapReps_length h
+          simp only [Functor.map, Option.map_some, repsOutN, repsOut]
+          split <;> simp [MapOut.withLen]; omega
+      | seq a b =>
+        simp only [mapGN, mapG, hM]
+        cases mapG S fuel a kvs with
+        | none => rfl
+        | some r => cases r <;> simp [MapOut.withLen, hM]
+      | alt a b =>
+        simp only [mapGN, mapG, hM]
+        cases mapG S fuel a kvs with
+        | none => rfl
+        | some r => cases r <;> simp [MapOut.withLen]
+      | ref name args =>
+        simp only [mapGN, mapG, groupIn_lookup]
+        cases S.group? name args <;> simp [MapOut.withLen, hM]
+      | rep o g => exact mapGRepsN_eq (hM g) _ _ _ _
+
+/-- `checkTy`, with a hash map of the rules. -/
+def checkTyFast (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Option Bool :=
+  let index := S.index
+  checkTyN (fun n => index[n]?) fuel t v
+
+@[csimp] theorem checkTy_eq_fast : @checkTy = @checkTyFast := by
+  funext S fuel t v
+  have : (fun n => S.index[n]?) = S.lookup := funext (Schema.index_get S)
+  simp only [checkTyFast, this, (checkTyN_eq S fuel).1]
+
 
 /-- Fuel used by `validate`: 2^20. Each node of the schema matched costs one, so
 Cardano's `plutus_data` nested as deep as the decoder allows, through its

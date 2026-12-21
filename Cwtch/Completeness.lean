@@ -269,31 +269,6 @@ theorem mapG_le {S : Schema} {n m : Nat} {g : Group} {kvs : List (CBOR × CBOR)}
 theorem extends_le {S : Schema} {n m : Nat} (t : Ty) (hle : n ≤ m) :
     Extends (checkTy S n t) (checkTy S m t) := fun _ _ h => checkTy_le h hle
 
-/-- A pick takes out exactly one member. -/
-theorem mapPick_found_length {fk fv : CBOR → Option Bool} {cut : Bool} :
-    ∀ {kvs kvs'}, mapPick fk fv cut kvs = some (.found kvs') → kvs'.length + 1 = kvs.length := by
-  intro kvs
-  induction kvs with
-  | nil => intro kvs' h; simp [mapPick] at h
-  | cons p kvs ih =>
-    obtain ⟨a, b⟩ := p
-    intro kvs' h
-    -- Passing over the first member keeps it in what is left.
-    have rest (h : (mapPick fk fv cut kvs >>= fun r => pure (r.cons (a, b))) = some (.found kvs')) :
-        kvs'.length + 1 = ((a, b) :: kvs).length := by
-      obtain ⟨r, hr, hc⟩ := Option.bind_eq_some_iff.1 h
-      cases r <;> simp [PickOut.cons] at hc; subst hc; simp [ih hr]
-    simp only [mapPick] at h
-    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.1 h
-    split at h
-    · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.1 h
-      split at h
-      · simp at h; subst h; simp
-      · split at h
-        · simp at h
-        · exact rest h
-    · exact rest h
-
 /-! ## Every derivation is computed -/
 
 mutual

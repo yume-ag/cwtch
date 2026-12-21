@@ -42,7 +42,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
 | `Cwtch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwtch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004); `Valid`, which also requires distinct keys in every map (ADR 0011) |
-| `Cwtch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
+| `Cwtch/Validator.lean` | An executable validator, with fuel; faster versions of its map helper and of the checker (lengths carried with lists, rules in a hash map) are swapped in by `@[csimp]`, proved equal (ADR 0003) |
 | `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism; so what the validator refuses is not valid (`not_valid_of_refused`) |
 | `Cwtch/Derivation.lean` | Reading derivations: the alternatives a choice tried, what a repetition or a map pick took; paths into a value; the sites of a valid value, each part with what it matched |
