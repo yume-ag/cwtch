@@ -1,13 +1,13 @@
-import Cwytch
+import Cwtch
 
 /-!
-Writes the example CBOR files with cwytch's own encoder. From the
+Writes the example CBOR files with cwtch's own encoder. From the
 repository's root:
 
     lake env lean --run example/generate.lean
 -/
 
-open Cwytch
+open Cwtch
 
 def bytesN (n : Nat) (b : UInt8 := 0) : CBOR := .bytes (List.replicate n b)
 

@@ -1,3 +1,3 @@
-import Cwytch.Cli
+import Cwtch.Cli
 
-def main (args : List String) : IO UInt32 := Cwytch.Cli.main args
+def main (args : List String) : IO UInt32 := Cwtch.Cli.main args

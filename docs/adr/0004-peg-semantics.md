@@ -8,7 +8,7 @@ Accepted. Changes what validates: see Consequences.
 
 ## Context
 
-Until now, `Cwytch.Semantics` read CDDL generatively: a repetition could
+Until now, `Cwtch.Semantics` read CDDL generatively: a repetition could
 match any number of items, both sides of a choice counted, and a map entry
 could be matched by any group entry whose key and value fit. The validator
 searched all of these possibilities (a list of successes).
@@ -24,7 +24,7 @@ Two problems followed.
   for each pair the PEG would try, a matching member is picked out of the
   whole map. §3.5.4 adds cuts: a `^`, or a `:` key, locks in the first member
   whose key matches, and if its value then doesn't match, the whole map
-  fails. Cwytch accepted data the RFC rejects, such as `[1, 2]` for
+  fails. Cwtch accepted data the RFC rejects, such as `[1, 2]` for
   `[* uint, uint]`.
 
 ## Decision
@@ -69,7 +69,7 @@ Matching follows the RFC's PEG semantics.
   RFC recommends.
 * The semantics has more rules, since each judgement has its failing cases
   spelled out.
-* Supersedes the note in `Cwytch.Semantics` that there are no cuts, and the
+* Supersedes the note in `Cwtch.Semantics` that there are no cuts, and the
   README's notes on cuts and on the validator's incompleteness for maps.
 
 ## Note, 2026-12-21

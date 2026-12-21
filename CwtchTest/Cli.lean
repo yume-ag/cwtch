@@ -1,0 +1,162 @@
+import CwtchTest.Util
+
+/-!
+# The command line: options, JSON output, checking many inputs
+
+Lake runs this from the repository's root, so the files under `example/` can
+be read.
+-/
+
+open Cwtch Cwtch.Cli
+
+namespace CliTest
+
+/-! ## JSON -/
+
+#guard Json.quote "a \"b\"\\\n\t" == "\"a \\\"b\\\"\\\\\\n\\t\""
+#guard Json.quote "\x01é" == "\"\\u0001é\""
+#guard (Json.obj [("a", .arr [.num 1, .num (-2), .null]), ("b", .bool true)]).render ==
+  "{\"a\":[1,-2,null],\"b\":true}"
+#guard (Json.objOpt [("a", some (.str "x")), ("b", none)]).render == "{\"a\":\"x\"}"
+
+/-! ## Options -/
+
+/-- The inputs, the list file and whether the format is JSON, or the error. -/
+def opts (args : List String) : String :=
+  match parseOpts args {} with
+  | .ok o => s!"{o.cbor} {o.cborList} {o.format == .json}"
+  | .error e => e
+
+#guard opts ["--cbor", "a", "-c", "b", "--cbor-list", "l", "--format", "json", "s.cddl"] ==
+  "#[a, b] (some l) true"
+#guard opts ["--format", "xml"] == "unknown format xml: use text or json"
+#guard opts ["--cbor-list"] == "--cbor-list needs a value"
+#guard (match parseOpts ["--fuel", "4096"] {} with | .ok o => o.fuel | .error _ => 0) == 4096
+#guard opts ["--fuel", "lots"] == "--fuel needs a number, not lots"
+#guard (match parseOpts ["--count", "3", "--seed", "9", "--depth", "20", "--refused", "--out", "d"] {} with
+  | .ok o => (o.count, o.seed, o.depth, o.refused, o.out) == (3, 9, 20, true, some "d")
+  | .error _ => false)
+#guard opts ["--seed"] == "--seed needs a value"
+
+/-! ## Generating -/
+
+#guard hex [0x00, 0x0f, 0xa5, 0xff] == "000fa5ff"
+#guard fileNumber 7 == "00007" && fileNumber 123456 == "123456"
+#guard (match parseOpts ["--invalid", "--coverage"] {} with
+  | .ok o => o.invalid && o.coverage
+  | .error _ => false)
+#guard columns [["a", "bb", "c"], ["ccc", "d", ""]] == ["a    bb  c", "ccc  d"]
+
+/-! ## Checking inputs, as JSON Lines -/
+
+def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO String := do
+  return ((← checkInput S hex false s!"example/{file}" fuel).toJson file "person" false).render
+
+#eval show IO Unit from do
+  let .ok S := schemaOfText (← IO.FS.readFile "example/person.cddl")
+    | throw (IO.userError "person.cddl doesn't give a schema")
+  let expect (got want : String) : IO Unit :=
+    unless got == want do throw (IO.userError s!"got {got}\nwanted {want}")
+  expect (← line S false "person-valid.cbor")
+    "{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"valid\"}"
+  expect (← line S true "person-valid.hex")
+    "{\"file\":\"person-valid.hex\",\"rule\":\"person\",\"result\":\"valid\"}"
+  expect (← line S false "person-bad-age.cbor")
+    ("{\"file\":\"person-bad-age.cbor\",\"rule\":\"person\",\"result\":\"invalid\"," ++
+      "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
+  -- No verdict: the input isn't hex, or isn't there.
+  expect (← line S true "person.cddl")
+    "{\"file\":\"person.cddl\",\"rule\":\"person\",\"result\":\"error\",\"error\":\"it is not hex\"}"
+  -- No verdict: the validator ran out of fuel, which is not a rejection.
+  expect (← line S false "person-valid.cbor" (fuel := 1))
+    ("{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"unknown\"," ++
+      s!"\"error\":\"{outOfFuelMsg}\"" ++ "}")
+  let missing ← line S false "no-such-file.cbor"
+  unless (missing.splitOn "\"result\":\"error\",\"error\":\"can't read it: ").length == 2 do
+    throw (IO.userError s!"unexpected: {missing}")
+
+/-! ## Checking how inputs are written (`--encoding`) -/
+
+#guard (match parseOpts ["--encoding", "deterministic"] {} with
+  | .ok o => o.encoding == some .deterministic
+  | .error _ => false)
+#guard opts ["--encoding", "tidy"] ==
+  "--encoding: unknown profile or rule tidy: use one of well-formed, preferred, deterministic, " ++
+    "canonical-7049, definite-lengths, shortest-arguments, shortest-floats, bytewise-keys, " ++
+    "length-first-keys, distinct-keys"
+#guard opts ["--encoding"] == "--encoding needs a value"
+
+def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO String := do
+  let .ok S := schemaOfText (← IO.FS.readFile s!"example/{spec}")
+    | throw (IO.userError s!"{spec} doesn't give a schema")
+  return ((← checkInput S hex false s!"example/{file}" (profile := some P)).toJson file rule false).render
+
+#eval show IO Unit from do
+  let expect (got want : String) : IO Unit :=
+    unless got == want do throw (IO.userError s!"got {got}\nwanted {want}")
+  -- The map has an indefinite length, which preferred serialization doesn't allow.
+  expect (← strictLine "person.cddl" "person" "person-indefinite.hex" true .preferred)
+    ("{\"file\":\"person-indefinite.hex\",\"rule\":\"person\",\"result\":\"encoding\"," ++
+      "\"profile\":\"preferred\",\"encoding\":{\"rule\":\"definite lengths\",\"path\":\"$\"," ++
+      "\"offset\":0,\"detail\":\"a map has an indefinite length\",\"part\":" ++
+      "\"{_ \\\"name\\\": \\\"Ada\\\", \\\"age\\\": 36, \\\"phones\\\": [[\\\"work\\\", " ++
+      "\\\"555-0100\\\"]], \\\"nickname\\\": \\\"Countess\\\"}\"},\"schema\":\"valid\"}")
+  expect (← strictLine "person.cddl" "person" "person-indefinite.hex" true .wellFormed)
+    "{\"file\":\"person-indefinite.hex\",\"rule\":\"person\",\"result\":\"valid\"}"
+  -- The keys of the message inside the payload aren't sorted.
+  expect (← strictLine "envelope.cddl" "envelope" "envelope-unsorted.cbor" false .preferred)
+    "{\"file\":\"envelope-unsorted.cbor\",\"rule\":\"envelope\",\"result\":\"valid\"}"
+  expect (← strictLine "envelope.cddl" "envelope" "envelope-unsorted.cbor" false .deterministic)
+    ("{\"file\":\"envelope-unsorted.cbor\",\"rule\":\"envelope\",\"result\":\"encoding\"," ++
+      "\"profile\":\"deterministic\",\"encoding\":{\"rule\":\"bytewise key order\"," ++
+      "\"path\":\"$[0]#6.24<cbor>\",\"embedded\":\"$[0]#6.24\",\"offset\":0," ++
+      "\"detail\":\"the key 1 (entry 1) comes after 2, but sorts before it\"," ++
+      "\"part\":\"{2: \\\"hello\\\", 1: 7}\"},\"schema\":\"valid\"}")
+  -- Not written as asked, and not valid either.
+  expect (← strictLine "person.cddl" "person" "person-bad-age.cbor" false .deterministic)
+    ("{\"file\":\"person-bad-age.cbor\",\"rule\":\"person\",\"result\":\"encoding\"," ++
+      "\"profile\":\"deterministic\",\"encoding\":{\"rule\":\"bytewise key order\",\"path\":\"$\"," ++
+      "\"offset\":0,\"detail\":\"the key \\\"age\\\" (entry 1) comes after \\\"name\\\", but sorts " ++
+      "before it\",\"part\":\"{\\\"name\\\": \\\"Ada\\\", \\\"age\\\": 200}\"},\"schema\":\"invalid\"," ++
+      "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
+
+end CliTest
+
+namespace CliTest
+
+/-! ## Generating in a profile: sorting a map can change the verdict -/
+
+#eval show IO Unit from do
+  let .ok S := schemaOfText "m = { 1*1 tstr => any, \"x\" => uint }"
+    | throw (IO.userError "no schema")
+  let yx : CBOR := .map [("y", 2), ("x", 1)]
+  -- Valid as it is, but not with its keys sorted.
+  unless checkTy S defaultFuel (.ref S.root []) yx == some true do throw (IO.userError "yx")
+  unless (writeIn (some .deterministic) S defaultFuel (some true) yx).isNone do
+    throw (IO.userError "sorted yx should be dropped")
+  unless (writeIn (some .preferred) S defaultFuel (some true) yx).map (hex ·.1) ==
+      some "a2617902617801" do
+    throw (IO.userError "preferred yx")
+
+end CliTest
+
+namespace CliTest
+
+/-! ## Encoding variants -/
+
+#eval show IO Unit from do
+  let .ok S := schemaOfText "m = { 1*1 tstr => any, \"x\" => uint }"
+    | throw (IO.userError "no schema")
+  let r := Variants.variants S {} none 0 20
+  -- Swapping entries makes the wildcard take "x": never kept.
+  if r.cases.any (·.1.variant.change matches .swap _) then throw (IO.userError "swap kept")
+  unless r.tally.verdict > 0 do throw (IO.userError "no swap dropped")
+  -- Near misses of deterministic break one rule each.
+  let r := Variants.variants S {} (some .deterministic) 0 20
+  unless r.cases.size == 20 do throw (IO.userError s!"{r.cases.size} near misses")
+  for c in r.cases do
+    let some (_, v) := c.1.broken | throw (IO.userError "no rule broken")
+    unless (Variants.rulesOf .deterministic).any (fun (_, Q) => Q.firstViolation c.1.variant.encoded |>.isSome) do
+      throw (IO.userError s!"{v}")
+
+end CliTest

@@ -1,4 +1,4 @@
-; A messy file for `cwytch format`.
+; A messy file for `cwtch format`.
 person={name:tstr,age:uint ; years
 ,?email:tstr,* tstr=>any}
 phone=[kind:"home"/"work",number:tstr] point = [x: int, y: int]

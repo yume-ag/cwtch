@@ -4,17 +4,17 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted. Implemented: `Encoded` (Cwytch/CBOR/Encoded.lean), the decoder
-(Cwytch/CBOR/Decode.lean, RoundTrip.lean), profiles (Cwytch/CBOR/Profile.lean),
-`validate --encoding` (Cwytch/Strict.lean), writing in a profile
-(Cwytch/CBOR/Write.lean, `generate --encoding`) and encoding variants
-(Cwytch/CBOR/Variant.lean, Cwytch/Variants.lean, `generate --variants`).
+Accepted. Implemented: `Encoded` (Cwtch/CBOR/Encoded.lean), the decoder
+(Cwtch/CBOR/Decode.lean, RoundTrip.lean), profiles (Cwtch/CBOR/Profile.lean),
+`validate --encoding` (Cwtch/Strict.lean), writing in a profile
+(Cwtch/CBOR/Write.lean, `generate --encoding`) and encoding variants
+(Cwtch/CBOR/Variant.lean, Cwtch/Variants.lean, `generate --variants`).
 Embedded CBOR is checked only for valid data, whose derivation says which
 byte strings hold CBOR; variants change only the outer encoding.
 
 ## Context
 
-Cwytch works on the CBOR data model: validation, explanation and generation
+Cwtch works on the CBOR data model: validation, explanation and generation
 all see a `CBOR` value. The bytes reach it through `Decode`, which accepts any
 well-formed encoding (indefinite lengths, chunked strings, arguments written
 longer than needed) and keeps none of those choices. `Encode` writes one
@@ -30,7 +30,7 @@ Several things wanted next live at the level of encodings, not values:
   indefinite lengths or arguments written longer than needed. The dataset audit
   found 5,404 samples labelled invalid only because of indefinite lengths;
   whether that is right depends on which encodings the consumer accepts,
-  which nothing in Cwytch can state.
+  which nothing in Cwtch can state.
 * **Canonical encodings**: checking and writing deterministic encoding
   (RFC 8949 §4.2.1, with keys sorted bytewise) or the older length-first
   canonical form (RFC 7049 §3.9, RFC 8949 §4.2.3).
@@ -89,7 +89,7 @@ unproved.
 * **Profiles apply inside embedded CBOR.** The content of a `.cbor` or
   `.cborseq` byte string is checked against the same profile as the data
   around it, since one producer wrote both.
-* **Profiles are generic.** Cwytch ships the profiles of the RFCs and lets the
+* **Profiles are generic.** Cwtch ships the profiles of the RFCs and lets the
   rules be combined. It has no profile for a particular application;
   "Cardano doesn't accept indefinite lengths here" is for the application to
   state with the rules.
@@ -141,11 +141,11 @@ unproved.
 ## Consequences
 
 * The decoder is proved right for every well-formed encoding, not only for
-  what Cwytch writes.
+  what Cwtch writes.
 * Encoding variants that change only how items are written (arguments,
   lengths, chunks) decode to the same value by construction
   (`Change.forget_at`), so they stay valid with no proof per kind of
-  variant. A wider float or swapped map entries change Cwytch's data item
+  variant. A wider float or swapped map entries change Cwtch's data item
   (the float's width, the entries' order), so those are checked again.
 * Strict decoding and encoding to a profile share one definition of each rule.
 * Decoding builds a tree that records encoding choices and then the value,

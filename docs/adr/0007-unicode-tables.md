@@ -17,12 +17,12 @@ ASCII digits) gets non-ASCII text wrong.
 
 `scripts/GenUnicode.lean` reads `extracted/DerivedGeneralCategory.txt` and
 `Blocks.txt` from the Unicode Character Database and writes
-`Cwytch/Unicode.lean`, which is checked in. The dev shell provides the
+`Cwtch/Unicode.lean`, which is checked in. The dev shell provides the
 database as `UNICODE_DATA` from nixpkgs, so the flake lock pins the Unicode
 version (17.0.0 at first); regenerate after updating the lock:
 
     nix develop -c sh -c \
-      'lake env lean --run scripts/GenUnicode.lean "$UNICODE_DATA" > Cwytch/Unicode.lean'
+      'lake env lean --run scripts/GenUnicode.lean "$UNICODE_DATA" > Cwtch/Unicode.lean'
 
 The categories are kept as runs of code points in a string literal, decoded
 once into an array and searched by a binary search on fuel, so the kernel can

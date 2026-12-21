@@ -1,5 +1,5 @@
 {
-  description = "cwytch: CDDL in Lean, with verified tooling";
+  description = "cwtch: CDDL in Lean, with verified tooling";
 
   # Prebuilt lean-tui / lean-prism binaries (otherwise they build from source).
   # Nix asks before using a substituter declared by a flake.
@@ -41,7 +41,7 @@
             ++ optionalPkg lean-tui "lean-tui" system
             ++ optionalPkg lean-prism "lean-prism" system;
           # The Unicode Character Database, which scripts/GenUnicode.lean reads
-          # to generate Cwytch/Unicode.lean.
+          # to generate Cwtch/Unicode.lean.
           UNICODE_DATA = "${pkgs.unicode-character-database}/share/unicode";
         };
       });

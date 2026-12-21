@@ -18,13 +18,13 @@ as well as at compile time.
 
 ## Decision
 
-* **Two levels of syntax.** `Cwytch.Surface` is a syntax tree for the whole
-  RFC 8610 grammar, with positions and comments. `Cwytch.Resolve` lowers it to
-  the core AST of `Cwytch.Ast`, which is what the semantics, validator and
+* **Two levels of syntax.** `Cwtch.Surface` is a syntax tree for the whole
+  RFC 8610 grammar, with positions and comments. `Cwtch.Resolve` lowers it to
+  the core AST of `Cwtch.Ast`, which is what the semantics, validator and
   proofs are about. The core stays small; anything the core can't express is
   reported as "not supported yet", with its position, instead of failing the
   parse.
-* **A hand-written parser over UTF-8 bytes** (`Cwytch.Parse`), with a small
+* **A hand-written parser over UTF-8 bytes** (`Cwtch.Parse`), with a small
   Parsec-style monad of its own, rather than Lean's parser or
   `Std.Internal.Parsec`. Lean's parser can't run outside the elaborator, which
   rules it out for the executable, and `Std.Internal` is not a stable API.
@@ -48,9 +48,9 @@ as well as at compile time.
   core) and files (this parser, through the syntax tree). They accept
   different languages: blocks have no sockets or non-identifier names. Moving
   blocks onto the syntax tree and resolver would remove the duplication, at
-  the cost of rewriting `Cwytch.Syntax`.
+  the cost of rewriting `Cwtch.Syntax`.
 * The parser and resolver are unverified code in front of a verified
   validator. Soundness is relative to the core schema they produce.
 * The CBOR decoder is also unverified. (Later: a round trip with an
-  encoder is proved; see `Cwytch/CBOR/RoundTrip.lean`.)
+  encoder is proved; see `Cwtch/CBOR/RoundTrip.lean`.)
 * Comments survive formatting only before and after rules and group entries.

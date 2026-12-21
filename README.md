@@ -1,4 +1,4 @@
-# cwytch
+# cwtch
 
 CDDL ([RFC 8610](https://www.rfc-editor.org/rfc/rfc8610)) in Lean 4: a
 formal meaning for schemas that follows RFC 8610's PEG semantics, a
@@ -12,8 +12,8 @@ accepts the whole RFC 8610 grammar, but the validator covers a core fragment
 of CDDL, not the whole language.
 
 ```lean
-import Cwytch
-open Cwytch
+import Cwtch
+open Cwtch
 
 cddl tx where
   transaction_input = [transaction_id : hash32, index : uint]
@@ -30,45 +30,45 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 
 | File | Contents |
 | --- | --- |
-| `Cwytch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
-| `Cwytch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization) |
-| `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
-| `Cwytch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
-| `Cwytch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
-| `Cwytch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `check`, which finds the first part that breaks one, proved to agree with `meets` |
-| `Cwytch/CBOR/Write.lean` | Writing data in a profile: map entries sorted, floats narrowed; what is written keeps every rule but distinct keys (`meets_write`) |
-| `Cwytch/CBOR/Variant.lean` | Encoding variants: one change to how one item is written; changes to arguments, lengths and chunks keep the data item (`Change.forget_at`) |
-| `Cwytch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
-| `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
-| `Cwytch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
-| `Cwytch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
-| `Cwytch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
-| `Cwytch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
-| `Cwytch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
-| `Cwytch/Generate.lean` | Generating data for a rule from a seed; kept values come with a derivation |
-| `Cwytch/NearMiss.lean` | Near misses: valid data with one change, aimed by its derivation; kept values are proved not valid |
-| `Cwytch/Variants.lean` | Encoding variants of valid values, labelled with the profiles they meet, and encoding near misses that break one rule of a profile |
-| `Cwytch/Json.lean` | JSON output for other programs, without the `Lean` package |
-| `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
-| `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
-| `Cwytch/Format.lean` | A printer from that tree back to CDDL text |
-| `Cwytch/Resolve.lean` | Lowering from that tree to the core, reporting what the core can't express yet |
-| `Cwytch/Syntax.lean` | The `cddl name where ...` and `cddl_schema` commands |
-| `Cwytch/Syntax/Elab.lean` | What `cddl` blocks and `cddl_file` share: from parsed rules to Lean constants |
-| `Cwytch/Syntax/File.lean` | The `cddl_file` command, which reads a `.cddl` file while Lean compiles |
-| `Cwytch/Syntax/Env.lean` | The record of rules defined so far, which lets blocks refer to each other |
-| `Cwytch/Cli.lean`, `Main.lean` | The `cwytch` command |
-| `CwytchTest/Crypto.lean` | Crypto rules and generic helpers (`set<a>`, ...), as a module of their own |
-| `CwytchTest/Conway.lean` | A slice of the Conway ledger CDDL that imports them, with positive and negative examples |
-| `CwytchTest/Errors.lean` | Schema mistakes that are reported as compile errors |
-| `CwytchTest/File.lean` | Schemas read from `CwytchTest/cddl/*.cddl` |
-| `CwytchTest/Parse.lean` | Parsing, formatting, diagnostics and decoding |
-| `CwytchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
-| `CwytchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
-| `CwytchTest/Rfc/` | Conformance with RFC 8610 (as updated by RFC 9682), one module per area; a known gap would be marked `#xfail` (none at present) |
-| `CwytchTest/Explain.lean` | Annotations and explanations for each kind of failure |
-| `CwytchTest/Examples.lean` | The verdicts on the files in `example/` |
-| `example/` | Example CDDL specs and CBOR files for trying the `cwytch` command |
+| `Cwtch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
+| `Cwtch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization) |
+| `Cwtch/CBOR/Decode.lean` | A decoder from the binary encoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
+| `Cwtch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
+| `Cwtch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
+| `Cwtch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `check`, which finds the first part that breaks one, proved to agree with `meets` |
+| `Cwtch/CBOR/Write.lean` | Writing data in a profile: map entries sorted, floats narrowed; what is written keeps every rule but distinct keys (`meets_write`) |
+| `Cwtch/CBOR/Variant.lean` | Encoding variants: one change to how one item is written; changes to arguments, lengths and chunks keep the data item (`Change.forget_at`) |
+| `Cwtch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
+| `Cwtch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
+| `Cwtch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
+| `Cwtch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
+| `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
+| `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
+| `Cwtch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
+| `Cwtch/Generate.lean` | Generating data for a rule from a seed; kept values come with a derivation |
+| `Cwtch/NearMiss.lean` | Near misses: valid data with one change, aimed by its derivation; kept values are proved not valid |
+| `Cwtch/Variants.lean` | Encoding variants of valid values, labelled with the profiles they meet, and encoding near misses that break one rule of a profile |
+| `Cwtch/Json.lean` | JSON output for other programs, without the `Lean` package |
+| `Cwtch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
+| `Cwtch/Parse.lean` | A parser from CDDL text to that tree |
+| `Cwtch/Format.lean` | A printer from that tree back to CDDL text |
+| `Cwtch/Resolve.lean` | Lowering from that tree to the core, reporting what the core can't express yet |
+| `Cwtch/Syntax.lean` | The `cddl name where ...` and `cddl_schema` commands |
+| `Cwtch/Syntax/Elab.lean` | What `cddl` blocks and `cddl_file` share: from parsed rules to Lean constants |
+| `Cwtch/Syntax/File.lean` | The `cddl_file` command, which reads a `.cddl` file while Lean compiles |
+| `Cwtch/Syntax/Env.lean` | The record of rules defined so far, which lets blocks refer to each other |
+| `Cwtch/Cli.lean`, `Main.lean` | The `cwtch` command |
+| `CwtchTest/Crypto.lean` | Crypto rules and generic helpers (`set<a>`, ...), as a module of their own |
+| `CwtchTest/Conway.lean` | A slice of the Conway ledger CDDL that imports them, with positive and negative examples |
+| `CwtchTest/Errors.lean` | Schema mistakes that are reported as compile errors |
+| `CwtchTest/File.lean` | Schemas read from `CwtchTest/cddl/*.cddl` |
+| `CwtchTest/Parse.lean` | Parsing, formatting, diagnostics and decoding |
+| `CwtchTest/Blocks.lean` | RFC 8610 syntax in `cddl` blocks |
+| `CwtchTest/CBOR.lean` | Encoding, against RFC 8949 Appendix A |
+| `CwtchTest/Rfc/` | Conformance with RFC 8610 (as updated by RFC 9682), one module per area; a known gap would be marked `#xfail` (none at present) |
+| `CwtchTest/Explain.lean` | Annotations and explanations for each kind of failure |
+| `CwtchTest/Examples.lean` | The verdicts on the files in `example/` |
+| `example/` | Example CDDL specs and CBOR files for trying the `cwtch` command |
 
 See `docs/adr/` for the reasoning behind the larger decisions.
 
@@ -86,7 +86,7 @@ See `docs/adr/` for the reasoning behind the larger decisions.
 * `.regexp`: XSD regular expressions, with Unicode categories and blocks
   (`\p{Lu}`, `\p{IsBasicLatin}`), `\d` and `\w` over all of Unicode, XML name
   characters (`\i`, `\c`) and class subtraction (`[a-z-[aeiou]]`). The tables
-  in `Cwytch/Unicode.lean` are generated from the Unicode Character Database
+  in `Cwtch/Unicode.lean` are generated from the Unicode Character Database
   (ADR 0007).
 * Groups: sequences, `//`, `?`, `*`, `+`, `n*m` (on entries and on groups),
   bareword and literal keys, `=>`, cuts (`^ =>`, and the cut of `:` keys),
@@ -151,17 +151,17 @@ rebuilds a module only when its source changes (touching it isn't enough). After
 changing only a `.cddl` file, check the Lean file directly with
 `lake env lean File.lean`, or change the Lean file.
 
-## The `cwytch` command
+## The `cwtch` command
 
 ```
-lake build cwytch          # builds .lake/build/bin/cwytch
-cwytch check    SCHEMA...   # report every problem in a schema
-cwytch format   SCHEMA...   # print a schema in a standard layout
-cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
-cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
+lake build cwtch          # builds .lake/build/bin/cwtch
+cwtch check    SCHEMA...   # report every problem in a schema
+cwtch format   SCHEMA...   # print a schema in a standard layout
+cwtch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
+cwtch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 [--encoding PROFILE [--all-violations]] (--cbor DATA)...
                 [--cbor-list FILE] SCHEMA...
-cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
+cwtch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
                 [--invalid [--coverage]] [--format text|json] [--out DIR] SCHEMA...
 ```
 
@@ -172,7 +172,7 @@ see `example/README.md`.
 input) against a rule, by default the first. It needs only the rules that
 rule uses, so it works even if other parts of the schema aren't supported.
 Exit status is 0 for success, 1 for errors in a schema or invalid data, and 2
-for input that couldn't be read. `cwytch --help` has the details.
+for input that couldn't be read. `cwtch --help` has the details.
 
 `validate` can check many inputs against the same schema, which is read
 once: repeat `--cbor`, or name the inputs in a file, one per line, with
@@ -208,7 +208,7 @@ for an indefinite length, `0_0` for an argument written longer than needed),
 and what the schema says of the data:
 
 ```
-$ cwytch validate --encoding deterministic --cbor envelope-unsorted.cbor envelope.cddl
+$ cwtch validate --encoding deterministic --cbor envelope-unsorted.cbor envelope.cddl
 encoding: envelope-unsorted.cbor isn't written as deterministic requires
   in the CBOR in the byte string at $[0]#6.24, byte 0 of it, at $[0]#6.24<cbor>: the key 1 (entry 1) comes after 2, but sorts before it (bytewise key order)
   the part: {2: "hello", 1: 7}
@@ -223,7 +223,7 @@ breaks a rule:
 
 ```
 $ printf bf646e616d657f6141626461ff6361676519002aff \
-    | cwytch validate --hex --encoding preferred --all-violations --cbor - person.cddl
+    | cwtch validate --hex --encoding preferred --all-violations --cbor - person.cddl
 encoding: - isn't written as preferred requires
   byte 0, at $: a map has an indefinite length (definite lengths)
   the part: {_ "name": (_ "A", "da"), "age": 42_1}
@@ -264,12 +264,12 @@ seed gives the same data). It builds each value the generative way, choosing
 an alternative and a number of repetitions and then the parts, favouring
 edges such as the ends of ranges and the points where an integer's encoding
 gets longer. It keeps a value only if the validator accepts it
-(`Cwytch/Generate.lean`), so every value it prints is valid. `--refused` also
+(`Cwtch/Generate.lean`), so every value it prints is valid. `--refused` also
 shows the values that the generative reading of the schema allows but its
 ordered choices and greedy repetitions don't, each with the reason:
 
 ```
-$ cwytch generate --refused --count 1 a.cddl      # a = [* uint, uint]
+$ cwtch generate --refused --count 1 a.cddl      # a = [* uint, uint]
 refused: [255, 104]  (refused at $: the array ends after 2 items, but expected 1 more uint)
 ```
 
@@ -278,7 +278,7 @@ notation. `--out DIR` also writes each value to its own file.
 
 `--encoding PROFILE` writes each value in a profile, as for `validate`:
 `deterministic` sorts map keys bytewise, `preferred` narrows floats to the
-narrowest width that holds them (`Cwytch/CBOR/Write.lean`). A value is kept only
+narrowest width that holds them (`Cwtch/CBOR/Write.lean`). A value is kept only
 if, as written, it keeps the profile's rules and still gets its verdict.
 That check matters, because map types pick members in the map's order
 (ADR 0004): with `m = { 1*1 tstr => any, "x" => uint }`, `{"y": 2, "x": 1}`
@@ -286,7 +286,7 @@ matches but `{"x": 1, "y": 2}` doesn't, so sorting its keys loses the value.
 In Conway, sorting never changed a verdict.
 
 `generate --invalid` makes near misses: valid data with one thing changed
-(`Cwytch/NearMiss.lean`). A valid value's derivation says what each part of
+(`Cwtch/NearMiss.lean`). A valid value's derivation says what each part of
 it matched, so it says where a change should make it fail: a number just
 outside its range, text just too long, a literal one letter off, an item
 too many, a required member removed, a key repeated, another tag. Each
@@ -295,7 +295,7 @@ dropped, and the rest are shown with the change and where the validator
 says it fails.
 
 ```
-$ cwytch generate --invalid --count 2 --seed 2 example/person.cddl
+$ cwtch generate --invalid --count 2 --seed 2 example/person.cddl
 {"name": " pxJ3GiJ-q", "age": 112, …, 0: null}  (not-allowed at $; fails at $[0]: not allowed: …)
 {"nam": "", "age": 100}  (key at $; fails at $: missing name: tstr)
 ```
@@ -306,7 +306,7 @@ change that is always absorbed can show a part of a choice that decides
 nothing:
 
 ```
-$ cwytch generate --invalid --coverage --count 10 a.cddl    # a = 0..10 / uint
+$ cwtch generate --invalid --coverage --count 10 a.cddl    # a = 0..10 / uint
 rule  part   change       offered  tried  kept  absorbed
 -     a      kind         20       7      7     0
 a     0..10  above-range  4        1      0     1         never kept
@@ -317,7 +317,7 @@ a     uint   kind         6        2      2     0
 `generate --variants` writes valid data in other ways: preferred
 serialization with one change to how one item is written, such as a longer
 argument, an indefinite length, a string in chunks, a wider float, or two
-map entries swapped (`Cwytch/CBOR/Variant.lean`, `Cwytch/Variants.lean`).
+map entries swapped (`Cwtch/CBOR/Variant.lean`, `Cwtch/Variants.lean`).
 Each is labelled with the named profiles it meets. A change to how an item
 is written keeps the data item (`Change.forget_at`), so the variant is valid
 with no check. A wider float or swapped entries are checked again, since
@@ -326,7 +326,7 @@ near misses instead: valid data written in `P`, then changed to break exactly
 one rule of `P`, which strict decoders should refuse:
 
 ```
-$ cwytch generate --variants --encoding deterministic --count 2 --seed 3 example/person.cddl
+$ cwtch generate --variants --encoding deterministic --count 2 --seed 3 example/person.cddl
 {"age": 47, "Oovh": 1, "name": "F6K5n2h", "phones": [["mobile", (_ "😀中FI4T", "ku 9pz")], ["mobile", "LgNV_"]], "qEAsJiF": true}  (split into chunks at $["phones"][0][1]; breaks byte 42, at $["phones"][0][1]: a text string has an indefinite length (definite lengths))
 {"": 926, "1": h'85', "age": 1, "name": "PwBXAFU", "rkjhJ59": (_ "H ")}  (indefinite length at $["rkjhJ59"]; breaks byte 35, at $["rkjhJ59"]: a text string has an indefinite length (definite lengths))
 ```
@@ -404,7 +404,7 @@ and only if `validate` accepts it with enough fuel (`valid_iff_validate`).
 nix develop   # or `direnv allow`: elan, lean-tui and lean-prism
 lake build
 lake test
-lake build cwytch
+lake build cwtch
 ```
 
 The Lean version is pinned in `lean-toolchain` (v4.35.0, the version

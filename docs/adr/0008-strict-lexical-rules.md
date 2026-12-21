@@ -19,7 +19,7 @@ CDDL tools are about a few things that turn up in hand-written files:
 * a decimal `uint` has no leading zeros, and a hex float needs its `p`
   exponent.
 
-The conformance tests in `CwytchTest/Rfc/Syntax.lean` expect the strict
+The conformance tests in `CwtchTest/Rfc/Syntax.lean` expect the strict
 reading. Accepting more would let files through that other tools that follow
 the ABNF reject.
 
@@ -37,4 +37,4 @@ directives, but there are no directives here, so it is checked when parsing.
 * A file with tabs, bare CRs, or a final comment without a newline has to be
   fixed before it can be used; the message says how.
 * Relaxing any of these later (for example, a lenient mode for tabs) only
-  needs a change in `Cwytch/Parse.lean` and the tests that pin it.
+  needs a change in `Cwtch/Parse.lean` and the tests that pin it.

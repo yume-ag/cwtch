@@ -10,7 +10,7 @@ Accepted. Resolves the "two front ends" consequence of ADR 0001.
 
 After ADR 0001 there were two front ends. `cddl` blocks were parsed by
 Lean's own parser, through syntax categories, and elaborated straight to the
-core. `.cddl` files went through `Cwytch.Parse` and `Cwytch.Resolve`. The two
+core. `.cddl` files went through `Cwtch.Parse` and `Cwtch.Resolve`. The two
 accepted different languages: Lean tokens can't express names such as
 `kes-period` or `$hash32`, blocks needed commas between entries, and sockets
 were only available in files. Each fix to the language had to be made
@@ -20,10 +20,10 @@ twice.
 
 * **The body of a block is raw text.** A small custom parser takes every
   line after `cddl N where` up to the first line that starts in column 0
-  (other than a `;` comment) as one atom. `Cwytch.Parse` reads it, with the
+  (other than a `;` comment) as one atom. `Cwtch.Parse` reads it, with the
   text padded so that its lines and columns are the Lean file's, and errors
   point at the offending token.
-* **One elaboration path.** `Cwytch.Syntax.Elab.defineRules` serves both
+* **One elaboration path.** `Cwtch.Syntax.Elab.defineRules` serves both
   blocks and `cddl_file`: it resolves names that aren't among the rules
   through Lean's name resolution (namespaces, `open`, `Extra.set`), passes
   the CDDL rules it finds to the resolver as external rules, defines a
@@ -45,4 +45,4 @@ twice.
   hover and go-to-definition on names that refer to rules, and declaration
   ranges on rules. There is no syntax highlighting inside the body.
 * Messages that point at another definition give its line only, since Lean
-  counts columns from 0 and cwytch from 1.
+  counts columns from 0 and cwtch from 1.

@@ -1,15 +1,15 @@
-# Examples for the `cwytch` command
+# Examples for the `cwtch` command
 
 Small CDDL specs, and CBOR data for each: some valid, some not. Build the
-command from the repository's root with `lake build cwytch`, then, from this
+command from the repository's root with `lake build cwtch`, then, from this
 directory:
 
 ```
-CWYTCH=../.lake/build/bin/cwytch
-$CWYTCH validate --cbor person-valid.cbor person.cddl
+CWTCH=../.lake/build/bin/cwtch
+$CWTCH validate --cbor person-valid.cbor person.cddl
 ```
 
-(or `lake exe cwytch …` from the root, with `example/` in front of each path).
+(or `lake exe cwtch …` from the root, with `example/` in front of each path).
 
 ## The specs
 
@@ -18,7 +18,7 @@ $CWYTCH validate --cbor person-valid.cbor person.cddl
 | `person.cddl` | A map with named fields, a range, an optional repeated entry, a wildcard, and cuts |
 | `sensor.cddl` | An array with sizes, a tagged date (`tdate`), a repetition of nested arrays, a text choice, and a rule that isn't supported yet |
 | `envelope.cddl` | CBOR inside a byte string (`#6.24(bytes .cbor …)`), integer keys, and a generic rule (`set<a>`) |
-| `format-me.cddl` | A messy file for `cwytch format` |
+| `format-me.cddl` | A messy file for `cwtch format` |
 
 ## The data
 
@@ -41,9 +41,9 @@ $CWYTCH validate --cbor person-valid.cbor person.cddl
 | `envelope-not-cbor.cbor` | `envelope.cddl` | the payload bytes aren't CBOR |
 | `envelope-unsorted.cbor` | `envelope.cddl` | valid, but the message's keys aren't sorted: not with `--encoding deterministic` |
 
-`CwytchTest/Examples.lean` checks these verdicts. Lake reruns it only when that
+`CwtchTest/Examples.lean` checks these verdicts. Lake reruns it only when that
 file changes, so after changing only files here, run
-`lake env lean CwytchTest/Examples.lean` from the repository's root.
+`lake env lean CwtchTest/Examples.lean` from the repository's root.
 
 ## Things to try
 
@@ -51,7 +51,7 @@ When data doesn't match, `validate` says where and why, and shows the data
 pruned to the parts that failed (`✓` matched, `✗` failed, `·` not checked):
 
 ```
-$ $CWYTCH validate --cbor sensor-too-hot.cbor sensor.cddl
+$ $CWTCH validate --cbor sensor-too-hot.cbor sensor.cddl
 invalid: sensor-too-hot.cbor does not match report
   at $[2][1][0]: expected -40..125
 
@@ -67,7 +67,7 @@ invalid: sensor-too-hot.cbor does not match report
 Matching goes inside byte strings that hold CBOR:
 
 ```
-$ $CWYTCH validate --cbor envelope-bad-message.cbor envelope.cddl
+$ $CWTCH validate --cbor envelope-bad-message.cbor envelope.cddl
 invalid: envelope-bad-message.cbor does not match envelope
   at $[0]#6.24<cbor>[1]: expected uint
 …
@@ -76,7 +76,7 @@ invalid: envelope-bad-message.cbor does not match envelope
 `--annotate` shows all of the data, matching or not:
 
 ```
-$ $CWYTCH validate --annotate --cbor person-valid.cbor person.cddl
+$ $CWTCH validate --annotate --cbor person-valid.cbor person.cddl
 valid: person-valid.cbor matches person
 ✓ $ {…} (4 entries) : person = {name: tstr, age: 0..150, ? email: tstr, ? phones: [+ phone]…
   ✓ ["name"] "Ada" (3 bytes) : "name" => tstr
@@ -92,10 +92,10 @@ valid: person-valid.cbor matches person
 it checks against doesn't use it:
 
 ```
-$ $CWYTCH check sensor.cddl
+$ $CWTCH check sensor.cddl
 sensor.cddl:16:29: not supported yet: .regexp with \p{…} (Unicode categories)
 4 rules: 0 error(s), 1 not supported yet
-$ $CWYTCH rules sensor.cddl
+$ $CWTCH rules sensor.cddl
 report        type   ok
 reading       type   ok
 quality       type   ok
@@ -105,12 +105,12 @@ station-name  type   not supported yet: .regexp with \p{…} (Unicode categories
 `format` prints a spec in a standard layout:
 
 ```
-$ $CWYTCH format format-me.cddl
+$ $CWTCH format format-me.cddl
 ```
 
 ## Regenerating the data
 
-The CBOR files are written by `generate.lean`, with cwytch's own encoder.
+The CBOR files are written by `generate.lean`, with cwtch's own encoder.
 From the repository's root:
 
 ```

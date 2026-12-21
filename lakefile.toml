@@ -1,14 +1,14 @@
-name = "cwytch"
+name = "cwtch"
 version = "0.1.0"
-defaultTargets = ["Cwytch"]
-testDriver = "CwytchTest"
+defaultTargets = ["Cwtch"]
+testDriver = "CwtchTest"
 
 [[lean_lib]]
-name = "Cwytch"
+name = "Cwtch"
 
 [[lean_lib]]
-name = "CwytchTest"
+name = "CwtchTest"
 
 [[lean_exe]]
-name = "cwytch"
+name = "cwtch"
 root = "Main"
