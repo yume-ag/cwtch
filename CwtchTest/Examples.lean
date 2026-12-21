@@ -16,11 +16,12 @@ namespace ExamplesTest
 def verdict (spec data : String) (hex := false) : IO Bool := do
   let src ← IO.FS.readFile s!"example/{spec}"
   let S ← IO.ofExcept ((schemaOfText src spec).mapError (s!"{spec}: " ++ ·))
-  let raw ← IO.FS.readBinFile s!"example/{data}"
-  let some bytes := cborBytes raw hex | throw (IO.userError s!"{data} is not hex")
-  match CBOR.decode bytes with
-  | .ok v => return validate S v
+  match checkBytes S (← IO.FS.readBinFile s!"example/{data}") { hex } with
+  | .valid _ => return true
+  | .invalid .. => return false
+  | .unknown => throw (IO.userError s!"{data}: {outOfFuelMsg}")
   | .error e => throw (IO.userError s!"{data}: {e}")
+  | .encoding .. => throw (IO.userError s!"{data}: no profile was asked for")
 
 def cases : List (String × String × Bool) :=
   [ ("person.cddl", "person-valid.cbor", true)

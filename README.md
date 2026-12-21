@@ -51,6 +51,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/NearMiss.lean` | Near misses: valid data with one change, aimed by its derivation; kept values are proved not valid |
 | `Cwtch/Variants.lean` | Encoding variants of valid values, labelled with the profiles they meet, and encoding near misses that break one rule of a profile |
 | `Cwtch/Json.lean` | JSON output for other programs, without the `Lean` package |
+| `Cwtch/Check.lean` | Checking the bytes of one input as `cwtch validate` does (`checkBytes`): decode, validate, check the encoding, explain; the outcome as text or JSON |
 | `Cwtch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwtch/Parse.lean` | A parser from CDDL text to that tree |
 | `Cwtch/Format.lean` | A printer from that tree back to CDDL text |
@@ -60,7 +61,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/Syntax/Elab.lean` | What `cddl` blocks and `cddl_file` share: from parsed rules to Lean constants |
 | `Cwtch/Syntax/File.lean` | The `cddl_file` command, which reads a `.cddl` file while Lean compiles |
 | `Cwtch/Syntax/Env.lean` | The record of rules defined so far, which lets blocks refer to each other |
-| `Cwtch/Cli.lean`, `Main.lean` | The `cwtch` command |
+| `Cwtch/Cli.lean`, `Main.lean` | The `cwtch` command: options, reading files, printing |
 | `CwtchTest/Crypto.lean` | Crypto rules and generic helpers (`set<a>`, ...), as a module of their own |
 | `CwtchTest/Conway.lean` | A slice of the Conway ledger CDDL that imports them, with positive and negative examples |
 | `CwtchTest/Errors.lean` | Schema mistakes that are reported as compile errors |

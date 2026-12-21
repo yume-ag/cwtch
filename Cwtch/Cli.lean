@@ -5,6 +5,7 @@ import Cwtch.Load
 import Cwtch.Validator
 import Cwtch.CBOR.Decode
 import Cwtch.Explain
+import Cwtch.Check
 import Cwtch.Json
 import Cwtch.Generate
 import Cwtch.NearMiss
@@ -298,80 +299,13 @@ def rules (o : Opts) : CliM Unit := do
   for (n, k, s) in rows do
     IO.println s!"{n.pushn ' ' (w - n.length)}  {k.pushn ' ' (5 - k.length)}  {s}"
 
-/-- What checking one input gave. -/
-inductive Outcome where
-  /-- It matches; the tree, if asked for. -/
-  | valid (tree : Option Annot)
-  /-- It doesn't match: the first failure (path and reason), and the tree. -/
-  | invalid (failure : Option (String × String)) (tree : Annot)
-  /-- Its encoding breaks a rule of the profile asked for: where, and what the
-  schema says (`none` for no verdict), with the first failure if it doesn't match. -/
-  | encoding (profile : String) (f : Strict.EncodingFailure) (schema : Option Bool)
-    (failure : Option (String × String))
-    -- With `--all-violations`: every part that breaks a rule, `f` first.
-    (all : List Strict.EncodingFailure)
-  /-- The validator ran out of fuel, so there is no verdict: more fuel may give one. -/
-  | unknown
-  /-- It couldn't be read as CBOR, so there is no verdict. -/
-  | error (msg : String)
-
-/-- Check the data in `path` (or standard input, for `-`) against `schema`,
-within `fuel`. `full` keeps the whole tree; otherwise an invalid one is pruned
-to its failures. -/
-def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defaultFuel)
-    (profile : Option CBOR.Profile := none) (allViolations := false) : IO Outcome := do
+/-- Check the data in `path` (or standard input, for `-`) against `schema`. -/
+def checkInput (schema : Schema) (path : String) (o : CheckOpts := {}) : IO Outcome := do
   let read : IO ByteArray := if path == "-" then do readAll (← IO.getStdin) else IO.FS.readBinFile path
-  let raw ← match ← read.toBaseIO with
-    | .ok b => pure b
-    -- The first line: the rest repeats the path.
-    | .error e => return .error s!"can't read it: {((toString e).splitOn "\n").head!}"
-  let some bytes := cborBytes raw hex | return .error "it is not hex"
-  match CBOR.decodeEncoded bytes with
-  | .error e => return .error s!"it is not CBOR the validator can read: {e}"
-  | .ok enc =>
-    let v := enc.forget
-    let verdict := checkRoot schema fuel v
-    -- The encoding of the data, then of the CBOR its byte strings hold.
-    let bad := match profile with
-      | some P => Strict.failures P schema enc allViolations fuel
-      | none => []
-    if let f :: _ := bad then
-      let failure := if verdict == some false then (annotate schema v fuel).firstFailure else none
-      return .encoding (profile.map (·.describe) |>.getD "") f verdict failure (if allViolations then bad else [])
-    match verdict with
-    | some true => return .valid (if full then some (annotate schema v fuel) else none)
-    | some false =>
-      let a := annotate schema v fuel
-      return .invalid a.firstFailure (if full then a else a.prune)
-    | none => return .unknown
-
-/-- One input's outcome as a line of JSON Lines, with its tree if `full`. -/
-def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
-  | .valid tree =>
-    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "valid")),
-      ("tree", tree.map Annot.toJson)]
-  | .invalid failure tree =>
-    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "invalid")),
-      ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)]),
-      ("tree", if full then some tree.toJson else none)]
-  | .encoding profile f schema failure all =>
-    let violation (f : Strict.EncodingFailure) (part : Bool) : Json :=
-      Json.objOpt [("rule", some (.str f.violation.rule.name)),
-        ("path", some (.str f.location)), ("embedded", f.embeddedLabel?.map .str),
-        ("offset", some (.num f.violation.offset)), ("detail", some (.str f.violation.detail)),
-        ("part", if part then f.part.get.map .str else none)]
-    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "encoding")),
-      ("profile", some (.str profile)),
-      ("encoding", some (violation f true)),
-      ("violations", if all.isEmpty then none else some (.arr (all.map (violation · false)))),
-      ("schema", some (.str (match schema with
-        | some true => "valid" | some false => "invalid" | none => "unknown"))),
-      ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]
-  | .unknown =>
-    .obj [("file", .str path), ("rule", .str root), ("result", .str "unknown"),
-      ("error", .str outOfFuelMsg)]
-  | .error msg =>
-    .obj [("file", .str path), ("rule", .str root), ("result", .str "error"), ("error", .str msg)]
+  match ← read.toBaseIO with
+  | .ok raw => return checkBytes schema raw o
+  -- The first line: the rest repeats the path.
+  | .error e => return .error s!"can't read it: {((toString e).splitOn "\n").head!}"
 
 /-- The inputs named by `--cbor` and `--cbor-list`, in that order. -/
 def inputs (o : Opts) : CliM (Array String) := do
@@ -407,44 +341,17 @@ def validate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
   let mut code : UInt32 := 0
   for path in paths do
-    let out ← checkInput schema o.hex o.annotate path o.fuel o.encoding o.allViolations
+    let out ← checkInput schema path
+      { hex := o.hex, full := o.annotate, fuel := o.fuel, profile := o.encoding, allViolations := o.allViolations }
     match o.format with
     | .json => IO.println (out.toJson path root o.annotate).render
     | .text =>
-      match out with
-      | .valid tree =>
-        IO.println s!"valid: {path} matches {root}"
-        if let some t := tree then IO.println t.render
-      | .invalid failure tree =>
-        let first := match failure with
-          | some (p, m) => s!"\n  at {p}: {m}"
-          | none => ""
-        IO.println s!"invalid: {path} does not match {root}{first}\n\n{tree.render}"
+      if out.isError then IO.eprintln (out.toText path root)
+      else
+        IO.println (out.toText path root)
         -- Set the next input apart from the tree.
-        if paths.size > 1 then IO.println ""
-      | .encoding profile f schema failure all =>
-        let v := f.violation
-        let place := match f.embeddedLabel? with
-          | some p => s!"in the CBOR in the byte string at {p}, byte {v.offset} of it"
-          | none => s!"byte {v.offset}"
-        IO.println s!"encoding: {path} isn't written as {profile} requires\n  {place}, at {f.location}: {v.detail} ({v.rule.name})"
-        if let some part := f.part.get then IO.println s!"  the part: {shorten part 70}"
-        if all.length > 1 then
-          IO.println s!"  and {all.length - 1} more:"
-          for g in all.drop 1 do
-            let w := g.violation
-            let place := match g.embedded with
-              | some _ => s!"in embedded CBOR, byte {w.offset}"
-              | none => s!"byte {w.offset}"
-            IO.println s!"    {place}, at {g.location}: {w.detail} ({w.rule.name})"
-        IO.println (match schema, failure with
-          | some true, _ => s!"  apart from that, it matches {root}"
-          | some false, some (p, m) => s!"  it doesn't match {root} either: at {p}: {m}"
-          | some false, none => s!"  it doesn't match {root} either"
-          | none, _ => s!"  no verdict on whether it matches {root}: {outOfFuelMsg}")
-      | .unknown => IO.eprintln s!"cwtch: {path}: no verdict: {outOfFuelMsg} (try more --fuel)"
-      | .error msg => IO.eprintln s!"cwtch: {path}: {msg}"
-    code := max code (match out with | .valid _ => 0 | .invalid .. | .encoding .. => 1 | _ => 2)
+        if (out matches .invalid ..) && paths.size > 1 then IO.println ""
+    code := max code out.exitCode
   -- The results are already written; only the exit status is left.
   if code != 0 then throw { msg := "", code }
 

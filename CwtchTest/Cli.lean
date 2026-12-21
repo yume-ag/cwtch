@@ -49,8 +49,10 @@ def opts (args : List String) : String :=
 
 /-! ## Checking inputs, as JSON Lines -/
 
+/-- The outcome for the bytes of `example/{file}`, as a line of JSON. -/
 def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO String := do
-  return ((← checkInput S hex false s!"example/{file}" fuel).toJson file "person" false).render
+  let raw ← IO.FS.readBinFile s!"example/{file}"
+  return ((checkBytes S raw { hex, fuel }).toJson file "person" false).render
 
 #eval show IO Unit from do
   let .ok S := schemaOfText (← IO.FS.readFile "example/person.cddl")
@@ -71,7 +73,7 @@ def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO St
   expect (← line S false "person-valid.cbor" (fuel := 1))
     ("{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"unknown\"," ++
       s!"\"error\":\"{outOfFuelMsg}\"" ++ "}")
-  let missing ← line S false "no-such-file.cbor"
+  let missing := ((← checkInput S "example/no-such-file.cbor").toJson "no-such-file.cbor" "person" false).render
   unless (missing.splitOn "\"result\":\"error\",\"error\":\"can't read it: ").length == 2 do
     throw (IO.userError s!"unexpected: {missing}")
 
@@ -89,7 +91,8 @@ def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO St
 def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO String := do
   let .ok S := schemaOfText (← IO.FS.readFile s!"example/{spec}")
     | throw (IO.userError s!"{spec} doesn't give a schema")
-  return ((← checkInput S hex false s!"example/{file}" (profile := some P)).toJson file rule false).render
+  let raw ← IO.FS.readBinFile s!"example/{file}"
+  return ((checkBytes S raw { hex, profile := some P }).toJson file rule false).render
 
 #eval show IO Unit from do
   let expect (got want : String) : IO Unit :=
@@ -138,14 +141,13 @@ def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO St
 
 -- A key twice is invalid even where `any` matches the map (ADR 0011): the
 -- command's verdict is `validate`'s.
-#eval show IO Unit from do
-  let .ok S := schemaOfText "a = [any]" | throw (IO.userError "no schema")
-  let path := ".lake/cli-test-duplicate-key.hex"
-  IO.FS.writeFile path "81a201010102"
-  let got := ((← checkInput S true false path).toJson "dup" "a" false).render
-  let want := "{\"file\":\"dup\",\"rule\":\"a\",\"result\":\"invalid\",\"failure\":{\"path\":\"$[0]\"," ++
-    "\"reason\":\"the key 1 appears more than once: a map's keys must be distinct (RFC 8949 §5.6)\"}}"
-  unless got == want do throw (IO.userError s!"got {got}\nwanted {want}")
+#guard
+  match schemaOfText "a = [any]" with
+  | .ok S =>
+    ((checkBytes S "81a201010102".toUTF8 { hex := true }).toJson "dup" "a" false).render ==
+      "{\"file\":\"dup\",\"rule\":\"a\",\"result\":\"invalid\",\"failure\":{\"path\":\"$[0]\"," ++
+      "\"reason\":\"the key 1 appears more than once: a map's keys must be distinct (RFC 8949 §5.6)\"}}"
+  | .error _ => false
 
 end CliTest
 

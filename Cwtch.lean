@@ -24,6 +24,7 @@ import Cwtch.Json
 import Cwtch.Generate
 import Cwtch.NearMiss
 import Cwtch.Strict
+import Cwtch.Check
 import Cwtch.Variants
 import Cwtch.Syntax
 import Cwtch.Syntax.File
