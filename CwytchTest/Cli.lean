@@ -139,3 +139,24 @@ namespace CliTest
     throw (IO.userError "preferred yx")
 
 end CliTest
+
+namespace CliTest
+
+/-! ## Encoding variants -/
+
+#eval show IO Unit from do
+  let .ok S := schemaOfText "m = { 1*1 tstr => any, \"x\" => uint }"
+    | throw (IO.userError "no schema")
+  let r := Variants.variants S {} none 0 20
+  -- Swapping entries makes the wildcard take "x": never kept.
+  if r.cases.any (·.1.variant.change matches .swap _) then throw (IO.userError "swap kept")
+  unless r.tally.verdict > 0 do throw (IO.userError "no swap dropped")
+  -- Near misses of deterministic break one rule each.
+  let r := Variants.variants S {} (some .deterministic) 0 20
+  unless r.cases.size == 20 do throw (IO.userError s!"{r.cases.size} near misses")
+  for c in r.cases do
+    let some (_, v) := c.1.broken | throw (IO.userError "no rule broken")
+    unless (Variants.rulesOf .deterministic).any (fun (_, Q) => Q.firstViolation c.1.variant.encoded |>.isSome) do
+      throw (IO.userError s!"{v}")
+
+end CliTest

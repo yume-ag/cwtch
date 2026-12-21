@@ -225,7 +225,7 @@ def meetsOnly (h : String) (yes : List String) : Bool :=
   some "byte 5, at $[\"a\"][1]: the integer 0 is written in 2 bytes, where 1 byte would do (shortest arguments)"
 -- The second chunk's length is written in two bytes.
 #guard viol { shortestArgs := true } "5f4101580102ff" ==
-  some "byte 3, at $: the length of chunk 1 of a byte string 1 is written in 2 bytes, where 1 byte would do (shortest arguments)"
+  some "byte 3, at $: the length of chunk 1 of a byte string (1) is written in 2 bytes, where 1 byte would do (shortest arguments)"
 #guard viol { shortestArgs := true } "d81800" == none
 #guard viol { shortestArgs := true } "d9001800" ==
   some "byte 0, at $: the tag number 24 is written in 3 bytes, where 2 bytes would do (shortest arguments)"
@@ -354,5 +354,38 @@ def written (P : Profile) (v : CBOR) : String := hexOf (P.write v).serialize
 example (P : Profile) (v : CBOR) :
     meets { P with distinctKeys := false, shortestFloats := false } (P.write v) = true :=
   meets_write P v
+
+end CBORTest
+
+namespace CBORTest
+
+/-! ## Encoding variants -/
+
+def variantsOf (v : CBOR) : List String :=
+  (preferred v).variants.map fun x => s!"{pathLabel x.path} {x.change.name}: {x.encoded.toDiag}"
+
+#guard variantsOf (.array [1, "ab"]) ==
+  ["$ longer argument: [_0 1, \"ab\"]", "$ indefinite length: [_ 1, \"ab\"]",
+   "$[0] longer argument: [1_0, \"ab\"]",
+   "$[1] longer argument: [1, \"ab\"_0]", "$[1] indefinite length: [1, (_ \"ab\")]",
+   "$[1] split into chunks: [1, (_ \"\", \"ab\")]", "$[1] split into chunks: [1, (_ \"a\", \"b\")]"]
+-- Text is split between characters, not bytes.
+#guard variantsOf (.text "é中") |>.contains "$ split into chunks: (_ \"é\", \"中\")"
+-- No longer argument past 8 bytes, no wider float past a double.
+#guard variantsOf (.uint (2 ^ 64 - 1)) == []
+#guard variantsOf (.float .double 0) == []
+#guard variantsOf (.float .half 0x3e00) == ["$ wider float: 1.5_2"]
+#guard variantsOf (.map [(1, 2), (3, 4)]) |>.contains "$ entries swapped: {3: 4, 1: 2}"
+-- Every variant is well-formed, reads back as itself, and those whose change
+-- keeps the data item forget to the value.
+#guard
+  let v : CBOR := .map [("a", .array [1, .bytes [1, 2, 3]]), (.tag 1 300, .float .single 0x3fc00000)]
+  (preferred v).variants.all fun x =>
+    x.encoded.wellFormed && (decodeEncoded ⟨x.encoded.serialize.toArray⟩).toOption.map Encoded.serialize ==
+      some x.encoded.serialize &&
+    (!x.change.keeps || encode x.encoded.forget == encode v)
+
+example {e : Encoded} {x : Variant} (h : x ∈ e.variants) (hk : x.change.keeps = true) :
+    x.encoded.forget = e.forget := Variant.forget_of_mem h hk
 
 end CBORTest

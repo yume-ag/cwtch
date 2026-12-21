@@ -10,6 +10,7 @@ import Cwytch.Generate
 import Cwytch.NearMiss
 import Cwytch.Strict
 import Cwytch.CBOR.Write
+import Cwytch.Variants
 
 /-!
 # The `cwytch` command
@@ -21,8 +22,8 @@ cwytch rules    SCHEMA...
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 (--cbor DATA)... [--cbor-list FILE] SCHEMA...
 cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                [--invalid [--coverage]] [--encoding PROFILE] [--format text|json]
-                [--out DIR] SCHEMA...
+                [--invalid [--coverage]] [--variants] [--encoding PROFILE]
+                [--format text|json] [--out DIR] SCHEMA...
 ```
 
 A schema can be split over several files, which are read as one, in order.
@@ -49,12 +50,13 @@ Usage:
                               that failed. Each input is checked in turn
                               against the same schema.
   cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                  [--invalid [--coverage]] [--encoding PROFILE]
+                  [--invalid [--coverage]] [--variants] [--encoding PROFILE]
                   [--format text|json] [--out DIR] SCHEMA...
                               Generate data that matches a rule, at random
                               from a seed: the same seed gives the same data.
                               With --invalid, data that doesn't: valid data
-                              with one thing changed.
+                              with one thing changed. With --variants, valid
+                              data written another way.
   cwytch help | --help        Show this message.
   cwytch --version            Show the version.
 
@@ -124,6 +126,19 @@ Options for generate:
                     kind that is always absorbed (marked never kept) can
                     show a choice that decides nothing, as the upper end of
                     0..10 in 0..10 / uint.
+      --variants    Generate encoding variants instead: valid data written
+                    another way, with one change to how one item is written
+                    (a longer argument, an indefinite length, a string in
+                    chunks, a wider float, two map entries swapped). Each is
+                    shown with the change, where, and the named profiles it
+                    meets; in json, with the fields change (kind, path and
+                    keeps: whether the data item is the same) and profiles.
+                    A wider float or swapped entries can change a map's
+                    picks, so those are checked, and dropped if not valid.
+                    With --encoding P, encoding near misses: each value is
+                    written in P and changed to break exactly one rule of
+                    P, shown with the rule (in json, breaks: rule, path,
+                    offset and detail).
       --encoding P  Write each value in the profile P (as for validate):
                     definite lengths and shortest arguments, floats narrowed
                     and map keys sorted if P asks. A value is kept only if,
@@ -162,6 +177,7 @@ structure Opts where
   depth : Nat := 48
   refused : Bool := false
   invalid : Bool := false
+  variants : Bool := false
   coverage : Bool := false
   out : Option String := none
   encoding : Option CBOR.Profile := none
@@ -187,6 +203,7 @@ def parseOpts : List String → Opts → Except String Opts
   | "--depth" :: n :: rest, o => do parseOpts rest { o with depth := ← number "--depth" n }
   | "--refused" :: rest, o => parseOpts rest { o with refused := true }
   | "--invalid" :: rest, o => parseOpts rest { o with invalid := true }
+  | "--variants" :: rest, o => parseOpts rest { o with variants := true }
   | "--coverage" :: rest, o => parseOpts rest { o with coverage := true }
   | "--out" :: d :: rest, o => parseOpts rest { o with out := some d }
   | "--encoding" :: p :: rest, o =>
@@ -501,9 +518,53 @@ def generateInvalid (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Conf
       IO.eprintln l
   if i == 0 then throw { msg := "", code := 1 }
 
+/-- `cwytch generate --variants`. -/
+def generateVariants (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Config) : CliM Unit := do
+  let r := Variants.variants schema cfg o.encoding o.seed o.count
+  if let some dir := o.out then makeDir dir
+  for (c, i) in r.cases.toList.zipIdx 1 do
+    let c := c.1
+    let e := c.variant.encoded
+    let bytes := e.serialize
+    let place := CBOR.pathLabel c.variant.path
+    match o.format with
+    | .text =>
+      let why := match c.broken with
+        | some (_, v) => s!"breaks {v}"
+        | none => s!"meets {", ".intercalate c.meets}"
+      IO.println s!"{e.toDiag}  ({c.variant.change.name} at {place}; {why})"
+    | .json =>
+      IO.println (Json.objOpt [("index", some (.num i)), ("rule", some (.str root)),
+        ("result", some (.str "valid")), ("hex", some (.str (hex bytes))), ("diag", some (.str e.toDiag)),
+        ("change", some (.obj [("kind", .str c.variant.change.name), ("path", .str place),
+          ("keeps", .bool c.keeps)])),
+        ("profiles", some (.arr (c.meets.map .str))),
+        ("profile", o.encoding.map (.str ·.describe)),
+        ("breaks", c.broken.map fun (n, v) => .obj [("rule", .str n), ("path", .str (CBOR.pathLabel v.path)),
+          ("offset", .num v.offset), ("detail", .str v.detail)])]).render
+    if let some dir := o.out then writeOut s!"{dir}/{fileNumber i}.cbor" bytes
+  let t := r.tally
+  let more := if r.cases.size < o.count then s!" (asked for {o.count})" else ""
+  let what := if o.encoding.isSome then plural r.cases.size "encoding near miss" "encoding near misses"
+    else plural r.cases.size "encoding variant"
+  let unwritable := match o.encoding with
+    | some P => if t.unwritable == 0 then "" else
+      s!" ({t.unwritable} more not written in {P.describe}: a key twice, or a verdict that sorting changes)"
+    | none => ""
+  let rules := match o.encoding with
+    | some P => s!", {t.rules} breaking no rule of {P.describe} or more than one"
+    | none => ""
+  IO.eprintln (s!"cwytch: {what}{more}, from {plural t.values "valid value"}{unwritable}; " ++
+    s!"{plural t.tried "variant"} tried, {t.verdict} no longer valid{rules}")
+  if r.cases.isEmpty then throw { msg := "", code := 1 }
+
 def generate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
   let cfg : Gen.Config := { depth := o.depth, fuel := o.fuel }
+  if o.variants then
+    if o.refused || o.invalid then failWith "cwytch: --variants goes with neither --refused nor --invalid"
+    if o.coverage then failWith "cwytch: --coverage goes with --invalid"
+    return ← generateVariants o root schema cfg
   if o.invalid then
     if o.refused then failWith "cwytch: --refused and --invalid don't go together"
     return ← generateInvalid o root schema cfg

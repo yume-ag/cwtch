@@ -5,6 +5,7 @@ import Cwytch.CBOR.RoundTrip
 import Cwytch.CBOR.Encoded
 import Cwytch.CBOR.Profile
 import Cwytch.CBOR.Write
+import Cwytch.CBOR.Variant
 import Cwytch.Ast
 import Cwytch.Semantics
 import Cwytch.Validator
@@ -20,6 +21,7 @@ import Cwytch.Json
 import Cwytch.Generate
 import Cwytch.NearMiss
 import Cwytch.Strict
+import Cwytch.Variants
 import Cwytch.Syntax
 import Cwytch.Syntax.File
 import Cwytch.Cli

@@ -6,9 +6,11 @@ Date: 2026-12-21
 
 Accepted. Implemented: `Encoded` (Cwytch/CBOR/Encoded.lean), the decoder
 (Cwytch/CBOR/Decode.lean, RoundTrip.lean), profiles (Cwytch/CBOR/Profile.lean),
-`validate --encoding` (Cwytch/Strict.lean) and writing in a profile
-(Cwytch/CBOR/Write.lean, `generate --encoding`). Embedded CBOR is checked
-only for valid data, whose derivation says which byte strings hold CBOR.
+`validate --encoding` (Cwytch/Strict.lean), writing in a profile
+(Cwytch/CBOR/Write.lean, `generate --encoding`) and encoding variants
+(Cwytch/CBOR/Variant.lean, Cwytch/Variants.lean, `generate --variants`).
+Embedded CBOR is checked only for valid data, whose derivation says which
+byte strings hold CBOR; variants change only the outer encoding.
 
 ## Context
 
@@ -140,8 +142,11 @@ unproved.
 
 * The decoder is proved right for every well-formed encoding, not only for
   what Cwytch writes.
-* Encoding variants decode to the same value by construction (`forget`), so
-  they stay valid with no proof per kind of variant.
+* Encoding variants that change only how items are written (arguments,
+  lengths, chunks) decode to the same value by construction
+  (`Change.forget_at`), so they stay valid with no proof per kind of
+  variant. A wider float or swapped map entries change Cwytch's data item
+  (the float's width, the entries' order), so those are checked again.
 * Strict decoding and encoding to a profile share one definition of each rule.
 * Decoding builds a tree that records encoding choices and then the value,
   which costs time and memory. On a 22 MB array of a million small maps,

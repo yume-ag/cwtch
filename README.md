@@ -37,6 +37,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
 | `Cwytch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `check`, which finds the first part that breaks one, proved to agree with `meets` |
 | `Cwytch/CBOR/Write.lean` | Writing data in a profile: map entries sorted, floats narrowed; what is written keeps every rule but distinct keys (`meets_write`) |
+| `Cwytch/CBOR/Variant.lean` | Encoding variants: one change to how one item is written; changes to arguments, lengths and chunks keep the data item (`Change.forget_at`) |
 | `Cwytch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
@@ -46,6 +47,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
 | `Cwytch/Generate.lean` | Generating data for a rule from a seed; kept values come with a derivation |
 | `Cwytch/NearMiss.lean` | Near misses: valid data with one change, aimed by its derivation; kept values are proved not valid |
+| `Cwytch/Variants.lean` | Encoding variants of valid values, labelled with the profiles they meet, and encoding near misses that break one rule of a profile |
 | `Cwytch/Json.lean` | JSON output for other programs, without the `Lean` package |
 | `Cwytch/Surface.lean` | CDDL as written: the syntax tree of the full RFC 8610 grammar, with positions and comments |
 | `Cwytch/Parse.lean` | A parser from CDDL text to that tree |
@@ -294,6 +296,26 @@ a     0..10  above-range  4        1      0     1         never kept
 a     0..10  below-range  4        1      1     0
 a     uint   kind         6        2      2     0
 ```
+
+`generate --variants` writes valid data in other ways: preferred
+serialization with one change to how one item is written, such as a longer
+argument, an indefinite length, a string in chunks, a wider float, or two
+map entries swapped (`Cwytch/CBOR/Variant.lean`, `Cwytch/Variants.lean`).
+Each is labelled with the named profiles it meets. A change to how an item
+is written keeps the data item (`Change.forget_at`), so the variant is valid
+with no check. A wider float or swapped entries are checked again, since
+swapping can change a map's picks. With `--encoding P` it makes encoding
+near misses instead: valid data written in `P`, then changed to break exactly
+one rule of `P`, which strict decoders should refuse:
+
+```
+$ cwytch generate --variants --encoding deterministic --count 2 --seed 3 example/person.cddl
+{"age": 47, "Oovh": 1, "name": "F6K5n2h", "phones": [["mobile", (_ "😀中FI4T", "ku 9pz")], ["mobile", "LgNV_"]], "qEAsJiF": true}  (split into chunks at $["phones"][0][1]; breaks byte 42, at $["phones"][0][1]: a text string has an indefinite length (definite lengths))
+{"": 926, "1": h'85', "age": 1, "name": "PwBXAFU", "rkjhJ59": (_ "H ")}  (indefinite length at $["rkjhJ59"]; breaks byte 35, at $["rkjhJ59"]: a text string has an indefinite length (definite lengths))
+```
+
+A key written another way has other bytes, so in a profile with a key order
+it may also sort elsewhere; such a variant breaks two rules and is dropped.
 
 `format` keeps comments before and after each rule and each group entry, and
 moves comments from anywhere else (inside a type choice, say) to the nearest

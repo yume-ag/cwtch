@@ -284,17 +284,17 @@ def arg (P : Profile) (path : List PathStep) (off : Nat) (what : String) (w : Ar
     Except Violation Unit :=
   if P.argOk w n then pure ()
   else fail .shortestArgs path off
-    s!"{what} {n} is written in {bytesText (w.bytes + 1)}, where {bytesText ((ArgWidth.shortest n).bytes + 1)} would do"
+    s!"{what} is written in {bytesText (w.bytes + 1)}, where {bytesText ((ArgWidth.shortest n).bytes + 1)} would do"
 
 def len (P : Profile) (path : List PathStep) (off : Nat) (what : String) (n : Nat) : Length → Except Violation Unit
-  | .definite w => arg P path off s!"the length of {what}" w n
+  | .definite w => arg P path off s!"the length of {what} ({n})" w n
   | .indefinite =>
     if !P.definite then pure () else fail .definite path off s!"{what} has an indefinite length"
 
 /-- A string, with its chunks. -/
 def str {α : Type} (P : Profile) (path : List PathStep) (off : Nat) (what : String) (size : α → Nat) :
     Str α → Except Violation Unit
-  | .definite c => arg P path off s!"the length of {what}" c.w (size c.val)
+  | .definite c => arg P path off s!"the length of {what} ({size c.val})" c.w (size c.val)
   | .indefinite cs =>
     if P.definite then fail .definite path off s!"{what} has an indefinite length"
     else go 0 (off + 1) cs
@@ -302,7 +302,7 @@ where
   go (i off : Nat) : List (Chunk α) → Except Violation Unit
     | [] => pure ()
     | c :: cs => do
-      arg P path off s!"the length of chunk {i} of {what}" c.w (size c.val)
+      arg P path off s!"the length of chunk {i} of {what} ({size c.val})" c.w (size c.val)
       go (i + 1) (off + 1 + c.w.bytes + size c.val) cs
 
 def float (P : Profile) (path : List PathStep) (off : Nat) (w : FloatWidth) (bits : Nat) :
@@ -332,8 +332,8 @@ mutual
 /-- The first part of `e` (which starts at byte `off`, at `path`, kept in
 reverse) that breaks a rule of `P`, or else the number of bytes `e` takes. -/
 def check (P : Profile) (path : List PathStep) (off : Nat) : Encoded → Except Violation Nat
-  | .uint w n => do Check.arg P path off "the integer" w n; pure (1 + w.bytes)
-  | .nint w n => do Check.arg P path off "the negative integer's argument" w n; pure (1 + w.bytes)
+  | .uint w n => do Check.arg P path off s!"the integer {n}" w n; pure (1 + w.bytes)
+  | .nint w n => do Check.arg P path off s!"the negative integer's argument {n}" w n; pure (1 + w.bytes)
   | .bytes s => do
     Check.str P path off "a byte string" List.length s
     pure (s.serialize 2 id).length
@@ -352,7 +352,7 @@ def check (P : Profile) (path : List PathStep) (off : Nat) : Encoded → Except 
     let n ← checkPairs P path 0 (off + h) kvs
     pure (h + n + len.trailer.length)
   | .tag w t v => do
-    Check.arg P path off "the tag number" w t
+    Check.arg P path off s!"the tag number {t}" w t
     let n ← check P (.tagged t :: path) (off + 1 + w.bytes) v
     pure (1 + w.bytes + n)
   | .float w bits => do Check.float P path off w bits; pure (1 + w.bytes)
