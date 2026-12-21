@@ -2,7 +2,6 @@ import Std.Data.HashMap
 import Cwtch.Ast
 import Cwtch.Surface
 import Cwtch.Format
-import Cwtch.Semantics
 
 /-!
 # From CDDL as written to the core

@@ -1,6 +1,6 @@
 import Cwtch.CBOR.Encoded
 import Cwtch.CBOR.Decode
-import Cwtch.Semantics
+import Cwtch.CBOR.Equal
 
 /-!
 # Encoding profiles

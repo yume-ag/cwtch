@@ -6,6 +6,7 @@ import Cwtch.CBOR.Encoded
 import Cwtch.CBOR.Profile
 import Cwtch.CBOR.Write
 import Cwtch.CBOR.Variant
+import Cwtch.CBOR.Equal
 import Cwtch.Ast
 import Cwtch.Semantics
 import Cwtch.Validator
