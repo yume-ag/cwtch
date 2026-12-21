@@ -38,6 +38,30 @@ def opts (args : List String) : String :=
   | .error _ => false)
 #guard opts ["--seed"] == "--seed needs a value"
 
+/-! ## Each command takes only its own options -/
+
+/-- The files, or the error, for the command `cmd` with `args`. -/
+def command (cmd : String) (args : List String) : String :=
+  match parseCommand cmd args with
+  | .ok o => if o.help then "help" else s!"{o.files}"
+  | .error e => e
+
+#guard command "validate" ["--count", "3", "--invalid", "s.cddl"] == "validate doesn't take --count"
+#guard command "generate" ["--hex", "--annotate", "s.cddl"] == "generate doesn't take --hex"
+#guard command "check" ["-r", "a", "s.cddl"] == "check doesn't take --rule"
+#guard command "rules" ["--fuel", "9", "s.cddl"] == "rules doesn't take --fuel"
+#guard command "format" ["a.cddl", "--", "--hex"] == "#[a.cddl, --hex]"
+#guard command "frobnicate" ["s.cddl"] == "unknown command frobnicate"
+#guard command "validate" ["-r", "a", "-c", "d", "--cbor-list", "l", "--hex", "-a", "--format", "json",
+  "--encoding", "preferred", "--all-violations", "--fuel", "9", "s.cddl"] == "#[s.cddl]"
+#guard command "generate" ["-r", "a", "--count", "1", "--seed", "2", "--depth", "3", "--refused",
+  "--invalid", "--coverage", "--variants", "--encoding", "preferred", "--format", "json", "--out", "d",
+  "--fuel", "9", "s.cddl"] == "#[s.cddl]"
+-- --help after a command shows the help, whatever other options are given.
+#guard command "validate" ["--help"] == "help"
+#guard command "generate" ["--hex", "-h"] == "help"
+#guard command "check" ["s.cddl", "--help"] == "help"
+
 /-! ## Generating -/
 
 #guard hex [0x00, 0x0f, 0xa5, 0xff] == "000fa5ff"

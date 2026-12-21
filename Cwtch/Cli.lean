@@ -59,10 +59,11 @@ Usage:
                               With --invalid, data that doesn't: valid data
                               with one thing changed. With --variants, valid
                               data written another way.
-  cwtch help | --help        Show this message.
+  cwtch help | --help        Show this message, as --help after a command does.
   cwtch --version            Show the version.
 
 A schema may be split over several files; they are read as one, in order.
+Each command takes only the options shown for it.
 
 Options:
   -r, --rule NAME   The rule to check data against.
@@ -189,7 +190,13 @@ structure Opts where
   out : Option String := none
   encoding : Option CBOR.Profile := none
   allViolations : Bool := false
+  help : Bool := false
   files : Array String := #[]
+  /-- The options given, by their long names, in order. -/
+  given : Array String := #[]
+
+/-- `o`, having seen the option `flag`. -/
+def Opts.saw (o : Opts) (flag : String) : Opts := { o with given := o.given.push flag }
 
 /-- The value of a numeric option. -/
 def number (flag n : String) : Except String Nat :=
@@ -199,28 +206,30 @@ def number (flag n : String) : Except String Nat :=
 
 def parseOpts : List String → Opts → Except String Opts
   | [], o => .ok o
-  | "-r" :: n :: rest, o | "--rule" :: n :: rest, o => parseOpts rest { o with rule := some n }
-  | "-c" :: f :: rest, o | "--cbor" :: f :: rest, o => parseOpts rest { o with cbor := o.cbor.push f }
-  | "--cbor-list" :: f :: rest, o => parseOpts rest { o with cborList := some f }
-  | "--format" :: "text" :: rest, o => parseOpts rest { o with format := .text }
-  | "--format" :: "json" :: rest, o => parseOpts rest { o with format := .json }
+  | "-r" :: n :: rest, o | "--rule" :: n :: rest, o => parseOpts rest { o.saw "--rule" with rule := some n }
+  | "-c" :: f :: rest, o | "--cbor" :: f :: rest, o =>
+    parseOpts rest { o.saw "--cbor" with cbor := o.cbor.push f }
+  | "--cbor-list" :: f :: rest, o => parseOpts rest { o.saw "--cbor-list" with cborList := some f }
+  | "--format" :: "text" :: rest, o => parseOpts rest { o.saw "--format" with format := .text }
+  | "--format" :: "json" :: rest, o => parseOpts rest { o.saw "--format" with format := .json }
   | "--format" :: f :: _, _ => .error s!"unknown format {f}: use text or json"
-  | "--fuel" :: n :: rest, o => do parseOpts rest { o with fuel := ← number "--fuel" n }
-  | "--count" :: n :: rest, o => do parseOpts rest { o with count := ← number "--count" n }
-  | "--seed" :: n :: rest, o => do parseOpts rest { o with seed := ← number "--seed" n }
-  | "--depth" :: n :: rest, o => do parseOpts rest { o with depth := ← number "--depth" n }
-  | "--refused" :: rest, o => parseOpts rest { o with refused := true }
-  | "--invalid" :: rest, o => parseOpts rest { o with invalid := true }
-  | "--variants" :: rest, o => parseOpts rest { o with variants := true }
-  | "--coverage" :: rest, o => parseOpts rest { o with coverage := true }
-  | "--out" :: d :: rest, o => parseOpts rest { o with out := some d }
-  | "--all-violations" :: rest, o => parseOpts rest { o with allViolations := true }
+  | "--fuel" :: n :: rest, o => do parseOpts rest { o.saw "--fuel" with fuel := ← number "--fuel" n }
+  | "--count" :: n :: rest, o => do parseOpts rest { o.saw "--count" with count := ← number "--count" n }
+  | "--seed" :: n :: rest, o => do parseOpts rest { o.saw "--seed" with seed := ← number "--seed" n }
+  | "--depth" :: n :: rest, o => do parseOpts rest { o.saw "--depth" with depth := ← number "--depth" n }
+  | "--refused" :: rest, o => parseOpts rest { o.saw "--refused" with refused := true }
+  | "--invalid" :: rest, o => parseOpts rest { o.saw "--invalid" with invalid := true }
+  | "--variants" :: rest, o => parseOpts rest { o.saw "--variants" with variants := true }
+  | "--coverage" :: rest, o => parseOpts rest { o.saw "--coverage" with coverage := true }
+  | "--out" :: d :: rest, o => parseOpts rest { o.saw "--out" with out := some d }
+  | "--all-violations" :: rest, o => parseOpts rest { o.saw "--all-violations" with allViolations := true }
   | "--encoding" :: p :: rest, o =>
     match CBOR.Profile.parse p with
-    | .ok P => parseOpts rest { o with encoding := some P }
+    | .ok P => parseOpts rest { o.saw "--encoding" with encoding := some P }
     | .error e => .error s!"--encoding: {e}"
-  | "--hex" :: rest, o => parseOpts rest { o with hex := true }
-  | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o with annotate := true }
+  | "--hex" :: rest, o => parseOpts rest { o.saw "--hex" with hex := true }
+  | "-a" :: rest, o | "--annotate" :: rest, o => parseOpts rest { o.saw "--annotate" with annotate := true }
+  | "-h" :: rest, o | "--help" :: rest, o => parseOpts rest { o with help := true }
   | "--" :: rest, o => .ok { o with files := o.files ++ rest.toArray }
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
@@ -228,6 +237,24 @@ def parseOpts : List String → Opts → Except String Opts
           "--count", "--seed", "--depth", "--out", "--encoding"].contains a then .error s!"{a} needs a value"
       else .error s!"unknown option {a}"
     else parseOpts rest { o with files := o.files.push a }
+
+/-- The commands, each with the options it takes. -/
+def commands : List (String × List String) :=
+  [("check", []), ("format", []), ("rules", []),
+   ("validate", ["--rule", "--cbor", "--cbor-list", "--hex", "--annotate", "--format", "--encoding",
+     "--all-violations", "--fuel"]),
+   ("generate", ["--rule", "--count", "--seed", "--depth", "--refused", "--invalid", "--coverage",
+     "--variants", "--encoding", "--format", "--out", "--fuel"])]
+
+/-- The options of the command `cmd`, given `args`: an option the command
+doesn't take is an error. -/
+def parseCommand (cmd : String) (args : List String) : Except String Opts := do
+  let some takes := commands.lookup cmd | throw s!"unknown command {cmd}"
+  let o ← parseOpts args {}
+  if o.help then return o
+  if let some flag := o.given.find? (!takes.contains ·) then
+    throw s!"{cmd} doesn't take {flag}"
+  return o
 
 /-- A failure to report, with the exit status to give. -/
 structure Failure where
@@ -530,9 +557,12 @@ def run (args : List String) : CliM Unit := do
   | [] | ["help"] | ["--help"] | ["-h"] => IO.println usage
   | ["--version"] | ["version"] => IO.println s!"cwtch {version}"
   | cmd :: rest =>
-    let o ← match parseOpts rest {} with
+    let o ← match parseCommand cmd rest with
       | .ok o => pure o
       | .error e => failWith s!"cwtch: {e} (see cwtch --help)"
+    if o.help then
+      IO.println usage
+      return
     match cmd with
     | "check" => check o
     | "format" => format o
