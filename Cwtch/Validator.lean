@@ -316,8 +316,12 @@ def mapG (S : Schema) : Nat → Group → List (CBOR × CBOR) → Option MapOut
     | .rep o g => mapGReps (mapG S fuel g) (kvs.length + 1) o.lo o.hi kvs
 end
 
-/-- Fuel used by `validate`. -/
-def defaultFuel : Nat := 256
+/-- Fuel used by `validate`: 2^20. Each node of the schema matched costs one, so
+Cardano's `plutus_data` nested as deep as the decoder allows, through its
+129-way `constr` choice, needs about 67,000. A schema that refers to itself
+without consuming data runs out in a few tens of milliseconds; fuel is
+monotone, so more never changes a verdict. -/
+def defaultFuel : Nat := 2 ^ 20
 
 /-- The outcome for `v` as a whole, within `fuel`: `false` if a map in it has
 a key twice (ADR 0011), otherwise whether it matches the root of `S`. -/

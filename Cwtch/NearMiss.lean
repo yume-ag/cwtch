@@ -542,7 +542,7 @@ one outcome (determinism). -/
 theorem not_valid_of_refused {S : Schema} {fuel : Nat} {v : CBOR}
     (h : checkRoot S fuel v = some false) : ¬ Valid S v := by
   rintro ⟨hk, ⟨d⟩⟩
-  simp only [checkRoot, hk, if_true] at h
+  simp only [checkRoot, hk, ite_true] at h
   have := matches_deterministic d ((sound S fuel).1 _ _ _ h)
   simp at this
 

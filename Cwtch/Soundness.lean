@@ -383,24 +383,4 @@ theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fu
   simp only [validate, beq_iff_eq] at h
   exact valid_of_checkRoot h
 
-/-! ## Derivations of what the validator did -/
-
-/-- The validator's outcome for `v` against `t`, with its derivation: why
-matching gave that outcome, as the semantics says. `none` when out of fuel. -/
-def derive (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Option (Σ b, Matches S t v b) :=
-  match h : checkTy S fuel t v with
-  | some b => some ⟨b, (sound S fuel).1 t v b h⟩
-  | none => none
-
-/-- `derive` gives the validator's outcome. -/
-theorem derive_outcome (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) :
-    (derive S fuel t v).map (·.1) = checkTy S fuel t v := by
-  unfold derive
-  split <;> simp_all
-
-/-- The derivation for the root of `S`: of `Valid S v` exactly when the
-validator accepts `v`. -/
-def deriveRoot (S : Schema) (v : CBOR) (fuel := defaultFuel) : Option (Σ b, Matches S (.ref S.root []) v b) :=
-  derive S fuel (.ref S.root []) v
-
 end Cwtch

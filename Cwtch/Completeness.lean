@@ -188,8 +188,8 @@ theorem mono (S : Schema) : ∀ fuel,
           | some w =>
             simp only [hd] at h ⊢
             split at h
-            · rw [if_pos ‹_›]; exact ihT m hle _ _ _ h
-            · rw [if_neg ‹_›]; exact h
+            · rename_i hw; simp only [hw, ↓reduceIte]; exact ihT m hle _ _ _ h
+            · rename_i hw; simp only [hw]; exact h
         | _ => simpa [checkTy] using h
       | ref n args =>
         simp only [checkTy] at h ⊢
@@ -646,5 +646,53 @@ theorem matches_deterministic {S : Schema} {t : Ty} {v : CBOR} {b₁ b₂ : Bool
   have := checkTy_le e₁ (Nat.le_add_right n₁ n₂)
   have := checkTy_le e₂ (Nat.le_add_left n₂ n₁)
   simp_all
+
+
+/-! ## Derivations of what the validator did -/
+
+/-- The validator's outcome for `v` against `t` within `fuel`, with its
+derivation: why matching gave that outcome, as the semantics says. `none`
+when out of fuel.
+
+Building a derivation from the validator (`sound S f`) costs time in
+proportion to `f`, the fuel it is built for, whatever the data. So this runs
+the validator with fuel 256, then doubles it until it gives an outcome or
+reaches `fuel`, and builds the derivation for the fuel that sufficed. By
+monotonicity (`checkTy_le`), that outcome is the one for `fuel`
+(`derive_outcome`). -/
+def derive (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Option (Σ b, Matches S t v b) :=
+  go 256
+where
+  go (f : Nat) : Option (Σ b, Matches S t v b) :=
+    if fuel ≤ f then
+      match h : checkTy S fuel t v with
+      | some b => some ⟨b, (sound S fuel).1 t v b h⟩
+      | none => none
+    else
+      match h : checkTy S f t v with
+      | some b => some ⟨b, (sound S f).1 t v b h⟩
+      | none => go (2 * f + 1)
+  termination_by fuel - f
+
+theorem derive_go (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) (f : Nat) :
+    (derive.go S fuel t v f).map (·.1) = checkTy S fuel t v := by
+  unfold derive.go
+  split
+  · split <;> simp_all
+  · split
+    · rename_i hf b h
+      simp [checkTy_le h (by omega : f ≤ fuel)]
+    · exact derive_go S fuel t v (2 * f + 1)
+termination_by fuel - f
+
+/-- `derive` gives the validator's outcome. -/
+theorem derive_outcome (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) :
+    (derive S fuel t v).map (·.1) = checkTy S fuel t v :=
+  derive_go S fuel t v 256
+
+/-- The derivation for the root of `S`: of the validator's outcome for the root
+rule. -/
+def deriveRoot (S : Schema) (v : CBOR) (fuel := defaultFuel) : Option (Σ b, Matches S (.ref S.root []) v b) :=
+  derive S fuel (.ref S.root []) v
 
 end Cwtch

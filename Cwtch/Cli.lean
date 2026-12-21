@@ -100,7 +100,7 @@ Options:
                     path, embedded, offset and detail of each). Embedded
                     CBOR is checked even when the data itself breaks a rule.
       --fuel N      How far the validator may go before giving up (default
-                    256). Deeply nested data may need more; a run that
+                    1048576, 2^20). Deeply nested data may need more; a run that
                     gives up has no verdict (result unknown, exit status 2),
                     and more fuel never changes a verdict.
 
