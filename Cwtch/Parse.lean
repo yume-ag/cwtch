@@ -28,6 +28,9 @@ structure Src where
   file : String
   /-- Where each line starts. -/
   lineStarts : Array Nat
+  /-- The number of characters before byte `chunk * k`, for each `k`, so that
+  finding a column doesn't count from the start of a long line. -/
+  charsBefore : Array Nat
 
 structure St where
   pos : Nat := 0
@@ -74,13 +77,42 @@ where
     else lo
   termination_by hi - lo
 
+/-- The spacing of `Src.charsBefore`, in bytes. -/
+def chunk : Nat := 64
+
+/-- Whether a byte starts a character: UTF-8 continuation bytes are
+0b10xxxxxx. (A position past the end counts as one character.) -/
+def startsChar (b : ByteArray) (i : Nat) : Bool := ((b[i]?.getD 0) &&& 0xC0) != 0x80
+
+/-- The number of characters in bytes `[i, j)`. -/
+def countChars (b : ByteArray) (i j : Nat) : Nat := Id.run do
+  let mut n := 0
+  for k in [i:j] do
+    if startsChar b k then n := n + 1
+  return n
+
+def charsBeforeOf (b : ByteArray) : Array Nat := Id.run do
+  let mut out := #[0]
+  let mut n := 0
+  for k in [0:b.size / chunk] do
+    n := n + countChars b (k * chunk) ((k + 1) * chunk)
+    out := out.push n
+  return out
+
+/-- The number of characters before byte `pos`. -/
+def Src.charsTo (src : Src) (pos : Nat) : Nat :=
+  let k := min (pos / chunk) (src.charsBefore.size - 1)
+  src.charsBefore[k]! + countChars src.bytes (k * chunk) pos
+
 def Src.toPos (src : Src) (pos : Nat) : Pos :=
   let i := src.lineIdx pos
   let start := src.lineStarts[i]!
-  -- Count characters, not bytes: UTF-8 continuation bytes are 0b10xxxxxx.
-  let col := ((List.range (pos - start)).filter fun k =>
-    (src.bytes[start + k]! &&& 0xC0) != 0x80).length
+  -- Count characters, not bytes.
+  let col := src.charsTo pos - src.charsTo start
   { file := src.file, line := i + 1, col := col + 1 }
+
+/-- The line of `pos`. -/
+def Src.lineOf (src : Src) (pos : Nat) : Nat := src.lineIdx pos + 1
 
 /-! ## Primitives -/
 
@@ -97,11 +129,16 @@ def isChar (c : Char) : P Bool := return (← peek?) == some (b c)
 
 def bump (n : Nat := 1) : P Unit := modify fun s => { s with pos := s.pos + n }
 
+/-- Whether the input continues with `s`, compared byte by byte in place. -/
 def lookingAt (s : String) : P Bool := do
-  let st ← get
-  let src ← read
-  let bs := s.toUTF8
-  return (List.range bs.size).all fun i => src.bytes[st.pos + i]? == some bs[i]!
+  let pos := (← get).pos
+  let bytes := (← read).bytes
+  return go bytes s.toByteArray pos 0
+where
+  go (bytes sb : ByteArray) (pos i : Nat) : Bool :=
+    if h : i < sb.size then bytes[pos + i]? == some sb[i] && go bytes sb pos (i + 1)
+    else true
+  termination_by sb.size - i
 
 def curPos : P Pos := do return (← read).toPos (← get).pos
 
@@ -238,7 +275,7 @@ def takeCommentsWhile (f : Pos → Bool) : P (List String) := do
 /-- The line the last token ended on. -/
 def lastLine : P Nat := do
   let s ← get
-  return ((← read).toPos s.lastEnd).line
+  return (← read).lineOf s.lastEnd
 
 /-! ## Names and numbers -/
 
@@ -708,7 +745,7 @@ def rule : P Rule := do
   -- Comments on the rule's last line, and indented ones after it, are its own.
   let line ← lastLine
   let afterSameLine ← match (← get).comments[0]? with
-    | some (p, _) => pure (((← read).toPos p).line == line)
+    | some (p, _) => pure ((← read).lineOf p == line)
     | none => pure true
   let after ← takeCommentsWhile fun p => p.line == line || p.col > 1
   return { name := n, params, assign, body, before, after, afterSameLine }
@@ -724,7 +761,9 @@ def file : P File := do
 /-- Run a parser on the whole of `contents`. -/
 def run {α : Type} (p : P α) (contents : String) (fileName : String := "") : Except Error α :=
   let bytes := contents.toUTF8
-  let src : Src := { bytes, file := fileName, lineStarts := lineStartsOf bytes }
+  let src : Src :=
+    { bytes, file := fileName, lineStarts := lineStartsOf bytes,
+      charsBefore := charsBeforeOf bytes }
   match (p.run {}).run src with
   | .ok (a, _) => .ok a
   | .error e => .error { pos := src.toPos e.pos, msg := e.msg }

@@ -33,70 +33,99 @@ def value : Value → String
   | .bytes .hex _ src => "h'" ++ src ++ "'"
   | .bytes .base64 _ src => "b64'" ++ src ++ "'"
 
-/-! ## On one line, if that's possible -/
+/-! ## On one line, if that's possible
+
+The text of a node on one line is built against a budget of characters, and
+given up as soon as it exceeds it, so that finding that a large node doesn't
+fit costs no more than the budget. -/
+
+/-- Text on one line, with the number of characters still allowed. It fails
+if the text exceeds them, or can't be on one line (it holds comments). -/
+abbrev Flat := StateT Nat Option
+
+/-- `s`, if it fits in what is left. -/
+def emit (s : String) : Flat String := do
+  let r ← get
+  unless s.length ≤ r do failure
+  set (r - s.length)
+  return s
+
+/-- `f` of each of `xs`, separated by `sep`. -/
+def joinF {α : Type} (sep : String) (f : α → Flat String) : List α → Flat String
+  | [] => pure ""
+  | [x] => f x
+  | x :: xs => return (← f x) ++ (← emit sep) ++ (← joinF sep f xs)
 
 mutual
-partial def flatT0 : Type0 → Option String
-  | .choice alts => return " / ".intercalate (← alts.mapM flatT1)
+partial def flatT0 : Type0 → Flat String
+  | .choice alts => joinF " / " flatT1 alts
 
-partial def flatT1 : Type1 → Option String
+partial def flatT1 : Type1 → Flat String
   | .plain t => flatT2 t
-  | .range lo incl hi => return s!"{← flatT2 lo} {if incl then ".." else "..."} {← flatT2 hi}"
-  | .ctrl t op arg => return s!"{← flatT2 t} .{op.str} {← flatT2 arg}"
+  | .range lo incl hi =>
+    return (← flatT2 lo) ++ (← emit (if incl then " .. " else " ... ")) ++ (← flatT2 hi)
+  | .ctrl t op arg => return (← flatT2 t) ++ (← emit s!" .{op.str} ") ++ (← flatT2 arg)
 
-partial def flatArgs (args : List Type1) : Option String :=
-  if args.isEmpty then some "" else return "<" ++ ", ".intercalate (← args.mapM flatT1) ++ ">"
+partial def flatArgs (args : List Type1) : Flat String :=
+  if args.isEmpty then pure "" else
+    return (← emit "<") ++ (← joinF ", " flatT1 args) ++ (← emit ">")
 
-partial def flatT2 : Type2 → Option String
-  | .value v _ => value v
-  | .ref n args => return n.str ++ (← flatArgs args)
-  | .paren t => return "(" ++ (← flatT0 t) ++ ")"
-  | .map g => return "{" ++ (← flatG g) ++ "}"
-  | .array g => return "[" ++ (← flatG g) ++ "]"
-  | .unwrap n args => return "~" ++ n.str ++ (← flatArgs args)
-  | .enum g _ => return "&(" ++ (← flatG g) ++ ")"
-  | .enumRef n args => return "&" ++ n.str ++ (← flatArgs args)
-  | .tag n t _ => return s!"#6{(n.map (s!".{·}")).getD ""}({← flatT0 t})"
-  | .tagOf n t _ => return s!"#6.<{← flatT0 n}>({← flatT0 t})"
-  | .major mt ai _ => s!"#{mt}{(ai.map (s!".{·}")).getD ""}"
-  | .any _ => "#"
+partial def flatT2 : Type2 → Flat String
+  | .value v _ => emit (value v)
+  | .ref n args => return (← emit n.str) ++ (← flatArgs args)
+  | .paren t => return (← emit "(") ++ (← flatT0 t) ++ (← emit ")")
+  | .map g => return (← emit "{") ++ (← flatG g) ++ (← emit "}")
+  | .array g => return (← emit "[") ++ (← flatG g) ++ (← emit "]")
+  | .unwrap n args => return (← emit ("~" ++ n.str)) ++ (← flatArgs args)
+  | .enum g _ => return (← emit "&(") ++ (← flatG g) ++ (← emit ")")
+  | .enumRef n args => return (← emit ("&" ++ n.str)) ++ (← flatArgs args)
+  | .tag n t _ => return (← emit s!"#6{(n.map (s!".{·}")).getD ""}(") ++ (← flatT0 t) ++ (← emit ")")
+  | .tagOf n t _ =>
+    return (← emit "#6.<") ++ (← flatT0 n) ++ (← emit ">(") ++ (← flatT0 t) ++ (← emit ")")
+  | .major mt ai _ => emit s!"#{mt}{(ai.map (s!".{·}")).getD ""}"
+  | .any _ => emit "#"
 
-partial def flatG : Group0 → Option String
-  | .choice alts => return " // ".intercalate (← alts.mapM fun items =>
-      return ", ".intercalate (← items.mapM flatItem))
+partial def flatG : Group0 → Flat String
+  | .choice alts => joinF " // " (joinF ", " flatItem) alts
 
-partial def flatItem : Item → Option String
+partial def flatItem : Item → Flat String
   | .mk [] e [] => flatEntry e
-  | _ => none
+  | _ => failure
 
-partial def keyStr (k : MemberKey) : Option String :=
+partial def keyStr (k : MemberKey) : Flat String :=
   match k with
-  | .type t cut => return (← flatT1 t) ++ (if cut then " ^ => " else " => ")
-  | .bare n => n.str ++ ": "
-  | .value v _ => value v ++ ": "
+  | .type t cut => return (← flatT1 t) ++ (← emit (if cut then " ^ => " else " => "))
+  | .bare n => emit (n.str ++ ": ")
+  | .value v _ => emit (value v ++ ": ")
 
-partial def entryPrefix (o : Option Occ) (k : Option MemberKey) : Option String := do
-  let o := (o.map (occ · ++ " ")).getD ""
+partial def entryPrefix (o : Option Occ) (k : Option MemberKey) : Flat String := do
+  let o ← emit ((o.map (occ · ++ " ")).getD "")
   match k with
   | some k => return o ++ (← keyStr k)
-  | none => o
+  | none => return o
 
-partial def flatEntry : Entry → Option String
+partial def flatEntry : Entry → Flat String
   | .member o k t => return (← entryPrefix o k) ++ (← flatT0 t)
-  | .group o g _ => return (o.map (occ · ++ " ")).getD "" ++ "(" ++ (← flatG g) ++ ")"
+  | .group o g _ =>
+    return (← emit ((o.map (occ · ++ " ")).getD "" ++ "(")) ++ (← flatG g) ++ (← emit ")")
 end
+
+/-- `f x` on one line, however long. -/
+def flat {α : Type} (f : α → Flat String) (x : α) : Option String := (f x).run' (2 ^ 62)
 
 /-! ## Over several lines where needed
 
 `ind` is the indentation of the current line, `col` the column the node
 starts at. -/
 
-def fits (col : Nat) (s : String) : Bool := col + s.length ≤ width
+/-- `f x` on one line, if it fits within `width` when it starts at `col`. -/
+def fits {α : Type} (col : Nat) (f : α → Flat String) (x : α) : Option String :=
+  if col ≤ width then (f x).run' (width - col) else none
 
 mutual
 partial def t0 (ind col : Nat) (t : Type0) : String :=
-  match flatT0 t with
-  | some s => if fits col s then s else broken
+  match fits col flatT0 t with
+  | some s => s
   | none => broken
 where
   broken := match t with
@@ -115,13 +144,13 @@ partial def t1 (ind col : Nat) : Type1 → String
     l ++ s!" .{op.str} " ++ t2 ind (col + l.length + op.str.length + 3) arg
 
 partial def args (ind col : Nat) (as : List Type1) : String :=
-  match flatArgs as with
+  match flat flatArgs as with
   | some s => s
   | none => "<" ++ ", ".intercalate (as.map (t1 ind col)) ++ ">"
 
 partial def t2 (ind col : Nat) (t : Type2) : String :=
-  match flatT2 t with
-  | some s => if fits col s then s else broken
+  match fits col flatT2 t with
+  | some s => s
   | none => broken
 where
   broken := match t with
@@ -135,7 +164,7 @@ where
     | .ref n as => n.str ++ args ind col as
     | .unwrap n as => "~" ++ n.str ++ args ind col as
     | .enumRef n as => "&" ++ n.str ++ args ind col as
-    | t => (flatT2 t).getD ""
+    | t => (flat flatT2 t).getD ""
 
 /-- A group between brackets, one entry per line. -/
 partial def bracket (o c : String) (ind : Nat) (g : Group0) : String :=
@@ -154,13 +183,13 @@ partial def bracket (o c : String) (ind : Nat) (g : Group0) : String :=
   else o ++ "\n" ++ "\n".intercalate lines ++ "\n" ++ spaces ind ++ c
 
 partial def entry (ind col : Nat) (e : Entry) : String :=
-  match flatEntry e with
-  | some s => if fits col s then s else broken
+  match fits col flatEntry e with
+  | some s => s
   | none => broken
 where
   broken := match e with
     | .member o k t =>
-      let pre := (entryPrefix o k).getD ""
+      let pre := (flat (entryPrefix o) k).getD ""
       pre ++ t0 ind (col + pre.length) t
     | .group o g _ => (o.map (occ · ++ " ")).getD "" ++ bracket "(" ")" ind g
 end
