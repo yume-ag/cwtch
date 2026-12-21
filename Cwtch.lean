@@ -1,4 +1,6 @@
 import Cwtch.CBOR
+import Cwtch.CBOR.DecodeList
+import Cwtch.CBOR.DecodeBytes
 import Cwtch.CBOR.Decode
 import Cwtch.CBOR.Diag
 import Cwtch.CBOR.Encode

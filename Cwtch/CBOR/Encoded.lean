@@ -205,6 +205,60 @@ def forgetPairs : List (Encoded × Encoded) → List (CBOR × CBOR)
   | (k, v) :: kvs => (forget k, forget v) :: forgetPairs kvs
 end
 
+/-! `forget` with the entries of arrays and maps gathered in an accumulator,
+so that it takes no stack on long ones. Compiled code uses it, through
+`@[csimp]` (ADR 0003). -/
+
+mutual
+/-- As `forget`. -/
+def forgetFast : Encoded → CBOR
+  | uint _ n => .uint n
+  | nint _ n => .nint n
+  | bytes s => .bytes (s.content List.flatten)
+  | text s => .text (s.content String.join)
+  | array _ xs => .array (forgetListGo xs #[])
+  | map _ kvs => .map (forgetPairsGo kvs #[])
+  | tag _ t v => .tag t (forgetFast v)
+  | float w bits => .float w bits
+  | bool b => .bool b
+  | null => .null
+  | undefined => .undefined
+  | simple n => .simple n
+
+/-- The data items of `xs`, after `acc`. -/
+def forgetListGo : List Encoded → Array CBOR → List CBOR
+  | [], acc => acc.toList
+  | x :: xs, acc => forgetListGo xs (acc.push (forgetFast x))
+
+/-- The data items of `kvs`, after `acc`. -/
+def forgetPairsGo : List (Encoded × Encoded) → Array (CBOR × CBOR) → List (CBOR × CBOR)
+  | [], acc => acc.toList
+  | (k, v) :: kvs, acc => forgetPairsGo kvs (acc.push (forgetFast k, forgetFast v))
+end
+
+mutual
+theorem forgetFast_eq : ∀ e : Encoded, forgetFast e = forget e
+  | uint _ _ | nint _ _ | bytes _ | text _ | float _ _ | bool _ | null | undefined | simple _ => rfl
+  | array _ xs => by simp [forgetFast, forget, forgetListGo_eq xs #[]]
+  | map _ kvs => by simp [forgetFast, forget, forgetPairsGo_eq kvs #[]]
+  | tag _ _ v => by simp [forgetFast, forget, forgetFast_eq v]
+
+theorem forgetListGo_eq : ∀ (xs : List Encoded) (acc : Array CBOR),
+    forgetListGo xs acc = acc.toList ++ forgetList xs
+  | [], acc => by simp [forgetListGo, forgetList]
+  | x :: xs, acc => by simp [forgetListGo, forgetList, forgetListGo_eq xs, forgetFast_eq x]
+
+theorem forgetPairsGo_eq : ∀ (kvs : List (Encoded × Encoded)) (acc : Array (CBOR × CBOR)),
+    forgetPairsGo kvs acc = acc.toList ++ forgetPairs kvs
+  | [], acc => by simp [forgetPairsGo, forgetPairs]
+  | (k, v) :: kvs, acc => by
+    simp [forgetPairsGo, forgetPairs, forgetPairsGo_eq kvs, forgetFast_eq k, forgetFast_eq v]
+end
+
+@[csimp] theorem forget_eq_fast : @forget = @forgetFast := by
+  funext e
+  exact (forgetFast_eq e).symm
+
 mutual
 /-- The bytes. -/
 def serialize : Encoded → List UInt8

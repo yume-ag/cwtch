@@ -32,6 +32,42 @@ def arrReps (f : CBOR → Option Bool) : Option Nat → List CBOR → Option (Na
       return (k + 1, r)
     else return (0, x :: xs)
 
+/-- `arrReps` with the count so far, `k`, so that it takes no stack on long
+arrays; compiled code uses it, through `@[csimp]` (ADR 0003). -/
+def arrRepsGo (f : CBOR → Option Bool) : Nat → Option Nat → List CBOR → Option (Nat × List CBOR)
+  | k, _, [] => some (k, [])
+  | k, allow, x :: xs =>
+    if allow = some 0 then some (k, x :: xs) else
+    match f x with
+    | none => none
+    | some true => arrRepsGo f (k + 1) (Occ.dec allow) xs
+    | some false => some (k, x :: xs)
+
+theorem arrRepsGo_eq (f : CBOR → Option Bool) : ∀ (k : Nat) (allow : Option Nat) (xs : List CBOR),
+    arrRepsGo f k allow xs = (arrReps f allow xs).map fun (n, r) => (k + n, r)
+  | k, _, [] => by simp [arrRepsGo, arrReps]
+  | k, allow, x :: xs => by
+    rw [arrRepsGo, arrReps]
+    split
+    · simp
+    rcases f x with _ | _ | _
+    · simp
+    · simp
+    · simp only [arrRepsGo_eq f (k + 1) (Occ.dec allow) xs]
+      rcases arrReps f (Occ.dec allow) xs with _ | ⟨n, r⟩
+      · rfl
+      · simp [Nat.add_assoc, Nat.add_comm 1 n]
+
+/-- `arrReps`, counting from 0 with `arrRepsGo`. -/
+def arrRepsFast (f : CBOR → Option Bool) (allow : Option Nat) (xs : List CBOR) :
+    Option (Nat × List CBOR) :=
+  arrRepsGo f 0 allow xs
+
+@[csimp] theorem arrReps_eq_fast : @arrReps = @arrRepsFast := by
+  funext f allow xs
+  rw [arrRepsFast, arrRepsGo_eq]
+  rcases arrReps f allow xs with _ | ⟨_, _⟩ <;> simp
+
 /-- Pick a member out of a map for an entry whose key satisfies `fk` and
 value `fv`: the first member whose key and value match. With `cut`, the
 first member whose key matches is the one, and if its value doesn't, that is
