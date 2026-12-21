@@ -1,7 +1,6 @@
 import Std.Data.HashMap
 import Cwtch.Ast
 import Cwtch.Surface
-import Cwtch.Format
 
 /-!
 # From CDDL as written to the core
@@ -92,12 +91,6 @@ structure Resolved where
 
 /-! ## Gathering definitions -/
 
-/-- A definition as text, to tell whether two are the same expression: `none`
-if it holds comments (which are then taken to differ). -/
-def bodyText (params : List String) : Surface.Body → Option String
-  | .type t => (s!"{params}=" ++ ·) <$> Format.flatT0 t
-  | .group e => (s!"{params}=(" ++ ·) <$> Format.flatEntry e
-
 def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info × Array Diag :=
   Id.run do
   let mut order : Array String := #[]
@@ -121,9 +114,8 @@ def gather (rules : List Surface.Rule) : Array String × Std.HashMap String Info
       if r.assign == .eq && i.hasBase then
         -- RFC 8610 Appendix C: "it is an error if the name was already defined
         -- with a different expression". The same expression again is fine.
-        let same := match i.bodies.head?, bodyText params r.body with
-          | some b, some t => bodyText i.params b == some t
-          | _, _ => false
+        -- The same parameters and body, whatever the layout and comments.
+        let same := i.params == params && i.bodies.head?.map (·.erase) == some r.body.erase
         unless same do
           diags := diags.push { pos := r.name.pos, msg := s!"{n} is defined twice (first at {i.pos.atLine})" }
         continue

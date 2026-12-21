@@ -54,9 +54,19 @@ taking the `=` as the first alternative). -/
 #guard problems "a = uint  a = uint" == []
 #guard problems "a = [* uint]  a = [ * uint ]" == []
 #guard problems "g<t> = [t]  g<t> = [t]" == []
+-- Comments, where they are and what they say, don't make another expression.
+#guard problems "a = [ x: uint ; c\n ]\na = [ x: uint ; c\n ]" == []
+#guard problems "a = [ x: uint ; c\n ]\na = [ x: uint ]" == []
+#guard problems "a = { ; c\n x: uint, y: tstr }\na = { x: uint, ; d\n y: tstr }" == []
+-- Nor does where a literal is.
+#guard problems "a = 1 / [2]  a = 1 /\n [2]" == []
 -- The same text with other parameter names is another definition.
 #guard problems "g<t> = [t]  g<u> = [u]" == ["1:13: error: g is defined twice (first at line 1)"]
 #guard problems "a = uint  a = tstr" == ["1:11: error: a is defined twice (first at line 1)"]
+#guard problems "a = [ x: uint ; c\n ]\na = [ y: uint ; c\n ]" ==
+  ["3:1: error: a is defined twice (first at line 1)"]
+-- A literal is compared as it is spelled.
+#guard problems "a = 1  a = 0x1" == ["1:8: error: a is defined twice (first at line 1)"]
 
 /-! ## Undefined sockets are empty choices (§3.9)
 

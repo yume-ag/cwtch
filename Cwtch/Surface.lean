@@ -38,7 +38,7 @@ def Pos.atLine (p : Pos) : String :=
 structure Name where
   str : String
   pos : Pos := {}
-  deriving Repr, Inhabited
+  deriving Repr, Inhabited, BEq
 
 /-- How a byte string literal is written. -/
 inductive BytesEnc where
@@ -61,7 +61,7 @@ inductive Value where
   | text (s : String) (src : String)
   /-- `b` is the decoded bytes, `src` what is between the quotes. -/
   | bytes (enc : BytesEnc) (b : List UInt8) (src : String)
-  deriving Repr, Inhabited
+  deriving Repr, Inhabited, BEq
 
 /-- An occurrence indicator as written. -/
 inductive Occ where
@@ -71,7 +71,7 @@ inductive Occ where
   | plus
   /-- `n*m`, either bound optional (`*` is `star none none`). -/
   | star (lo hi : Option Nat)
-  deriving Repr, Inhabited
+  deriving Repr, Inhabited, BEq
 
 mutual
 /-- `type`: a choice of one or more `type1`s, `a / b`. -/
@@ -131,7 +131,7 @@ inductive MemberKey where
   | value (v : Value) (pos : Pos)
 end
 
-deriving instance Repr for Type0, Type1, Type2, Group0, Item, Entry, MemberKey
+deriving instance Repr, BEq for Type0, Type1, Type2, Group0, Item, Entry, MemberKey
 
 instance : Inhabited Type0 := ⟨.choice []⟩
 instance : Inhabited Group0 := ⟨.choice []⟩
@@ -154,7 +154,7 @@ inductive Body where
   | type (t : Type0)
   /-- A group entry, as in `name = (a, b)` or `name = * a`. -/
   | group (e : Entry)
-  deriving Repr, Inhabited
+  deriving Repr, Inhabited, BEq
 
 structure Rule where
   name : Name
@@ -220,5 +220,52 @@ def Rule.refs (r : Rule) : List Name :=
   match r.body with
   | .type t => t.refs
   | .group e => e.refs
+
+/-! ## Comparing what is written
+
+Without positions and comments, two trees are equal (`==`) when they are
+written alike, up to layout. Literals still compare by their spelling. -/
+
+def Name.erase (n : Name) : Name := { str := n.str }
+
+mutual
+partial def Type0.erase : Type0 → Type0
+  | .choice alts => .choice (alts.map Type1.erase)
+
+partial def Type1.erase : Type1 → Type1
+  | .plain t => .plain t.erase
+  | .range lo incl hi => .range lo.erase incl hi.erase
+  | .ctrl t op arg => .ctrl t.erase op.erase arg.erase
+
+partial def Type2.erase : Type2 → Type2
+  | .value v _ => .value v {}
+  | .ref n args => .ref n.erase (args.map Type1.erase)
+  | .paren t => .paren t.erase
+  | .map g => .map g.erase
+  | .array g => .array g.erase
+  | .unwrap n args => .unwrap n.erase (args.map Type1.erase)
+  | .enum g _ => .enum g.erase {}
+  | .enumRef n args => .enumRef n.erase (args.map Type1.erase)
+  | .tag n t _ => .tag n t.erase {}
+  | .tagOf n t _ => .tagOf n.erase t.erase {}
+  | .major mt ai _ => .major mt ai {}
+  | .any _ => .any {}
+
+partial def Group0.erase : Group0 → Group0
+  | .choice alts => .choice (alts.map (·.map fun i => .mk [] i.entry.erase []))
+
+partial def Entry.erase : Entry → Entry
+  | .member o k t => .member o (k.map MemberKey.erase) t.erase
+  | .group o g _ => .group o g.erase {}
+
+partial def MemberKey.erase : MemberKey → MemberKey
+  | .type t cut => .type t.erase cut
+  | .bare n => .bare n.erase
+  | .value v _ => .value v {}
+end
+
+def Body.erase : Body → Body
+  | .type t => .type t.erase
+  | .group e => .group e.erase
 
 end Cwtch.Surface
