@@ -32,8 +32,8 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | --- | --- |
 | `Cwytch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
 | `Cwytch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization) |
-| `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding |
-| `Cwytch/CBOR/RoundTrip.lean` | `decode_encodeBytes : decode (encodeBytes v) = .ok v`, for items with arguments below 2^64 |
+| `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
+| `Cwytch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
 | `Cwytch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |

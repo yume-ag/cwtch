@@ -71,6 +71,10 @@ def enc (v : CBOR) (h : String) : Bool := hexOf (encode v) == h
 end CBORTest
 
 /-! The round trip is a theorem, not just these examples. -/
+example (e : Encoded) (hw : e.wellFormed = true) (hd : depth e.forget ≤ maxDepth) :
+    decodeEncodedList e.serialize = .ok e := decodeEncodedList_serialize e hw hd
+example (bs : List UInt8) (e : Encoded) (h : decodeEncodedList bs = .ok e) :
+    e.wellFormed = true ∧ e.serialize = bs := serialize_decodeEncodedList h
 example (v : CBOR) (he : encodable v = true) (hd : depth v ≤ maxDepth) :
     decode (encodeBytes v) = .ok v := decode_encodeBytes v he hd
 
@@ -79,6 +83,12 @@ info: 'Cwytch.CBOR.decode_encodeBytes' depends on axioms: [propext, Classical.ch
 -/
 #guard_msgs in
 #print axioms decode_encodeBytes
+
+/--
+info: 'Cwytch.CBOR.serialize_decodeEncodedList' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms serialize_decodeEncodedList
 
 namespace CBORTest
 
@@ -148,6 +158,40 @@ open Encoded in
 #guard !(Encoded.uint .w1 256).wellFormed
 #guard !(Encoded.bytes (.indefinite [⟨.imm, List.replicate 24 0⟩])).wellFormed
 #guard !(Encoded.array (.definite .imm) [.simple 24]).wellFormed
+
+/-! Decoding keeps how an item was written, and writes it back as it came. -/
+
+def bytesOf (h : String) : ByteArray := ⟨((Parse.decodeHex h).getD []).toArray⟩
+
+/-- `h` decodes, and serializes back to `h`. -/
+def same (h : String) : Bool :=
+  match decodeEncoded (bytesOf h) with
+  | .ok e => hexOf e.serialize == h
+  | .error _ => false
+
+#guard same "1800"
+#guard same "1b0000000000000001"
+#guard same "9f018202039f0405ffff"
+#guard same "5f42010243030405ff"
+#guard same "7f657374726561646d696e67ff"
+#guard same "bf61610161629f0203ffff"
+#guard same "d9000100"
+#guard same "980101"
+#guard match decodeEncoded (bytesOf "1800") with
+  | .ok (.uint .w1 0) => true
+  | _ => false
+#guard match decodeEncoded (bytesOf "9fff") with
+  | .ok (.array .indefinite []) => true
+  | _ => false
+
+/-! A text string can't be split inside a code point (RFC 8949 §3.2.3): "ü" is
+`c3 bc`, and here its two bytes are in different chunks. -/
+#guard (decode (bytesOf "7f61c361bcff")).toOption.isNone
+#guard match decode (bytesOf "7f61c361bcff") with
+  | .error e => toString e == "byte 1: a text string must be valid UTF-8"
+  | .ok _ => false
+#guard (decode (bytesOf "7f6261c362bcffff")).toOption.isNone
+#guard (decode (bytesOf "7f62c3bcff")).toOption.map toDiag == some "\"ü\""
 
 /-! Preferred serialization is what `encode` writes. -/
 example (v : CBOR) : (preferred v).serialize = encode v := serialize_preferred v

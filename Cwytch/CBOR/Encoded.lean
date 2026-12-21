@@ -126,6 +126,12 @@ where
     let b := content c.val
     argHead mt c.w b.length ++ b
 
+/-- The content of the string: a definite-length string's own (not copied),
+or the chunks joined. -/
+def content {α : Type} (join : List α → α) : Str α → α
+  | definite c => c.val
+  | indefinite cs => join (cs.map (·.val))
+
 /-- Whether every chunk's length fits its width. -/
 def fits {α : Type} (content : α → List UInt8) (s : Str α) : Bool :=
   s.chunks.all fun c => c.w.fits (content c.val).length
@@ -162,8 +168,8 @@ mutual
 def forget : Encoded → CBOR
   | uint _ n => .uint n
   | nint _ n => .nint n
-  | bytes s => .bytes (s.chunks.map (·.val)).flatten
-  | text s => .text (String.join (s.chunks.map (·.val)))
+  | bytes s => .bytes (s.content List.flatten)
+  | text s => .text (s.content String.join)
   | array _ xs => .array (forgetList xs)
   | map _ kvs => .map (forgetPairs kvs)
   | tag _ t v => .tag t (forget v)
@@ -296,8 +302,8 @@ mutual
 /-- Preferred serialization encodes the item itself. -/
 theorem forget_preferred : ∀ v : CBOR, (preferred v).forget = v
   | .uint _ | .nint _ | .float _ _ | .bool _ | .null | .undefined | .simple _ => rfl
-  | .bytes b => by simp [preferred, Str.preferred, Encoded.forget, Str.chunks]
-  | .text s => by simp [preferred, Str.preferred, Encoded.forget, Str.chunks]
+  | .bytes b => by simp [preferred, Str.preferred, Encoded.forget, Str.content]
+  | .text s => by simp [preferred, Str.preferred, Encoded.forget, Str.content]
   | .array xs => by simp [preferred, Encoded.forget, forgetList_preferredList xs]
   | .map kvs => by simp [preferred, Encoded.forget, forgetPairs_preferredPairs kvs]
   | .tag t v => by simp [preferred, Encoded.forget, forget_preferred v]

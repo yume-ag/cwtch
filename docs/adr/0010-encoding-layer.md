@@ -4,7 +4,8 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted. In progress: `Encoded` (Cwytch/CBOR/Encoded.lean).
+Accepted. In progress: `Encoded` (Cwytch/CBOR/Encoded.lean) and the decoder
+(Cwytch/CBOR/Decode.lean, RoundTrip.lean) are done.
 
 ## Context
 
@@ -62,9 +63,8 @@ unproved.
   * whatever decodes re-serializes to the bytes it came from.
 
   Together they say that the well-formed encodings of a value are exactly
-  the `Encoded` trees that forget to it. The decoding used by validation
-  (`decode`) is `forget` of this, proved equal, and can stay a separate fast
-  path that doesn't build the tree.
+  the `Encoded` trees that forget to it. There is one decoder: the decoding
+  used by validation (`decode`) is `forget` of it.
 * **The encoder is `serialize` of a chosen encoding.** `preferred : CBOR →
   Encoded` chooses preferred serialization, and the current encoder is
   `serialize ∘ preferred`. Its round-trip theorem becomes a corollary of the
@@ -140,8 +140,12 @@ unproved.
 * Encoding variants decode to the same value by construction (`forget`), so
   they stay valid with no proof per kind of variant.
 * Strict decoding and encoding to a profile share one definition of each rule.
-* Decoding builds a tree that records encoding choices, which costs memory.
-  Batch validation without `--encoding` keeps the decoder that builds only the
-  value, with a theorem that both give the same value.
+* Decoding builds a tree that records encoding choices and then the value,
+  which costs time and memory. On a 22 MB array of a million small maps,
+  validation took about 0.3 s longer (1.3 s against 1.0 s with `any`, 1.9 s
+  against 1.6 s with a schema for the maps) and used 6% more memory. On inputs
+  of a few kilobytes it doesn't show. A separate decoder that builds only the
+  value would need its own proof that it agrees with this one; it can be
+  added if the cost matters.
 * Results of validation gain a third kind of failure (encoding not allowed),
   which the JSON Lines output has to show.
