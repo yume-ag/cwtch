@@ -16,6 +16,20 @@ namespace Cwtch
 /-- `g` gives every outcome `f` gives. -/
 def Extends (f g : CBOR → Option Bool) : Prop := ∀ x b, f x = some b → g x = some b
 
+/-- Binding keeps an outcome when both its parts do. -/
+theorem bind_mono {x y : Option α} {f g : α → Option β} {b : β}
+    (hxy : ∀ a, x = some a → y = some a) (hfg : ∀ a, f a = some b → g a = some b)
+    (h : x >>= f = some b) : y >>= g = some b := by
+  cases x with
+  | none => simp at h
+  | some a => simp at h; simp [hxy a rfl, hfg a h]
+
+theorem map_mono {x y : Option α} {f : α → β} {b : β}
+    (hxy : ∀ a, x = some a → y = some a) (h : f <$> x = some b) : f <$> y = some b := by
+  cases x with
+  | none => simp at h
+  | some a => simp at h; simp [hxy a rfl, h]
+
 theorem arrReps_mono {f g : CBOR → Option Bool} (hfg : Extends f g) :
     ∀ {xs allow r}, arrReps f allow xs = some r → arrReps g allow xs = some r := by
   intro xs
@@ -25,18 +39,11 @@ theorem arrReps_mono {f g : CBOR → Option Bool} (hfg : Extends f g) :
     intro allow r h
     by_cases hne : allow = some 0
     · subst hne; simpa [arrReps] using h
-    · simp only [arrReps, hne, ite_false, Option.bind_eq_bind] at h ⊢
-      cases hx : f x with
-      | none => simp [hx] at h
-      | some b =>
-        rw [hfg _ _ hx]
-        cases b with
-        | false => simpa [hx] using h
-        | true =>
-          simp only [hx, Option.bind_some, ite_true] at h ⊢
-          cases hr : arrReps f (Occ.dec allow) xs with
-          | none => simp [hr] at h
-          | some p => simp [hr] at h; simp [ih hr, h]
+    · simp only [arrReps, hne, ite_false] at h ⊢
+      refine bind_mono (hfg x) (fun b h => ?_) h
+      cases b
+      · exact h
+      · exact bind_mono (fun _ => ih) (fun _ h => h) h
 
 theorem mapPick_mono {fk fv gk gv : CBOR → Option Bool} {cut : Bool}
     (hk : Extends fk gk) (hv : Extends fv gv) :
@@ -47,33 +54,14 @@ theorem mapPick_mono {fk fv gk gv : CBOR → Option Bool} {cut : Bool}
   | cons p kvs ih =>
     obtain ⟨a, b⟩ := p
     intro r h
-    simp only [mapPick, Option.bind_eq_bind] at h ⊢
-    cases hka : fk a with
-    | none => simp [hka] at h
-    | some kb =>
-      rw [hk _ _ hka]
-      cases kb with
-      | false =>
-        simp only [hka, Option.bind_some, Bool.false_eq_true, ite_false] at h ⊢
-        cases hr : mapPick fk fv cut kvs with
-        | none => simp [hr] at h
-        | some r' => simp [hr] at h; simp [ih hr, h]
-      | true =>
-        simp only [hka, Option.bind_some, ite_true] at h ⊢
-        cases hvb : fv b with
-        | none => simp [hvb] at h
-        | some vb =>
-          rw [hv _ _ hvb]
-          cases vb with
-          | true => simpa [hvb] using h
-          | false =>
-            cases cut with
-            | true => simpa [hvb] using h
-            | false =>
-              simp only [hvb, Option.bind_some, Bool.false_eq_true, ite_false] at h ⊢
-              cases hr : mapPick fk fv false kvs with
-              | none => simp [hr] at h
-              | some r' => simp [hr] at h; simp [ih hr, h]
+    simp only [mapPick] at h ⊢
+    refine bind_mono (hk a) (fun kb h => ?_) h
+    cases kb
+    · exact bind_mono (fun _ => ih) (fun _ h => h) h
+    · refine bind_mono (hv b) (fun vb h => ?_) h
+      cases vb <;> cases cut
+      · exact bind_mono (fun _ => ih) (fun _ h => h) h
+      all_goals exact h
 
 theorem mapReps_mono {fk fv gk gv : CBOR → Option Bool} {cut : Bool}
     (hk : Extends fk gk) (hv : Extends fv gv) :
@@ -86,18 +74,11 @@ theorem mapReps_mono {fk fv gk gv : CBOR → Option Bool} {cut : Bool}
     intro allow kvs r h
     by_cases hne : allow = some 0
     · subst hne; simpa [mapReps] using h
-    · simp only [mapReps, hne, ite_false, Option.bind_eq_bind] at h ⊢
-      cases hp : mapPick fk fv cut kvs with
-      | none => simp [hp] at h
-      | some p =>
-        rw [mapPick_mono hk hv hp]
-        cases p with
-        | none | cut => simpa [hp] using h
-        | found kvs' =>
-          simp only [hp, Option.bind_some] at h ⊢
-          cases hr : mapReps fk fv cut budget (Occ.dec allow) kvs' with
-          | none => simp [hr] at h
-          | some r' => simp [hr] at h; simp [ih hr, h]
+    · simp only [mapReps, hne, ite_false] at h ⊢
+      refine bind_mono (fun _ => mapPick_mono hk hv) (fun p h => ?_) h
+      cases p with
+      | found => exact bind_mono (fun _ => ih) (fun _ h => h) h
+      | none | cut => exact h
 
 theorem allBits_mono {f g : CBOR → Option Bool} (hfg : Extends f g) :
     ∀ {ns r}, allBits f ns = some r → allBits g ns = some r := by
@@ -106,14 +87,11 @@ theorem allBits_mono {f g : CBOR → Option Bool} (hfg : Extends f g) :
   | nil => intro r h; simpa [allBits] using h
   | cons n ns ih =>
     intro r h
-    simp only [allBits, Option.bind_eq_bind] at h ⊢
-    cases hn : f (.uint n) with
-    | none => simp [hn] at h
-    | some b =>
-      rw [hfg _ _ hn]
-      cases b with
-      | true => simp only [hn, Option.bind_some, ite_true] at h ⊢; exact ih h
-      | false => simpa [hn] using h
+    simp only [allBits] at h ⊢
+    refine bind_mono (hfg _) (fun b h => ?_) h
+    cases b
+    · exact h
+    · exact ih h
 
 theorem arrGReps_mono {f g : List CBOR → Option (Option (List CBOR))}
     (hfg : ∀ xs r, f xs = some r → g xs = some r) :
@@ -125,18 +103,14 @@ theorem arrGReps_mono {f g : List CBOR → Option (Option (List CBOR))}
     intro lo allow xs r h
     by_cases hne : allow = some 0
     · subst hne; simpa [arrGReps] using h
-    · simp only [arrGReps, hne, ite_false, Option.bind_eq_bind] at h ⊢
-      cases hx : f xs with
-      | none => simp [hx] at h
-      | some o =>
-        rw [hfg _ _ hx]
-        cases o with
-        | none => simpa [hx] using h
-        | some ys =>
-          simp only [hx, Option.bind_some] at h ⊢
-          by_cases hl : ys.length < xs.length
-          · simp only [hl, ite_true] at h ⊢; exact ih h
-          · simpa [hl] using h
+    · simp only [arrGReps, hne, ite_false] at h ⊢
+      refine bind_mono (hfg xs) (fun o h => ?_) h
+      cases o with
+      | none => exact h
+      | some ys =>
+        by_cases hl : ys.length < xs.length
+        · simp only [hl, ite_true] at h ⊢; exact ih h
+        · simpa [hl] using h
 
 theorem mapGReps_mono {f g : List (CBOR × CBOR) → Option MapOut}
     (hfg : ∀ kvs r, f kvs = some r → g kvs = some r) :
@@ -149,18 +123,14 @@ theorem mapGReps_mono {f g : List (CBOR × CBOR) → Option MapOut}
     intro lo allow kvs r h
     by_cases hne : allow = some 0
     · subst hne; simpa [mapGReps] using h
-    · simp only [mapGReps, hne, ite_false, Option.bind_eq_bind] at h ⊢
-      cases hx : f kvs with
-      | none => simp [hx] at h
-      | some o =>
-        rw [hfg _ _ hx]
-        cases o with
-        | fail | cut => simpa [hx] using h
-        | ok kvs' =>
-          simp only [hx, Option.bind_some] at h ⊢
-          by_cases hl : kvs'.length < kvs.length
-          · simp only [hl, ite_true] at h ⊢; exact ih h
-          · simpa [hl] using h
+    · simp only [mapGReps, hne, ite_false] at h ⊢
+      refine bind_mono (hfg kvs) (fun o h => ?_) h
+      cases o with
+      | fail | cut => exact h
+      | ok kvs' =>
+        by_cases hl : kvs'.length < kvs.length
+        · simp only [hl, ite_true] at h ⊢; exact ih h
+        · simpa [hl] using h
 
 theorem mono (S : Schema) : ∀ fuel,
     (∀ m, fuel ≤ m → ∀ t v b, checkTy S fuel t v = some b → checkTy S m t v = some b) ∧
@@ -197,31 +167,18 @@ theorem mono (S : Schema) : ∀ fuel,
         | none => simpa [hty] using h
         | some t => simp only [hty] at h ⊢; exact ihT m hle _ _ _ h
       | alt a c =>
-        simp only [checkTy, Option.bind_eq_bind] at h ⊢
-        cases ha : checkTy S fuel a v with
-        | none => simp [ha] at h
-        | some ra =>
-          rw [ihT m hle _ _ _ ha]
-          cases ra with
-          | true => simpa [ha] using h
-          | false =>
-            simp only [ha, Option.bind_some, Bool.false_eq_true, ite_false] at h ⊢
-            exact ihT m hle _ _ _ h
+        simp only [checkTy] at h ⊢
+        refine bind_mono (ihT m hle _ _) (fun ra h => ?_) h
+        cases ra
+        · exact ihT m hle _ _ _ h
+        · exact h
       | array g =>
         cases v with
-        | array xs =>
-          simp only [checkTy] at h ⊢
-          cases hg : arrG S fuel g xs with
-          | none => simp [hg] at h
-          | some o => simp [hg] at h; simp [ihA m hle _ _ _ hg, h]
+        | array xs => simp only [checkTy] at h ⊢; exact map_mono (ihA m hle _ _) h
         | _ => simpa [checkTy] using h
       | map g =>
         cases v with
-        | map kvs =>
-          simp only [checkTy] at h ⊢
-          cases hg : mapG S fuel g kvs with
-          | none => simp [hg] at h
-          | some o => simp [hg] at h; simp [ihM m hle _ _ _ hg, h]
+        | map kvs => simp only [checkTy] at h ⊢; exact map_mono (ihM m hle _ _) h
         | _ => simpa [checkTy] using h
       | tagIn num t =>
         cases v with
@@ -232,14 +189,11 @@ theorem mono (S : Schema) : ∀ fuel,
           · rename_i heq; simpa [heq] using h
         | _ => simpa [checkTy] using h
       | and a c =>
-        simp only [checkTy, Option.bind_eq_bind] at h ⊢
-        cases ha : checkTy S fuel a v with
-        | none => simp [ha] at h
-        | some ra =>
-          rw [ihT m hle _ _ _ ha]
-          cases ra with
-          | false => simpa [ha] using h
-          | true => simp only [ha, Option.bind_some, ite_true] at h ⊢; exact ihT m hle _ _ _ h
+        simp only [checkTy] at h ⊢
+        refine bind_mono (ihT m hle _ _) (fun ra h => ?_) h
+        cases ra
+        · exact h
+        · exact ihT m hle _ _ _ h
       | bitsOf ctl =>
         simp only [checkTy] at h ⊢
         cases hs : setBits v with
@@ -250,28 +204,20 @@ theorem mono (S : Schema) : ∀ fuel,
       cases g with
       | empty => simpa [arrG] using h
       | entry o t | kv o _ t _ =>
-        simp only [arrG, Option.bind_eq_bind] at h ⊢
-        cases hr : arrReps (checkTy S fuel t) o.hi xs with
-        | none => simp [hr] at h
-        | some p => simp [hr] at h; simp [arrReps_mono (hext t) hr, h]
+        simp only [arrG] at h ⊢
+        exact bind_mono (fun _ => arrReps_mono (hext t)) (fun _ h => h) h
       | seq a b =>
-        simp only [arrG, Option.bind_eq_bind] at h ⊢
-        cases ha : arrG S fuel a xs with
-        | none => simp [ha] at h
-        | some oa =>
-          rw [ihA m hle _ _ _ ha]
-          cases oa with
-          | none => simpa [ha] using h
-          | some ys => simp only [ha, Option.bind_some] at h ⊢; exact ihA m hle _ _ _ h
+        simp only [arrG] at h ⊢
+        refine bind_mono (ihA m hle _ _) (fun oa h => ?_) h
+        cases oa
+        · exact h
+        · exact ihA m hle _ _ _ h
       | alt a b =>
-        simp only [arrG, Option.bind_eq_bind] at h ⊢
-        cases ha : arrG S fuel a xs with
-        | none => simp [ha] at h
-        | some oa =>
-          rw [ihA m hle _ _ _ ha]
-          cases oa with
-          | none => simp only [ha, Option.bind_some] at h ⊢; exact ihA m hle _ _ _ h
-          | some ys => simpa [ha] using h
+        simp only [arrG] at h ⊢
+        refine bind_mono (ihA m hle _ _) (fun oa h => ?_) h
+        cases oa
+        · exact ihA m hle _ _ _ h
+        · exact h
       | ref n args =>
         simp only [arrG] at h ⊢
         cases hgr : S.group? n args with
@@ -286,27 +232,19 @@ theorem mono (S : Schema) : ∀ fuel,
       | entry o t => simpa [mapG] using h
       | kv o k v cut =>
         simp only [mapG] at h ⊢
-        cases hr : mapReps (checkTy S fuel k) (checkTy S fuel v) cut (kvs.length + 1) o.hi kvs with
-        | none => simp [hr] at h
-        | some p => simp [hr] at h; simp [mapReps_mono (hext _) (hext _) hr, h]
+        exact map_mono (fun _ => mapReps_mono (hext _) (hext _)) h
       | seq a b =>
-        simp only [mapG, Option.bind_eq_bind] at h ⊢
-        cases ha : mapG S fuel a kvs with
-        | none => simp [ha] at h
-        | some ra =>
-          rw [ihM m hle _ _ _ ha]
-          cases ra with
-          | ok kvs' => simp only [ha, Option.bind_some] at h ⊢; exact ihM m hle _ _ _ h
-          | fail | cut => simpa [ha] using h
+        simp only [mapG] at h ⊢
+        refine bind_mono (ihM m hle _ _) (fun ra h => ?_) h
+        cases ra with
+        | ok => exact ihM m hle _ _ _ h
+        | fail | cut => exact h
       | alt a b =>
-        simp only [mapG, Option.bind_eq_bind] at h ⊢
-        cases ha : mapG S fuel a kvs with
-        | none => simp [ha] at h
-        | some ra =>
-          rw [ihM m hle _ _ _ ha]
-          cases ra with
-          | fail => simp only [ha, Option.bind_some] at h ⊢; exact ihM m hle _ _ _ h
-          | ok _ | cut => simpa [ha] using h
+        simp only [mapG] at h ⊢
+        refine bind_mono (ihM m hle _ _) (fun ra h => ?_) h
+        cases ra with
+        | fail => exact ihM m hle _ _ _ h
+        | ok | cut => exact h
       | ref n args =>
         simp only [mapG] at h ⊢
         cases hgr : S.group? n args with
@@ -340,37 +278,21 @@ theorem mapPick_found_length {fk fv : CBOR → Option Bool} {cut : Bool} :
   | cons p kvs ih =>
     obtain ⟨a, b⟩ := p
     intro kvs' h
-    simp only [mapPick, Option.bind_eq_bind] at h
-    have rest : ∀ r, mapPick fk fv cut kvs = some r → r.cons (a, b) = .found kvs' →
+    -- Passing over the first member keeps it in what is left.
+    have rest (h : (mapPick fk fv cut kvs >>= fun r => pure (r.cons (a, b))) = some (.found kvs')) :
         kvs'.length + 1 = ((a, b) :: kvs).length := by
-      intro r hr hc
-      cases r with
-      | found rest => simp [PickOut.cons] at hc; subst hc; simp [ih hr]
-      | none | cut => simp [PickOut.cons] at hc
-    cases hka : fk a with
-    | none => simp [hka] at h
-    | some kb =>
-      cases kb with
-      | false =>
-        simp only [hka, Option.bind_some, Bool.false_eq_true, ite_false] at h
-        cases hr : mapPick fk fv cut kvs with
-        | none => simp [hr] at h
-        | some r => simp [hr] at h; exact rest r hr h
-      | true =>
-        simp only [hka, Option.bind_some, ite_true] at h
-        cases hvb : fv b with
-        | none => simp [hvb] at h
-        | some vb =>
-          cases vb with
-          | true => simp [hvb] at h; subst h; simp
-          | false =>
-            cases cut with
-            | true => simp [hvb] at h
-            | false =>
-              simp only [hvb, Option.bind_some, Bool.false_eq_true, ite_false] at h
-              cases hr : mapPick fk fv false kvs with
-              | none => simp [hr] at h
-              | some r => simp [hr] at h; exact rest r hr h
+      obtain ⟨r, hr, hc⟩ := Option.bind_eq_some_iff.1 h
+      cases r <;> simp [PickOut.cons] at hc; subst hc; simp [ih hr]
+    simp only [mapPick] at h
+    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.1 h
+    split at h
+    · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.1 h
+      split at h
+      · simp at h; subst h; simp
+      · split at h
+        · simp at h
+        · exact rest h
+    · exact rest h
 
 /-! ## Every derivation is computed -/
 
@@ -479,30 +401,24 @@ theorem arrMatch_complete {S : Schema} : ∀ {g xs r}, ArrMatch S g xs r → ∃
   | _, _, _, .refNone hg => ⟨1, by simp [arrG, hg]⟩
   | _, xs, _, .rep d => by
     obtain ⟨n, hn⟩ := arrGReps_complete d
-    exact ⟨n + 1, by simp [arrG, hn (xs.length + 1) (by omega)]⟩
+    exact ⟨n + 1, by simp [arrG, hn xs.length (Nat.le_refl _)]⟩
 
 theorem arrGReps_complete {S : Schema} : ∀ {g lo allow xs r}, ArrGReps S g lo allow xs r →
-    ∃ n, ∀ budget, xs.length < budget → arrGReps (arrG S n g) budget lo allow xs = some r
-  | _, _, _, _, _, .full => ⟨0, fun budget hb => by
-      obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-      simp [arrGReps]⟩
+    ∃ n, ∀ b, xs.length ≤ b → arrGReps (arrG S n g) (b + 1) lo allow xs = some r
+  | _, _, _, _, _, .full => ⟨0, fun _ _ => by simp [arrGReps]⟩
   | _, _, _, _, _, .stop hne d => by
     obtain ⟨n, hn⟩ := arrMatch_complete d
-    refine ⟨n, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-    simp [arrGReps, hne, hn]
+    exact ⟨n, fun _ _ => by simp [arrGReps, hne, hn]⟩
   | _, _, _, _, _, .empty hne d hl => by
     obtain ⟨n, hn⟩ := arrMatch_complete d
-    refine ⟨n, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-    simp [arrGReps, hne, hn, show ¬ _ < _ from Nat.not_lt.mpr hl]
+    exact ⟨n, fun _ _ => by simp [arrGReps, hne, hn, show ¬ _ < _ from Nat.not_lt.mpr hl]⟩
   | _, _, _, _, _, .step hne d hl dr => by
     obtain ⟨n1, h1⟩ := arrMatch_complete d
     obtain ⟨n2, h2⟩ := arrGReps_complete dr
-    refine ⟨n1 + n2, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    refine ⟨n1 + n2, fun b hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b', b = b' + 1 := ⟨b - 1, by omega⟩
     have hr := arrGReps_mono (fun _ _ hx => arrG_le hx (by omega : n2 ≤ n1 + n2)) (h2 b (by omega))
-    simp [arrGReps, hne, arrG_le h1 (by omega : n1 ≤ n1 + n2), hl, hr]
+    rw [arrGReps]; simp [hne, arrG_le h1 (by omega : n1 ≤ n1 + n2), hl, hr]
 
 theorem mapPick_complete {S : Schema} : ∀ {k v cut kvs r}, MapPick S k v cut kvs r →
     ∃ n, mapPick (checkTy S n k) (checkTy S n v) cut kvs = some r
@@ -533,38 +449,31 @@ theorem mapPick_complete {S : Schema} : ∀ {k v cut kvs r}, MapPick S k v cut k
         (extends_le _ (by omega : n3 ≤ n1 + n2 + n3)) h3]
 
 theorem mapReps_complete {S : Schema} : ∀ {k v cut allow kvs r}, MapReps S k v cut allow kvs r →
-    ∃ n, ∀ budget, kvs.length < budget →
-      mapReps (checkTy S n k) (checkTy S n v) cut budget allow kvs = some r
-  | _, _, _, _, _, _, .full => ⟨0, fun budget hb => by
-      obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-      simp [mapReps]⟩
+    ∃ n, ∀ b, kvs.length ≤ b → mapReps (checkTy S n k) (checkTy S n v) cut (b + 1) allow kvs = some r
+  | _, _, _, _, _, _, .full => ⟨0, fun _ _ => by simp [mapReps]⟩
   | _, _, _, _, _, _, .stop hne dp => by
     obtain ⟨n, hn⟩ := mapPick_complete dp
-    refine ⟨n, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-    simp [mapReps, hne, hn]
+    exact ⟨n, fun _ _ => by simp [mapReps, hne, hn]⟩
   | _, _, _, _, _, _, .cut hne dp => by
     obtain ⟨n, hn⟩ := mapPick_complete dp
-    refine ⟨n, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-    simp [mapReps, hne, hn]
+    exact ⟨n, fun _ _ => by simp [mapReps, hne, hn]⟩
   | _, _, _, _, _, _, .step hne dp dr => by
     obtain ⟨n1, h1⟩ := mapPick_complete dp
     obtain ⟨n2, h2⟩ := mapReps_complete dr
-    refine ⟨n1 + n2, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    refine ⟨n1 + n2, fun b hb => ?_⟩
     have hp := mapPick_mono (extends_le _ (by omega : n1 ≤ n1 + n2)) (extends_le _ (by omega : n1 ≤ n1 + n2)) h1
     have hlen := mapPick_found_length hp
+    obtain ⟨b, rfl⟩ : ∃ b', b = b' + 1 := ⟨b - 1, by omega⟩
     have hr := mapReps_mono (extends_le _ (by omega : n2 ≤ n1 + n2)) (extends_le _ (by omega : n2 ≤ n1 + n2))
       (h2 b (by omega))
-    simp [mapReps, hne, hp, hr]
+    rw [mapReps]; simp [hne, hp, hr]
 
 theorem mapMatch_complete {S : Schema} : ∀ {g kvs r}, MapMatch S g kvs r → ∃ n, mapG S n g kvs = some r
   | _, _, _, .empty => ⟨1, by simp [mapG]⟩
   | _, _, _, .entryNoKey => ⟨1, by simp [mapG]⟩
   | _, kvs, _, .kv d => by
     obtain ⟨n, hn⟩ := mapReps_complete d
-    exact ⟨n + 1, by simp [mapG, hn (kvs.length + 1) (by omega)]⟩
+    exact ⟨n + 1, by simp [mapG, hn kvs.length (Nat.le_refl _)]⟩
   | _, _, _, .seq d1 d2 => by
     obtain ⟨n1, h1⟩ := mapMatch_complete d1
     obtain ⟨n2, h2⟩ := mapMatch_complete d2
@@ -593,35 +502,27 @@ theorem mapMatch_complete {S : Schema} : ∀ {g kvs r}, MapMatch S g kvs r → �
   | _, _, _, .refNone hg => ⟨1, by simp [mapG, hg]⟩
   | _, kvs, _, .rep d => by
     obtain ⟨n, hn⟩ := mapGReps_complete d
-    exact ⟨n + 1, by simp [mapG, hn (kvs.length + 1) (by omega)]⟩
+    exact ⟨n + 1, by simp [mapG, hn kvs.length (Nat.le_refl _)]⟩
 
 theorem mapGReps_complete {S : Schema} : ∀ {g lo allow kvs r}, MapGReps S g lo allow kvs r →
-    ∃ n, ∀ budget, kvs.length < budget → mapGReps (mapG S n g) budget lo allow kvs = some r
-  | _, _, _, _, _, .full => ⟨0, fun budget hb => by
-      obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-      simp [mapGReps]⟩
+    ∃ n, ∀ b, kvs.length ≤ b → mapGReps (mapG S n g) (b + 1) lo allow kvs = some r
+  | _, _, _, _, _, .full => ⟨0, fun _ _ => by simp [mapGReps]⟩
   | _, _, _, _, _, .stop hne d => by
     obtain ⟨n, hn⟩ := mapMatch_complete d
-    refine ⟨n, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-    simp [mapGReps, hne, hn]
+    exact ⟨n, fun _ _ => by simp [mapGReps, hne, hn]⟩
   | _, _, _, _, _, .cut hne d => by
     obtain ⟨n, hn⟩ := mapMatch_complete d
-    refine ⟨n, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-    simp [mapGReps, hne, hn]
+    exact ⟨n, fun _ _ => by simp [mapGReps, hne, hn]⟩
   | _, _, _, _, _, .empty hne d hl => by
     obtain ⟨n, hn⟩ := mapMatch_complete d
-    refine ⟨n, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
-    simp [mapGReps, hne, hn, show ¬ _ < _ from Nat.not_lt.mpr hl]
+    exact ⟨n, fun _ _ => by simp [mapGReps, hne, hn, show ¬ _ < _ from Nat.not_lt.mpr hl]⟩
   | _, _, _, _, _, .step hne d hl dr => by
     obtain ⟨n1, h1⟩ := mapMatch_complete d
     obtain ⟨n2, h2⟩ := mapGReps_complete dr
-    refine ⟨n1 + n2, fun budget hb => ?_⟩
-    obtain ⟨b, rfl⟩ : ∃ b, budget = b + 1 := ⟨budget - 1, by omega⟩
+    refine ⟨n1 + n2, fun b hb => ?_⟩
+    obtain ⟨b, rfl⟩ : ∃ b', b = b' + 1 := ⟨b - 1, by omega⟩
     have hr := mapGReps_mono (fun _ _ hx => mapG_le hx (by omega : n2 ≤ n1 + n2)) (h2 b (by omega))
-    simp [mapGReps, hne, mapG_le h1 (by omega : n1 ≤ n1 + n2), hl, hr]
+    rw [mapGReps]; simp [hne, mapG_le h1 (by omega : n1 ≤ n1 + n2), hl, hr]
 end
 
 /-! ## Consequences -/
