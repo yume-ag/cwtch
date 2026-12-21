@@ -64,11 +64,19 @@ structure St where
   rng : SplitMix
   /-- Steps left for building this value. -/
   steps : Nat
+  /-- Whether some part ran out of depth: what to blame, if nothing builds
+  and steps are left. -/
+  outOfDepth : Bool := false
 
 /-- Building a value: it can fail (an empty choice, or out of depth or steps),
 and the state carries on past a failure, so the steps a failed attempt used
 stay used. -/
 abbrev Gen := OptionT (StateM St)
+
+/-- Out of depth: fail, and say so. -/
+def outOfDepth {α : Type} : Gen α := do
+  modify fun st => { st with outOfDepth := true }
+  failure
 
 /-- A number in `[0, n)`, or 0 if `n` is 0. -/
 def below (n : Nat) : Gen Nat :=
@@ -221,15 +229,21 @@ inductive SizeKind where
   | uint
   deriving Inhabited, BEq
 
-/-- An item of kind `k` whose size is between `lo` and `hi` bytes. -/
+/-- The longest string generated, in bytes (64 KiB): a `.size` that asks for
+more is cut down to it, or builds nothing if it asks for at least more. -/
+def maxLen : Nat := 65536
+
+/-- An item of kind `k` whose size is between `lo` and `hi` bytes: a string
+of at most `maxLen` bytes, and an integer of at most 8 bytes, since a wider
+one can't be written. -/
 def sized (k : SizeKind) (lo hi : Nat) : Gen CBOR :=
   match k with
   -- ASCII text, so that characters are bytes.
   | .text => do
-    let n := (← intIn lo hi).toNat
+    let n := (← intIn lo (min hi maxLen)).toNat
     return .text (String.ofList (← (List.range n).mapM fun _ => oneOf textChars))
-  | .bytes => do return .bytes (← bytesOf (← intIn lo hi).toNat)
-  | .uint => do return .uint (← intIn 0 (2 ^ (8 * hi) - 1)).toNat
+  | .bytes => do return .bytes (← bytesOf (← intIn lo (min hi maxLen)).toNat)
+  | .uint => do return .uint (← intIn 0 (2 ^ (8 * min hi 8) - 1)).toNat
 
 /-- A candidate for a primitive type: not always one it matches (`.ne`, say),
 so `prim` checks it. -/
@@ -341,7 +355,7 @@ def count (o : Occ) (d : Nat) : Gen Nat := do
 mutual
 /-- A value of type `t`, with `d` depth left. -/
 def ty : Nat → Ty → Gen CBOR
-  | 0, _ => failure
+  | 0, _ => outOfDepth
   | d + 1, t => do
     tick
     match t with
@@ -389,14 +403,14 @@ def ty : Nat → Ty → Gen CBOR
 /-- A value of both `a` and `b`: build either and keep it if the other accepts
 it too. -/
 def both : Nat → Ty → Ty → Gen CBOR
-  | 0, _, _ => failure
+  | 0, _, _ => outOfDepth
   | d + 1, a, b => retry 4 do firstOk ((← shuffle [(a, b), (b, a)]).map fun (x, y) => do
       let v ← ty d x
       if accepts S cfg y v then return v else failure)
 
 /-- The items of an array matching group `g`. -/
 def arr : Nat → Group → Gen (List CBOR)
-  | 0, _ => failure
+  | 0, _ => outOfDepth
   | d + 1, g => do
     tick
     match g with
@@ -412,7 +426,7 @@ def arr : Nat → Group → Gen (List CBOR)
 
 /-- The members of a map matching group `g`. -/
 def map : Nat → Group → Gen (List (CBOR × CBOR))
-  | 0, _ => failure
+  | 0, _ => outOfDepth
   | d + 1, g => do
     tick
     match g with
@@ -457,6 +471,10 @@ structure Generated (S : Schema) (fuel : Nat) where
   refused : Array CBOR := #[]
   unknown : Array CBOR := #[]
   failed : Nat := 0
+  /-- Of the attempts that built nothing, those that ran out of steps. -/
+  outOfSteps : Nat := 0
+  /-- Of the others, those in which some part ran out of depth. -/
+  outOfDepth : Nat := 0
 
 /-- A value kept, with its derivation. -/
 def Generated.derivation {S : Schema} {fuel : Nat} (v : Kept S fuel) : Matches S (.ref S.root []) v.1 true :=
@@ -482,7 +500,10 @@ def generate (S : Schema) (cfg : Config) (seed count : Nat) : Generated S cfg.fu
     let (v?, st) := ((ty S cfg cfg.depth (.ref S.root [])).run.run { rng, steps := cfg.steps })
     rng := st.rng
     match v? with
-    | none => out := { out with failed := out.failed + 1 }
+    | none =>
+      out := { out with failed := out.failed + 1,
+                        outOfSteps := out.outOfSteps + (if st.steps = 0 then 1 else 0),
+                        outOfDepth := out.outOfDepth + (if st.steps ≠ 0 && st.outOfDepth then 1 else 0) }
     | some v =>
       let bytes := CBOR.encode v
       if seen.contains bytes then continue

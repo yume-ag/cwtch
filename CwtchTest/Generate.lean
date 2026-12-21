@@ -79,4 +79,19 @@ def allValid (S : Schema) (count : Nat) (seed := 7) : Bool :=
 -- A Conway transaction body.
 #guard allValid txBodySchema 3
 
+-- A large `.size`: strings are cut down to `maxLen` bytes, integers to 8.
+#guard let g := Gen.generate (schema "a = bytes .size (0..1000000000)" "a") {} 1 10
+  g.valid.size == 10 && g.valid.all fun v => match v.1 with
+    | .bytes b => b.length ≤ Gen.maxLen
+    | _ => false
+#guard (Gen.generate (schema "a = uint .size 1000000000" "a") {} 1 10).valid.size == 10
+-- A string longer than `maxLen` builds nothing.
+#guard (Gen.generate (schema "a = tstr .size 1000000" "a") {} 1 3).valid.isEmpty
+
+-- Out of steps, not depth: 2^12 integers take more than 20000 steps.
+#guard let S := schema "r = g<g<g<g<g<g<g<g<g<g<g<g<uint>>>>>>>>>>>>\ng<a> = [a, a]" "r"
+  let g := Gen.generate S { depth := 1000 } 1 1
+  g.valid.isEmpty && g.outOfSteps == g.failed && 0 < g.failed &&
+    (Gen.generate S { depth := 1000, steps := 200000 } 1 1).valid.size == 1
+
 end GenerateTest

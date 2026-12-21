@@ -111,6 +111,8 @@ Options for generate:
       --seed N      The seed (default 0).
       --depth N     How deep values may nest, counting each step down the
                     schema (default 48).
+      --steps N     How many steps building one value may take (default
+                    20000). A value with many parts may need more.
       --refused     Also show the candidates the validator refused: data built
                     the generative way (an alternative, a number of
                     repetitions, then the parts) that the schema's ordered
@@ -183,6 +185,7 @@ structure Opts where
   count : Nat := 10
   seed : Nat := 0
   depth : Nat := 48
+  steps : Nat := 20000
   refused : Bool := false
   invalid : Bool := false
   variants : Bool := false
@@ -217,6 +220,7 @@ def parseOpts : List String → Opts → Except String Opts
   | "--count" :: n :: rest, o => do parseOpts rest { o.saw "--count" with count := ← number "--count" n }
   | "--seed" :: n :: rest, o => do parseOpts rest { o.saw "--seed" with seed := ← number "--seed" n }
   | "--depth" :: n :: rest, o => do parseOpts rest { o.saw "--depth" with depth := ← number "--depth" n }
+  | "--steps" :: n :: rest, o => do parseOpts rest { o.saw "--steps" with steps := ← number "--steps" n }
   | "--refused" :: rest, o => parseOpts rest { o.saw "--refused" with refused := true }
   | "--invalid" :: rest, o => parseOpts rest { o.saw "--invalid" with invalid := true }
   | "--variants" :: rest, o => parseOpts rest { o.saw "--variants" with variants := true }
@@ -234,7 +238,7 @@ def parseOpts : List String → Opts → Except String Opts
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
       if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format", "--fuel",
-          "--count", "--seed", "--depth", "--out", "--encoding"].contains a then .error s!"{a} needs a value"
+          "--count", "--seed", "--depth", "--steps", "--out", "--encoding"].contains a then .error s!"{a} needs a value"
       else .error s!"unknown option {a}"
     else parseOpts rest { o with files := o.files.push a }
 
@@ -243,8 +247,8 @@ def commands : List (String × List String) :=
   [("check", []), ("format", []), ("rules", []),
    ("validate", ["--rule", "--cbor", "--cbor-list", "--hex", "--annotate", "--format", "--encoding",
      "--all-violations", "--fuel"]),
-   ("generate", ["--rule", "--count", "--seed", "--depth", "--refused", "--invalid", "--coverage",
-     "--variants", "--encoding", "--format", "--out", "--fuel"])]
+   ("generate", ["--rule", "--count", "--seed", "--depth", "--steps", "--refused", "--invalid",
+     "--coverage", "--variants", "--encoding", "--format", "--out", "--fuel"])]
 
 /-- The options of the command `cmd`, given `args`: an option the command
 doesn't take is an error. -/
@@ -506,7 +510,7 @@ def generateVariants (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Con
 
 def generate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
-  let cfg : Gen.Config := { depth := o.depth, fuel := o.fuel }
+  let cfg : Gen.Config := { depth := o.depth, steps := o.steps, fuel := o.fuel }
   if o.variants then
     if o.refused || o.invalid then failWith "cwtch: --variants goes with neither --refused nor --invalid"
     if o.coverage then failWith "cwtch: --coverage goes with --invalid"
@@ -539,7 +543,13 @@ def generate (o : Opts) : CliM Unit := do
     for (v, i) in g.refused.toList.zipIdx 1 do
       if let some (bytes, w) := writeIn o.encoding schema o.fuel none v then emit i bytes w true
   let more := if g.valid.size < o.count then
-      s!" (asked for {o.count}: the rule may have fewer values, or need more --depth)" else ""
+      if g.outOfSteps == 0 then
+        s!" (asked for {o.count}: the rule may have fewer values, or need more --depth)"
+      else
+        let depth := if g.outOfDepth == 0 then "" else s!", {g.outOfDepth} out of depth"
+        s!" (asked for {o.count}: {g.outOfSteps} attempts ran out of steps{depth}; " ++
+          s!"the rule may need more --steps)"
+    else ""
   IO.eprintln (s!"cwtch: {kept} valid{more}; {g.refused.size} refused by the validator, " ++
     s!"{g.unknown.size} out of fuel, {g.failed} attempts built nothing" ++ droppedNote o dropped)
   if kept == 0 then throw { msg := "", code := 1 }

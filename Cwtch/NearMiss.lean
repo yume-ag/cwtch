@@ -154,12 +154,15 @@ def outside (t : Ty) (v : CBOR) : List CBOR :=
   | .range lo hi, _ => [CBOR.ofInt (lo - 1), CBOR.ofInt (hi + 1)]
   | .rangeOf (.intLit lo) (.intLit hi) incl, _ => [CBOR.ofInt (lo - 1), CBOR.ofInt (if incl then hi + 1 else hi)]
   | .simpleIn lo hi, _ => ([lo - 1, hi + 1].filter fun n => n < 24 || 31 < n && n < 256).map simpleOf
+  -- No string longer than `maxLen` bytes, and no integer wider than 8 bytes,
+  -- which can't be written.
   | .sizeIn lo hi, .bytes b =>
-    (if 0 < lo then [.bytes (b.take (lo - 1))] else []) ++ [.bytes (b ++ List.replicate (hi + 1 - b.length) 0)]
+    (if 0 < lo then [.bytes (b.take (lo - 1))] else []) ++
+      (if hi < maxLen then [.bytes (b ++ List.replicate (hi + 1 - b.length) 0)] else [])
   | .sizeIn lo hi, .text _ =>
-    (if 0 < lo then [.text (String.ofList (List.replicate (lo - 1) 'a'))] else []) ++
-      [.text (String.ofList (List.replicate (hi + 1) 'a'))]
-  | .sizeIn _ hi, .uint _ => [.uint (256 ^ hi)]
+    (if 0 < lo && lo ≤ maxLen then [.text (String.ofList (List.replicate (lo - 1) 'a'))] else []) ++
+      (if hi < maxLen then [.text (String.ofList (List.replicate (hi + 1) 'a'))] else [])
+  | .sizeIn _ hi, .uint _ => if hi < 8 then [.uint (256 ^ hi)] else []
   | .cmp _ n, .float .. => doublesAround n
   | .cmp op n, _ => match n.toInt? with
     | some k => match op with

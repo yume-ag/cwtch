@@ -164,6 +164,15 @@ def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
   n.aims.all fun (_, c) => c.tried ≤ c.offered && c.kept + c.absorbed ≤ c.tried
 
 
+/-! ## Large sizes -/
+
+-- No integer wider than 8 bytes, and no string over `maxLen` bytes, is tried.
+#guard (outside (.sizeIn 0 1000000000) (.uint 5)).isEmpty
+#guard (outside (.sizeIn 1 1000000000) (.text "a")).map CBOR.toDiag == ["\"\""]
+#guard (outside (.sizeIn 1000000 1000000) (.text "a")).isEmpty
+#guard (outside (.sizeIn 2 1000000000) (.bytes [1, 2])).map CBOR.toDiag == ["h'01'"]
+#guard (nearMisses (schema "a = uint .size 1000000000" "a") {} 1 5).cases.size == 5
+
 /-! ## Writable in place -/
 
 -- A mutation can be written exactly when the value it builds can be.

@@ -294,6 +294,15 @@ $ cwtch generate --refused --count 1 a.cddl      # a = [* uint, uint]
 refused: [255, 104]  (refused at $: the array ends after 2 items, but expected 1 more uint)
 ```
 
+Building is bounded: by `--depth`, which each step down the schema uses up,
+and by `--steps`, for the whole of one value (default 20000), so a value
+with very many parts may need more. When fewer values than asked for are
+built, the summary says which ran out. Strings are at most 64 KiB, however
+long a `.size` allows (a `.size` that asks for more builds nothing), and an
+integer for `uint .size n` is at most 8 bytes, since a wider one can't be
+written; `--invalid` likewise skips a string just too long for a `.size`
+when that would be over 64 KiB.
+
 `--format json` writes one object per value, with its hex and diagnostic
 notation. `--out DIR` also writes each value to its own file.
 
