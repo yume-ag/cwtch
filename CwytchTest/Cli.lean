@@ -121,3 +121,21 @@ def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO St
       "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
 
 end CliTest
+
+namespace CliTest
+
+/-! ## Generating in a profile: sorting a map can change the verdict -/
+
+#eval show IO Unit from do
+  let .ok S := schemaOfText "m = { 1*1 tstr => any, \"x\" => uint }"
+    | throw (IO.userError "no schema")
+  let yx : CBOR := .map [("y", 2), ("x", 1)]
+  -- Valid as it is, but not with its keys sorted.
+  unless checkTy S defaultFuel (.ref S.root []) yx == some true do throw (IO.userError "yx")
+  unless (writeIn (some .deterministic) S defaultFuel (some true) yx).isNone do
+    throw (IO.userError "sorted yx should be dropped")
+  unless (writeIn (some .preferred) S defaultFuel (some true) yx).map (hex ·.1) ==
+      some "a2617902617801" do
+    throw (IO.userError "preferred yx")
+
+end CliTest

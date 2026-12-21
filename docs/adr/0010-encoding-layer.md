@@ -4,11 +4,11 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted. In progress: `Encoded` (Cwytch/CBOR/Encoded.lean), the decoder
-(Cwytch/CBOR/Decode.lean, RoundTrip.lean), profiles (Cwytch/CBOR/Profile.lean)
-and `validate --encoding` (Cwytch/Strict.lean) are done. Embedded CBOR is
-checked only for valid data, whose derivation says which byte strings hold
-CBOR.
+Accepted. Implemented: `Encoded` (Cwytch/CBOR/Encoded.lean), the decoder
+(Cwytch/CBOR/Decode.lean, RoundTrip.lean), profiles (Cwytch/CBOR/Profile.lean),
+`validate --encoding` (Cwytch/Strict.lean) and writing in a profile
+(Cwytch/CBOR/Write.lean, `generate --encoding`). Embedded CBOR is checked
+only for valid data, whose derivation says which byte strings hold CBOR.
 
 ## Context
 
@@ -152,3 +152,13 @@ unproved.
   added if the cost matters.
 * Results of validation gain a third kind of failure (encoding not allowed),
   which the JSON Lines output has to show.
+* Writing in a profile can change the data model value: sorting reorders a
+  map's entries, and narrowing changes a float's width. Validation ignores
+  float width (ADR 0005), but map matching follows the entries' order (ADR
+  0004), so a map that matches may not match once its keys are sorted
+  (`{ 1*1 tstr => any, "x" => uint }` takes `"x"` for the wildcard if it comes
+  first). Writers check the verdict again. RFC 8949 says a map's entries
+  have no order, so this is a place where the PEG reading of maps and the
+  data model disagree.
+* Narrowing a float converts its bit pattern. The conversion is tested for
+  every half and for sampled singles, not proved; `meets` checks the result.

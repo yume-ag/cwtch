@@ -71,3 +71,13 @@ Matching follows the RFC's PEG semantics.
   spelled out.
 * Supersedes the note in `Cwytch.Semantics` that there are no cuts, and the
   README's notes on cuts and on the validator's incompleteness for maps.
+
+## Note, 2026-12-21
+
+"With distinct keys it rarely matters" is too strong. With
+`{ 1*1 tstr => any, "x" => uint }`, `{"y": 2, "x": 1}` matches, but
+`{"x": 1, "y": 2}` doesn't: the wildcard picks `"x"` first, and then nothing
+is left for `"x" => uint`. RFC 8949 gives a map's entries no order, so writing
+data with its keys sorted (ADR 0010) can change a verdict. In Conway it never
+did, over 3,271 generated values. Whether picks should be made independent of
+the map's order is an open question.

@@ -9,6 +9,7 @@ import Cwytch.Json
 import Cwytch.Generate
 import Cwytch.NearMiss
 import Cwytch.Strict
+import Cwytch.CBOR.Write
 
 /-!
 # The `cwytch` command
@@ -20,7 +21,8 @@ cwytch rules    SCHEMA...
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 (--cbor DATA)... [--cbor-list FILE] SCHEMA...
 cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                [--invalid [--coverage]] [--format text|json] [--out DIR] SCHEMA...
+                [--invalid [--coverage]] [--encoding PROFILE] [--format text|json]
+                [--out DIR] SCHEMA...
 ```
 
 A schema can be split over several files, which are read as one, in order.
@@ -47,8 +49,8 @@ Usage:
                               that failed. Each input is checked in turn
                               against the same schema.
   cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                  [--invalid [--coverage]] [--format text|json] [--out DIR]
-                  SCHEMA...
+                  [--invalid [--coverage]] [--encoding PROFILE]
+                  [--format text|json] [--out DIR] SCHEMA...
                               Generate data that matches a rule, at random
                               from a seed: the same seed gives the same data.
                               With --invalid, data that doesn't: valid data
@@ -122,6 +124,12 @@ Options for generate:
                     kind that is always absorbed (marked never kept) can
                     show a choice that decides nothing, as the upper end of
                     0..10 in 0..10 / uint.
+      --encoding P  Write each value in the profile P (as for validate):
+                    definite lengths and shortest arguments, floats narrowed
+                    and map keys sorted if P asks. A value is kept only if,
+                    as written, it keeps the rules of P (its keys may repeat)
+                    and gets the same verdict: sorting a map's entries can
+                    change which members a map type picks.
       --out DIR     Also write each value to DIR/NNNNN.cbor (refused ones to
                     DIR/refused/NNNNN.cbor).
   -r and --fuel are as for validate. A summary goes to standard error. Exit
@@ -433,22 +441,49 @@ def columns (rows : List (List String)) : List String :=
       if i + 1 == r.length then c else c ++ String.ofList (List.replicate (widths.getD i 0 - c.length) ' ')
     "  ".intercalate (r.zipIdx.map fun (c, i) => pad c i)
 
+/-- `v` as the profile `P?` writes it (or as `encode` does, with none), and the
+item as written, if that keeps the rules of the profile and, for `some b`, the
+validator's verdict `b`: sorting a map's entries can change which members a
+map type picks (ADR 0004), and a key may repeat. -/
+def writeIn (P? : Option CBOR.Profile) (schema : Schema) (fuel : Nat) (want : Option Bool) (v : CBOR) :
+    Option (List UInt8 × CBOR) :=
+  match P? with
+  | none => some (CBOR.encode v, v)
+  | some P =>
+    let e := P.write v
+    if e.wellFormed && CBOR.meets P e &&
+        (want.all fun b => checkTy schema fuel (.ref schema.root []) e.forget == some b) then
+      some (e.serialize, e.forget)
+    else none
+
+/-- What the summary says of values not kept in the profile asked for. -/
+def droppedNote (o : Opts) (n : Nat) : String :=
+  match o.encoding with
+  | some P => if n == 0 then "" else
+    s!"; {n} not kept, as written in {P.describe} they {if n == 1 then "doesn't" else "don't"} keep its rules or the verdict"
+  | none => ""
+
 /-- `cwytch generate --invalid`. -/
 def generateInvalid (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Config) : CliM Unit := do
   let n := NearMiss.nearMisses schema cfg o.seed o.count
   if let some dir := o.out then makeDir dir
-  for (c, i) in n.cases.toList.zipIdx 1 do
+  let mut i : Nat := 0
+  let mut dropped := 0
+  for c in n.cases do
     let c := c.1
+    let some (bytes, value) := writeIn o.encoding schema o.fuel (some false) c.value
+      | dropped := dropped + 1
+    i := i + 1
     let (fp, reason) := c.failure
     match o.format with
-    | .text => IO.println s!"{CBOR.toDiag c.value}  ({c.kind} at {c.site.path.label}; fails at {fp}: {reason})"
+    | .text => IO.println s!"{CBOR.toDiag value}  ({c.kind} at {c.site.path.label}; fails at {fp}: {reason})"
     | .json =>
       IO.println (Json.obj [("index", .num i), ("rule", .str root), ("result", .str "invalid"),
-        ("hex", .str (hex (CBOR.encode c.value))), ("diag", .str (CBOR.toDiag c.value)),
+        ("hex", .str (hex bytes)), ("diag", .str (CBOR.toDiag value)),
         ("change", .obj [("kind", .str c.kind), ("path", .str c.site.path.label),
           ("target", .str c.site.target.describe)]),
         ("failure", .obj [("path", .str fp), ("reason", .str reason), ("relation", .str c.relation.name)])]).render
-    if let some dir := o.out then writeOut s!"{dir}/{fileNumber i}.cbor" (CBOR.encode c.value)
+    if let some dir := o.out then writeOut s!"{dir}/{fileNumber i}.cbor" bytes
   let t := n.tally
   let missed := n.missed
   let more := if n.cases.size < o.count then s!" (asked for {o.count})" else ""
@@ -457,14 +492,14 @@ def generateInvalid (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Conf
   IO.eprintln (s!"cwytch: {plural n.cases.size "near miss" "near misses"}{more}{elsewhere}, " ++
     s!"from {plural n.from_ "valid value"}; {plural t.tried "change"} tried, {t.absorbed} absorbed " ++
     s!"(still valid), {t.unknown} out of fuel; {plural missed.length "kind"} of change never kept" ++
-    (if o.coverage || missed.isEmpty then "" else " (see --coverage)"))
+    (if o.coverage || missed.isEmpty then "" else " (see --coverage)") ++ droppedNote o dropped)
   if o.coverage then
     let rows := n.aims.map fun (a, c) =>
       [if a.rule.isEmpty then "-" else a.rule, a.target, a.kind, toString c.offered, toString c.tried,
        toString c.kept, toString c.absorbed, if 0 < c.tried && c.kept == 0 then "never kept" else ""]
     for l in columns ([["rule", "part", "change", "offered", "tried", "kept", "absorbed", ""]] ++ rows) do
       IO.eprintln l
-  if n.cases.isEmpty then throw { msg := "", code := 1 }
+  if i == 0 then throw { msg := "", code := 1 }
 
 def generate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
@@ -475,8 +510,7 @@ def generate (o : Opts) : CliM Unit := do
   if o.coverage then failWith "cwytch: --coverage goes with --invalid"
   let g := Gen.generate schema cfg o.seed o.count
   if let some dir := o.out then makeDir (if o.refused then s!"{dir}/refused" else dir)
-  let emit (i : Nat) (v : CBOR) (refused : Bool) : CliM Unit := do
-    let bytes := CBOR.encode v
+  let emit (i : Nat) (bytes : List UInt8) (v : CBOR) (refused : Bool) : CliM Unit := do
     let failure := if refused then (annotate schema v o.fuel).firstFailure else none
     match o.format with
     | .text =>
@@ -489,14 +523,20 @@ def generate (o : Opts) : CliM Unit := do
         ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]).render
     if let some dir := o.out then
       writeOut s!"{dir}/{if refused then "refused/" else ""}{fileNumber i}.cbor" bytes
-  for (v, i) in g.valid.toList.zipIdx 1 do emit i v.1 false
+  let mut kept := 0
+  let mut dropped := 0
+  for v in g.valid do
+    match writeIn o.encoding schema o.fuel (some true) v.1 with
+    | some (bytes, w) => kept := kept + 1; emit kept bytes w false
+    | none => dropped := dropped + 1
   if o.refused then
-    for (v, i) in g.refused.toList.zipIdx 1 do emit i v true
+    for (v, i) in g.refused.toList.zipIdx 1 do
+      if let some (bytes, w) := writeIn o.encoding schema o.fuel none v then emit i bytes w true
   let more := if g.valid.size < o.count then
       s!" (asked for {o.count}: the rule may have fewer values, or need more --depth)" else ""
-  IO.eprintln (s!"cwytch: {g.valid.size} valid{more}; {g.refused.size} refused by the validator, " ++
-    s!"{g.unknown.size} out of fuel, {g.failed} attempts built nothing")
-  if g.valid.isEmpty then throw { msg := "", code := 1 }
+  IO.eprintln (s!"cwytch: {kept} valid{more}; {g.refused.size} refused by the validator, " ++
+    s!"{g.unknown.size} out of fuel, {g.failed} attempts built nothing" ++ droppedNote o dropped)
+  if kept == 0 then throw { msg := "", code := 1 }
 
 def run (args : List String) : CliM Unit := do
   match args with

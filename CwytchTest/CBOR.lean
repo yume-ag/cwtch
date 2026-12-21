@@ -312,3 +312,47 @@ def ediag (h : String) : String :=
 #guard Profile.wellFormed.describe == "well-formed"
 
 end CBORTest
+
+namespace CBORTest
+
+/-! ## Writing in a profile -/
+
+def written (P : Profile) (v : CBOR) : String := hexOf (P.write v).serialize
+
+-- Keys sorted bytewise, or shorter first.
+#guard written .deterministic (.map [("b", 1), ("a", 2)]) == "a2616102616201"
+#guard written .preferred (.map [("b", 1), ("a", 2)]) == "a2616201616102"
+#guard written .deterministic (.map [(.ofInt (-1), 0), (100, 0)]) == "a21864002000"
+#guard written .canonical7049 (.map [(100, 0), (.ofInt (-1), 0)]) == "a22000186400"
+-- Nested maps are sorted too, and keys are sorted by their own sorted encodings.
+#guard written .deterministic (.array [.map [(2, 0), (1, .map [("z", 0), ("y", 0)])]]) ==
+  "81a201a2617900617a000200"
+-- Floats narrowed to the narrowest width that holds them.
+#guard written .preferred (.array [.float .double 0x3ff8000000000000, .float .double 0x40f86a0000000000,
+  .float .double 0x3ff199999999999a]) == "83f93e00fa47c35000fb3ff199999999999a"
+#guard written { shortestArgs := true } (.float .double 0x3ff8000000000000) == "fb3ff8000000000000"
+-- What is written keeps the profile's rules.
+#guard [Profile.preferred, .deterministic, .canonical7049].all fun P =>
+  meets P (P.write (.map [("b", .float .double 0x3ff8000000000000), ("a", .array [24, "x"])]))
+-- A key twice is still twice: distinct keys depend on the data.
+#guard !meets .deterministic (Profile.deterministic.write (.map [(1, 0), (1, 1)]))
+
+/-! Narrowing a float keeps its value: every half, widened and narrowed back. -/
+#guard (List.range 65536).all fun h =>
+  FloatWidth.double.narrowed (FloatWidth.double.convert .half h) == (.half, h) &&
+    FloatWidth.single.narrowed (FloatWidth.single.convert .half h) == (.half, h)
+-- Singles that a half can't hold stay singles, through a double.
+#guard (List.range 2000).all fun i =>
+  let s := (i * 2654435761 + 12345) % 2 ^ 32
+  FloatWidth.double.narrowed (FloatWidth.double.convert .single s) == FloatWidth.single.narrowed s
+#guard FloatWidth.double.narrowed 0x7ff8000000000000 == (.half, 0x7e00)
+#guard FloatWidth.double.narrowed 0x7ff8000000000001 == (.double, 0x7ff8000000000001)
+#guard FloatWidth.double.narrowed 0x8000000000000000 == (.half, 0x8000)
+#guard FloatWidth.double.narrowed 0xfff0000000000000 == (.half, 0xfc00)
+#guard FloatWidth.double.narrowed 0x3e70000000000000 == (.half, 0x0001)
+
+example (P : Profile) (v : CBOR) :
+    meets { P with distinctKeys := false, shortestFloats := false } (P.write v) = true :=
+  meets_write P v
+
+end CBORTest

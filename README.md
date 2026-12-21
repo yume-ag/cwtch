@@ -36,6 +36,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
 | `Cwytch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
 | `Cwytch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `check`, which finds the first part that breaks one, proved to agree with `meets` |
+| `Cwytch/CBOR/Write.lean` | Writing data in a profile: map entries sorted, floats narrowed; what is written keeps every rule but distinct keys (`meets_write`) |
 | `Cwytch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
@@ -255,6 +256,15 @@ refused: [255, 104]  (refused at $: the array ends after 2 items, but expected 1
 
 `--format json` writes one object per value, with its hex and diagnostic
 notation. `--out DIR` also writes each value to its own file.
+
+`--encoding PROFILE` writes each value in a profile, as for `validate`:
+`deterministic` sorts map keys bytewise, `preferred` narrows floats to the
+narrowest width that holds them (`Cwytch/CBOR/Write.lean`). A value is kept only
+if, as written, it keeps the profile's rules and still gets its verdict.
+That check matters, because map types pick members in the map's order
+(ADR 0004): with `m = { 1*1 tstr => any, "x" => uint }`, `{"y": 2, "x": 1}`
+matches but `{"x": 1, "y": 2}` doesn't, so sorting its keys loses the value.
+In Conway, sorting never changed a verdict.
 
 `generate --invalid` makes near misses: valid data with one thing changed
 (`Cwytch/NearMiss.lean`). A valid value's derivation says what each part of

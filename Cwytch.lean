@@ -4,6 +4,7 @@ import Cwytch.CBOR.Encode
 import Cwytch.CBOR.RoundTrip
 import Cwytch.CBOR.Encoded
 import Cwytch.CBOR.Profile
+import Cwytch.CBOR.Write
 import Cwytch.Ast
 import Cwytch.Semantics
 import Cwytch.Validator
