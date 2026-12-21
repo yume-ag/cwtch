@@ -1,4 +1,5 @@
 import Lean
+import Cwtch.Resolve.Extern
 
 /-!
 # Rules known to the `cddl` command
@@ -11,20 +12,11 @@ can refer to it, and so that a schema can be collected from its rules.
 namespace Cwtch.Syntax
 open Lean
 
-inductive RuleKind where
-  | type
-  | group
-  deriving Inhabited, BEq, Repr
-
-structure RuleInfo where
+/-- A rule a `cddl` block or `cddl_file` defined: what the resolver needs to
+refer to it, and where it is. -/
+structure RuleInfo extends Resolve.Extern where
   /-- The Lean constant holding the `Cwtch.NamedRule`. -/
   decl : Name
-  /-- The rule's name in CDDL, which is what references in the AST use. -/
-  cddlName : String
-  kind : RuleKind
-  arity : Nat
-  /-- The rule's value, if its body is an integer literal (for range bounds). -/
-  int? : Option Int := none
   /-- The constants of the rules this one refers to. -/
   deps : Array Name := #[]
   deriving Inhabited, Repr

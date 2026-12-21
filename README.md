@@ -53,6 +53,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/Parse.lean` | A parser from CDDL text to that tree |
 | `Cwtch/Format.lean` | A printer from that tree back to CDDL text |
 | `Cwtch/Resolve.lean` | Lowering from that tree to the core, reporting what the core can't express yet |
+| `Cwtch/Resolve/Extern.lean` | What the resolver knows of rules defined elsewhere, such as in other `cddl` blocks; it imports nothing, so `Syntax/Env.lean` can record them |
 | `Cwtch/Syntax.lean` | The `cddl name where ...` and `cddl_schema` commands |
 | `Cwtch/Syntax/Elab.lean` | What `cddl` blocks and `cddl_file` share: from parsed rules to Lean constants |
 | `Cwtch/Syntax/File.lean` | The `cddl_file` command, which reads a `.cddl` file while Lean compiles |

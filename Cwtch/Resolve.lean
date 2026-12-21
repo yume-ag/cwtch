@@ -1,6 +1,7 @@
 import Std.Data.HashMap
 import Cwtch.Ast
 import Cwtch.Surface
+import Cwtch.Resolve.Extern
 
 /-!
 # From CDDL as written to the core
@@ -41,13 +42,6 @@ structure Diag where
 instance : ToString Diag where
   toString d := s!"{d.pos}: {if d.unsupported then "not supported yet" else "error"}: {d.msg}"
 
-inductive Kind where
-  | type
-  | group
-  deriving Repr, Inhabited, BEq
-
-instance : ToString Kind := ⟨fun | .type => "type" | .group => "group"⟩
-
 /-- A rule with all its definitions (`=`, `/=` and `//=`) gathered. -/
 structure Info where
   name : String
@@ -61,18 +55,6 @@ structure Info where
   /-- Whether it has a definition with `=`. -/
   hasBase : Bool := false
   deriving Inhabited
-
-/-- A rule defined elsewhere, such as in another `cddl` block, that the rules
-being resolved may refer to. Rules being resolved take precedence over
-external ones of the same name, and external rules over the prelude. -/
-structure Extern where
-  /-- Its name in CDDL, which references to it in the core use. -/
-  cddlName : String
-  kind : Kind
-  arity : Nat
-  /-- Its value, if it is an integer, for range bounds. -/
-  int? : Option Int := none
-  deriving Repr, Inhabited
 
 /-- The result of resolving a file. -/
 structure Resolved where

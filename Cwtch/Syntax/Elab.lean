@@ -96,10 +96,6 @@ structure Source where
   /-- The docstring of each rule's constant. -/
   docOf : Surface.Rule → Option String := fun _ => none
 
-def toKind : RuleKind → Resolve.Kind
-  | .type => .type
-  | .group => .group
-
 /-- Define the constants and the schema `blockName` for `rules`. -/
 def defineRules (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (blockName : Ident)
     (rules : List Surface.Rule) (src : Source) : CommandElabM Unit := do
@@ -115,8 +111,7 @@ def defineRules (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (block
       if locals.contains n.str || tried.contains n.str then continue
       tried := tried.insert n.str
       if let some info ← lookupRule n.str then
-        extern := extern.insert n.str
-          { cddlName := info.cddlName, kind := toKind info.kind, arity := info.arity, int? := info.int? }
+        extern := extern.insert n.str info.toExtern
         externDecl := externDecl.insert n.str info.decl
   let r := Resolve.resolve rules extern
   -- Report the problems.
@@ -149,7 +144,7 @@ def defineRules (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (block
         addDeclarationRangesFromSyntax decl stx stx
     -- An integer rule may be a name for another, here or in another block.
     let (kind, arity, int?) := match rule with
-      | .type a _ => (RuleKind.type, a, if a == 0 then r.intValue? n else none)
+      | .type a _ => (Resolve.Kind.type, a, if a == 0 then r.intValue? n else none)
       | .group a _ => (.group, a, none)
     modifyEnv (cddlRuleExt.addEntry · {
       decl, cddlName := n, kind, arity, int?, deps := deps.map depDecl })
