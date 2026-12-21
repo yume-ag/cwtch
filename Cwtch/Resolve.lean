@@ -212,23 +212,38 @@ partial def unparen : Type0 → Type0
   | .choice [.plain (.paren t)] => unparen t
   | t => t
 
-/-- Whether `~n` exposes a type: whether rule `n`, following rules that are just
-another name, is a tag (RFC 8610 §3.7: `~` exposes the group of an array or
-a map, and the type of a tag). `fuel` bounds the chain.
+/-- Whether `t` is a tag, seen through parentheses, rules that are just another
+name, and instances of generic rules, with `env` the generic parameters in
+scope and what they stand for. This is what `~t` needs to know (RFC 8610 §3.7:
+`~` exposes the group of an array or a map, and the type of a tag). `fuel`
+bounds the chain.
 
 Only `kinds` uses this, since a rule's kind is needed before it can be
 lowered. Lowering `~n` itself looks at what `n` lowers to (`unwrapped`); this
 reads the same shapes from the syntax, so that the two agree. -/
-def unwrapsTag (infos : Std.HashMap String Info) : Nat → String → Bool
-  | 0, _ => false
-  | fuel + 1, n => match infos[n]? with
-    | some { bodies := [.type t], params, .. } =>
-      match unparen t with
-      | .choice [.plain (.tag ..)] | .choice [.plain (.tagOf ..)] => true
-      | .choice [.plain (.ref m [])] => params.isEmpty && unwrapsTag infos fuel m.str
-      | _ => false
-    | none => (prelude n matches some (.tag ..))
+def isTag (infos : Std.HashMap String Info) : Nat → List (String × Type0) → Type0 → Bool
+  | 0, _, _ => false
+  | fuel + 1, env, t =>
+    match unparen t with
+    | .choice [.plain (.tag ..)] | .choice [.plain (.tagOf ..)] => true
+    | .choice [.plain (.ref m args)] =>
+      match env.lookup m.str with
+      | some a => args.isEmpty && isTag infos fuel [] a
+      | none =>
+        match infos[m.str]? with
+        | some { bodies := [.type b], params, .. } =>
+          params.length == args.length && isTag infos fuel (params.zip (args.map (arg env))) b
+        | some _ => false
+        | none => args.isEmpty && (prelude m.str matches some (.tag ..))
     | _ => false
+where
+  /-- A generic argument, as what it stands for if it is a parameter in scope.
+  Only the outer shape of a value in `env` matters, so the parameters deeper
+  inside it needn't be replaced. -/
+  arg (env : List (String × Type0)) (a : Type1) : Type0 :=
+    match unparen (.choice [a]) with
+    | .choice [.plain (.ref p [])] => (env.lookup p.str).getD (.choice [a])
+    | t => t
 
 /-- Whether each rule is a type or a group. A rule that is just another
 name is whatever that name is. -/
@@ -248,8 +263,9 @@ where
         | some k, _ => k
         | none, [.type t] =>
           -- `~x` is a group, or a type if `x` is a tag.
-          if let .choice [.plain (.unwrap m _)] := t then
-            if unwrapsTag infos (infos.size + 1) m.str then .type else .group else
+          if let .choice [.plain (.unwrap m args)] := t then
+            if isTag infos (infos.size + 1) [] (.choice [.plain (.ref m args)]) then .type
+            else .group else
           match t.asRef? with
           | some (m, _) =>
             if i.params.contains m.str || seen.contains n then .type

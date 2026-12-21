@@ -57,6 +57,18 @@ namespace Rfc.Unwrap
 #guard check "a = ~t  t = (#6.1(tstr))" "x" matches .ok true
 #guard check "a = [~t]  t = time" (.array [1]) matches .ok true
 #guard check "a = [~t]  t = time" (.array ["x"]) matches .ok false
+-- Through instances of generic rules: a rule that is `~` of a tag is a type,
+-- wherever the tag comes from.
+#guard check "a = {k: u}  u = ~y  y = tagged<uint>  tagged<t> = #6.1(t)"
+  (.map [("k", 1)]) matches .ok true
+#guard check "a = {k: u}  u = ~y  y = tagged<uint>  tagged<t> = #6.1(t)"
+  (.map [("k", .tag 1 1)]) matches .ok false
+#guard check "a = {k: u}  u = ~y  y = id<#6.1(uint)>  id<t> = t" (.map [("k", 1)]) matches .ok true
+#guard check "a = {k: u}  u = ~y  y = id<z>  id<t> = (t)  z = #6.1(uint)"
+  (.map [("k", 1)]) matches .ok true
+#guard check "a = {k: u}  u = ~tagged<uint>  tagged<t> = #6.1(t)" (.map [("k", 1)]) matches .ok true
+-- ... and `~` of an array through one is still a group.
+#guard check "a = [u]  u = ~y  y = arr<uint>  arr<t> = [* t]" (.array [1, 2]) matches .ok true
 -- Something else still can't be unwrapped.
 #guard problems "a = [~b]  b = uint / tstr" == ["1:7: error: b is not an array, a map or a tag, so it can't be unwrapped"]
 #guard problems "a = [~b]  b = (uint, tstr)" == ["1:7: error: b is not an array, a map or a tag, so it can't be unwrapped"]
