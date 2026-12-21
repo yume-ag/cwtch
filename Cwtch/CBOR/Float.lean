@@ -160,22 +160,6 @@ def FloatVal.compare : FloatVal → FloatVal → Option Ordering
   | .num _, .inf b => some (if b then .gt else .lt)
   | .num m, .num n => some (if m.eq n then .eq else if m.lt n then .lt else .gt)
 
-/-- The bit pattern of the double whose value is `n`, which must be one (as
-`roundTo .double` gives): the inverse of `FloatWidth.value .double`. -/
-def Num.toDoubleBits (n : Num) : Nat :=
-  if n.s = 0 then 0 else
-  let sign := if n.s < 0 then 2 ^ 63 else 0
-  let m := n.s.natAbs * 2 ^ n.q.toNat * 5 ^ n.q.toNat
-  -- n = m * 2^p, with m shifted to 53 bits: 2^52 ≤ m' < 2^53.
-  let len := Nat.bitLen (m + 1) m
-  let shift : Int := 53 - (len : Int)
-  let m' := if 0 ≤ shift then m * 2 ^ shift.toNat else m / 2 ^ (-shift).toNat
-  let e := n.p - shift
-  let biased := e + 52 + 1023
-  if 1 ≤ biased then sign + biased.toNat * 2 ^ 52 + (m' - 2 ^ 52)
-  -- Subnormal: m * 2^p = k * 2^-1074.
-  else sign + m * 2 ^ (n.p + 1074).toNat
-
 /-- Whether a value is one a float of width `w` can hold exactly: what
 `#7.25`, `#7.26` and `#7.27` (`float16`, `float32`, `float64`) mean, whatever
 width the value was encoded with (RFC 8610 §2.2.3). Infinities and NaN fit
@@ -183,6 +167,70 @@ every width. -/
 def FloatVal.fits (w : FloatWidth) : FloatVal → Bool
   | .num m => (m.roundTo w).compare (.num m) == some .eq
   | _ => true
+
+/-! ## Bit patterns and widths -/
+
+/-- The bit pattern, at width `w`, of `m * 2^p`, negative if `neg` (a zero
+keeps its sign). A float of width `w` must hold the number exactly. -/
+def FloatWidth.bitsOf (w : FloatWidth) (neg : Bool) (m : Nat) (p : Int) : Nat :=
+  let (e, f, bias) := w.layout
+  let sign := if neg then 2 ^ (e + f) else 0
+  if m = 0 then sign
+  else
+    -- m * 2^p, with m shifted to f + 1 bits.
+    let shift : Int := ((f + 1 : Nat) : Int) - (Nat.bitLen (m + 1) m : Int)
+    let m' := if 0 ≤ shift then m * 2 ^ shift.toNat else m / 2 ^ (-shift).toNat
+    let biased := p - shift + f + bias
+    if 1 ≤ biased then sign + biased.toNat * 2 ^ f + (m' - 2 ^ f)
+    else
+      -- Subnormal: m * 2^p = k * 2^(1 - bias - f).
+      let k : Int := p + bias + f - 1
+      sign + (if 0 ≤ k then m * 2 ^ k.toNat else m / 2 ^ (-k).toNat)
+
+/-- The bit pattern of the double whose value is `n`, which must be one, as
+`roundTo .double` gives it (`n.q = 0`): the inverse of
+`FloatWidth.value .double`. -/
+def Num.toDoubleBits (n : Num) : Nat := FloatWidth.double.bitsOf (n.s < 0) n.s.natAbs n.p
+
+/-- Whether a float of width `w'` holds the float `w bits` exactly: its value,
+or for a NaN its payload. -/
+def FloatWidth.holds (w' w : FloatWidth) (bits : Nat) : Bool :=
+  match w.value bits with
+  | .nan =>
+    let (_, f, _) := w.layout
+    let (_, f', _) := w'.layout
+    f' ≥ f || bits % 2 ^ (f - f') == 0
+  | v => v.fits w'
+
+/-- Whether `w` is the narrowest width that holds the float `w bits`. -/
+def FloatWidth.narrowest (w : FloatWidth) (bits : Nat) : Bool :=
+  match w with
+  | .half => true
+  | .single => !FloatWidth.half.holds w bits
+  | .double => !FloatWidth.half.holds w bits && !FloatWidth.single.holds w bits
+
+/-- The bit pattern, at width `w'`, of the float `w bits`, which `w'` must
+hold (`FloatWidth.holds`): the same sign and value, and for a NaN the same
+payload. -/
+def FloatWidth.convert (w' w : FloatWidth) (bits : Nat) : Nat :=
+  let (e, f, _) := w.layout
+  let (e', f', _) := w'.layout
+  let neg := bits / 2 ^ (e + f) % 2 == 1
+  let sign := if neg then 2 ^ (e' + f') else 0
+  let top := (2 ^ e' - 1) * 2 ^ f'
+  match w.value bits with
+  | .inf _ => sign + top
+  | .nan => sign + top + (if f ≤ f' then bits % 2 ^ f * 2 ^ (f' - f) else bits % 2 ^ f / 2 ^ (f - f'))
+  | .num n => w'.bitsOf neg n.s.natAbs n.p
+
+/-- The float `w bits` in the narrowest width that holds it. -/
+def FloatWidth.narrowed (w : FloatWidth) (bits : Nat) : FloatWidth × Nat :=
+  let to (w' : FloatWidth) : Option (FloatWidth × Nat) :=
+    if w'.holds w bits then some (w', w'.convert w bits) else none
+  match w with
+  | .half => (w, bits)
+  | .single => (to .half).getD (w, bits)
+  | .double => ((to .half).orElse fun _ => to .single).getD (w, bits)
 
 /-! ## Printing -/
 

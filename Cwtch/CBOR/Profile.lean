@@ -161,27 +161,6 @@ def strOk {α : Type} (P : Profile) (size : α → Nat) : Str α → Bool
   | .definite c => P.argOk c.w (size c.val)
   | .indefinite cs => !P.definite && cs.all fun c => P.argOk c.w (size c.val)
 
-end Profile
-
-/-- Whether a float of width `w'` holds the float `w bits` exactly: its value,
-or for a NaN its payload. -/
-def _root_.Cwtch.FloatWidth.holds (w' w : FloatWidth) (bits : Nat) : Bool :=
-  match w.value bits with
-  | .nan =>
-    let (_, f, _) := w.layout
-    let (_, f', _) := w'.layout
-    f' ≥ f || bits % 2 ^ (f - f') == 0
-  | v => v.fits w'
-
-/-- Whether `w` is the narrowest width that holds the float `w bits`. -/
-def _root_.Cwtch.FloatWidth.narrowest (w : FloatWidth) (bits : Nat) : Bool :=
-  match w with
-  | .half => true
-  | .single => !FloatWidth.half.holds w bits
-  | .double => !FloatWidth.half.holds w bits && !FloatWidth.single.holds w bits
-
-namespace Profile
-
 def floatOk (P : Profile) (w : FloatWidth) (bits : Nat) : Bool :=
   !P.shortestFloats || w.narrowest bits
 

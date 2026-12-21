@@ -22,42 +22,6 @@ and map entries sorted by their keys' encodings, if `P` asks for an order.
 
 namespace Cwtch.CBOR
 
-/-! ## Narrowing floats -/
-
-/-- The bit pattern, at width `w'`, of the float `w bits`, which `w'` must
-hold (`FloatWidth.holds`): the same sign and value, and for a NaN the same
-payload. -/
-def _root_.Cwtch.FloatWidth.convert (w' w : FloatWidth) (bits : Nat) : Nat :=
-  let (e, f, _) := w.layout
-  let (e', f', bias') := w'.layout
-  let sign := bits / 2 ^ (e + f) % 2 * 2 ^ (e' + f')
-  let top := (2 ^ e' - 1) * 2 ^ f'
-  match w.value bits with
-  | .inf _ => sign + top
-  | .nan => sign + top + (if f ≤ f' then bits % 2 ^ f * 2 ^ (f' - f) else bits % 2 ^ f / 2 ^ (f - f'))
-  | .num n =>
-    let m := n.s.natAbs
-    if m = 0 then sign
-    else
-      -- m * 2^p, with m shifted to f' + 1 bits.
-      let shift : Int := ((f' + 1 : Nat) : Int) - ((m.log2 + 1 : Nat) : Int)
-      let m' := if 0 ≤ shift then m * 2 ^ shift.toNat else m / 2 ^ (-shift).toNat
-      let biased := n.p - shift + f' + bias'
-      if 1 ≤ biased then sign + biased.toNat * 2 ^ f' + (m' - 2 ^ f')
-      else
-        -- Subnormal: m * 2^p = k * 2^(1 - bias' - f').
-        let k : Int := n.p + bias' + f' - 1
-        sign + (if 0 ≤ k then m * 2 ^ k.toNat else m / 2 ^ (-k).toNat)
-
-/-- The float `w bits` in the narrowest width that holds it. -/
-def _root_.Cwtch.FloatWidth.narrowed (w : FloatWidth) (bits : Nat) : FloatWidth × Nat :=
-  let to (w' : FloatWidth) : Option (FloatWidth × Nat) :=
-    if w'.holds w bits then some (w', w'.convert w bits) else none
-  match w with
-  | .half => (w, bits)
-  | .single => (to .half).getD (w, bits)
-  | .double => ((to .half).orElse fun _ => to .single).getD (w, bits)
-
 /-! ## Sorting map entries -/
 
 /-- Entries sorted by their keys' encodings, in the order `o`. -/
