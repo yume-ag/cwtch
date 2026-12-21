@@ -147,9 +147,9 @@ def defineRules (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (block
       if let some d := src.docOf sr then addDocStringCore decl d
       if let some stx := src.syntaxAt sr.name.pos then
         addDeclarationRangesFromSyntax decl stx stx
+    -- An integer rule may be a name for another, here or in another block.
     let (kind, arity, int?) := match rule with
-      | .type a (.intLit i) => (RuleKind.type, a, if a == 0 then some i else none)
-      | .type a _ => (.type, a, none)
+      | .type a _ => (RuleKind.type, a, if a == 0 then r.intValue? n else none)
       | .group a _ => (.group, a, none)
     modifyEnv (cddlRuleExt.addEntry · {
       decl, cddlName := n, kind, arity, int?, deps := deps.map depDecl })

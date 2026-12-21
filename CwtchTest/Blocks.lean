@@ -58,6 +58,20 @@ cddl Uses where
 #guard validate Uses (.array [255, .map [("src", ip4), ("dst", ip4)]])
 #guard (Uses.rules.lookup "max-ttl").isSome
 
+/-! An integer rule can bound a range in a later block, also when it is a name
+for another integer rule, here or in a block before. -/
+cddl Limits where
+  ttl-limit = max-limit
+  max-limit = 10
+  hops = Net.max-ttl
+
+cddl Bounded where
+  b = [0 .. Limits.ttl-limit, 0 .. Limits.hops]
+
+#guard validate Bounded (.array [10, 255])
+#guard !validate Bounded (.array [11, 255])
+#guard !validate Bounded (.array [10, 256])
+
 /-! ## The end of a block
 
 A block ends at the first line that starts in column 0, so it can be

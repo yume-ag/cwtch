@@ -862,6 +862,16 @@ namespace Resolved
 def rule? (r : Resolved) (n : String) : Option (Except Diag (Cwtch.Rule × Array String)) :=
   r.rules[n]?
 
+/-- The value of rule `n`, if it is an integer as a range bound reads one
+(`Resolve.intValue?`): `n = 10`, or `n = m` with `m` an integer rule, here or
+external. -/
+def intValue? (r : Resolved) (n : String) : Option Int :=
+  let pos := (r.infos[n]?.map (·.pos)).getD {}
+  let ctx : Ctx := { infos := r.infos, kinds := r.kinds, extern := r.extern, params := [], rulePos := pos }
+  match ((Resolve.intValue? { str := n, pos }).run ctx).run #[] with
+  | .ok (v, _) => v
+  | .error _ => none
+
 /-- Every problem found, in the order of the rules. -/
 def problems (r : Resolved) : Array Diag :=
   r.diags ++ r.order.filterMap fun n => match r.rule? n with
