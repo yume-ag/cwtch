@@ -121,7 +121,8 @@ theorem str_serialize {α : Type} [Content α] (bytes : α → List UInt8)
     refine ⟨_, _, none, cs.flatMap (Str.serialize.chunk mt bytes) ++ [0xff] ++ rest, rfl,
       initial_mt mt (by omega) 31 (by decide), ?_, ?_⟩
     · simp [initial_ai mt (by omega) 31 (by decide), argument]
-    · simp [str, chunks_serialize bytes hread mt hmt cs budget rest (by omega) hf, bind, Except.bind]
+    · simp [str, chunks_serialize bytes hread mt hmt cs budget rest (by omega) hf, bind,
+        Except.bind]
 
 /-- The simple values in the initial byte decode as themselves. -/
 theorem simple_small (n : Nat) (h : n < 20) (start bs : List UInt8) :
@@ -604,13 +605,11 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
       cases h
-      rw [hmt] at hhead
-      exact ⟨by simp [wellFormed, hf], by simp [serialize, hhead]⟩
+      exact ⟨by simp [wellFormed, hf], by simp [serialize, hhead, hmt]⟩
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
       cases h
-      rw [hmt] at hhead
-      exact ⟨by simp [wellFormed, hf], by simp [serialize, hhead]⟩
+      exact ⟨by simp [wellFormed, hf], by simp [serialize, hhead, hmt]⟩
     -- Strings
     · rename_i _ _ hmt
       rw [Except.bind_eq_ok] at h
@@ -625,50 +624,45 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
     -- Arrays
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
-      rw [hmt] at hhead
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨xs, rest'⟩, hc, h⟩ := h
       cases h
       obtain ⟨hwf, rfl, rfl⟩ := items_inv budget d _ _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
-        by simp [serialize, Length.head, Length.trailer, hhead]⟩
+        by simp [serialize, Length.head, Length.trailer, hhead, hmt]⟩
     · rename_i _ _ hmt
       obtain ⟨h31, rfl⟩ := argument_none ha
-      have hib : ib = initial 4 31 := by rw [← initial_split ib, hmt, h31]
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨xs, rest'⟩, hc, h⟩ := h
       cases h
       obtain ⟨hwf, rfl⟩ := itemsUntilBreak_inv budget d _ _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hwf],
-        by simp [serialize, Length.head, Length.trailer, hib]⟩
+        by rw [← initial_split ib, hmt, h31]; simp [serialize, Length.head, Length.trailer]⟩
     -- Maps
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
-      rw [hmt] at hhead
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨kvs, rest'⟩, hc, h⟩ := h
       cases h
       obtain ⟨hwf, rfl, rfl⟩ := pairs_inv budget d _ _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
-        by simp [serialize, Length.head, Length.trailer, hhead]⟩
+        by simp [serialize, Length.head, Length.trailer, hhead, hmt]⟩
     · rename_i _ _ hmt
       obtain ⟨h31, rfl⟩ := argument_none ha
-      have hib : ib = initial 5 31 := by rw [← initial_split ib, hmt, h31]
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨kvs, rest'⟩, hc, h⟩ := h
       cases h
       obtain ⟨hwf, rfl⟩ := pairsUntilBreak_inv budget d _ _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hwf],
-        by simp [serialize, Length.head, Length.trailer, hib]⟩
+        by rw [← initial_split ib, hmt, h31]; simp [serialize, Length.head, Length.trailer]⟩
     -- Tags
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
-      rw [hmt] at hhead
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨v, rest'⟩, hc, h⟩ := h
       cases h
       obtain ⟨hwf, rfl⟩ := item_inv budget d _ _ _ hc
-      exact ⟨by simp [wellFormed, hf, hwf], by simp [serialize, hhead]⟩
+      exact ⟨by simp [wellFormed, hf, hwf], by simp [serialize, hhead, hmt]⟩
     -- No indefinite length, and no other major type
     all_goals simp [fail] at h
 
