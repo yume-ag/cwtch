@@ -22,7 +22,7 @@ cwtch format   SCHEMA...
 cwtch rules    SCHEMA...
 cwtch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 [--encoding PROFILE [--all-violations]] (--cbor DATA)...
-                [--cbor-list FILE] SCHEMA...
+                [--cbor-list FILE] [--max-input BYTES] SCHEMA...
 cwtch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
                 [--invalid [--coverage]] [--variants] [--encoding PROFILE]
                 [--format text|json] [--out DIR] SCHEMA...
@@ -45,7 +45,7 @@ Usage:
                               be used for validation.
   cwtch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                   [--encoding PROFILE [--all-violations]] (--cbor DATA)...
-                  [--cbor-list FILE] SCHEMA...
+                  [--cbor-list FILE] [--max-input BYTES] SCHEMA...
                               Check CBOR data against a rule (by default the
                               first rule of the schema). If it doesn't match,
                               show where and why, on the parts of the data
@@ -105,6 +105,11 @@ Options:
                     1048576, 2^20). Deeply nested data may need more; a run that
                     gives up has no verdict (result unknown, exit status 2),
                     and more fuel never changes a verdict.
+      --max-input N An input larger than N bytes (default 67108864, 64 MiB)
+                    isn't checked: it has no verdict (result error, exit
+                    status 2). Checking takes about 100 bytes of memory
+                    for each byte of input; running out of memory ends cwtch
+                    with exit status 1, as if the data were invalid.
 
 Options for generate:
       --count N     How many different values to generate (default 10).
@@ -174,6 +179,9 @@ inductive OutFormat where
   | json
   deriving BEq
 
+/-- The largest input `validate` checks by default: 64 MiB. -/
+def defaultMaxInput : Nat := 64 * 1024 * 1024
+
 structure Opts where
   rule : Option String := none
   cbor : Array String := #[]
@@ -182,6 +190,7 @@ structure Opts where
   annotate : Bool := false
   format : OutFormat := .text
   fuel : Nat := defaultFuel
+  maxInput : Nat := defaultMaxInput
   count : Nat := 10
   seed : Nat := 0
   depth : Nat := 48
@@ -217,6 +226,8 @@ def parseOpts : List String → Opts → Except String Opts
   | "--format" :: "json" :: rest, o => parseOpts rest { o.saw "--format" with format := .json }
   | "--format" :: f :: _, _ => .error s!"unknown format {f}: use text or json"
   | "--fuel" :: n :: rest, o => do parseOpts rest { o.saw "--fuel" with fuel := ← number "--fuel" n }
+  | "--max-input" :: n :: rest, o => do
+    parseOpts rest { o.saw "--max-input" with maxInput := ← number "--max-input" n }
   | "--count" :: n :: rest, o => do parseOpts rest { o.saw "--count" with count := ← number "--count" n }
   | "--seed" :: n :: rest, o => do parseOpts rest { o.saw "--seed" with seed := ← number "--seed" n }
   | "--depth" :: n :: rest, o => do parseOpts rest { o.saw "--depth" with depth := ← number "--depth" n }
@@ -238,7 +249,7 @@ def parseOpts : List String → Opts → Except String Opts
   | a :: rest, o =>
     if a.startsWith "-" && a != "-" then
       if ["-r", "--rule", "-c", "--cbor", "--cbor-list", "--format", "--fuel",
-          "--count", "--seed", "--depth", "--steps", "--out", "--encoding"].contains a then .error s!"{a} needs a value"
+          "--count", "--seed", "--depth", "--steps", "--out", "--encoding", "--max-input"].contains a then .error s!"{a} needs a value"
       else .error s!"unknown option {a}"
     else parseOpts rest { o with files := o.files.push a }
 
@@ -246,7 +257,7 @@ def parseOpts : List String → Opts → Except String Opts
 def commands : List (String × List String) :=
   [("check", []), ("format", []), ("rules", []),
    ("validate", ["--rule", "--cbor", "--cbor-list", "--hex", "--annotate", "--format", "--encoding",
-     "--all-violations", "--fuel"]),
+     "--all-violations", "--fuel", "--max-input"]),
    ("generate", ["--rule", "--count", "--seed", "--depth", "--steps", "--refused", "--invalid",
      "--coverage", "--variants", "--encoding", "--format", "--out", "--fuel"])]
 
@@ -323,11 +334,27 @@ def rules (o : Opts) : CliM Unit := do
   for (n, k, s) in rows do
     IO.println s!"{n.pushn ' ' (w - n.length)}  {k.pushn ' ' (5 - k.length)}  {s}"
 
-/-- Check the data in `path` (or standard input, for `-`) against `schema`. -/
-def checkInput (schema : Schema) (path : String) (o : CheckOpts := {}) : IO Outcome := do
-  let read : IO ByteArray := if path == "-" then do readAll (← IO.getStdin) else IO.FS.readBinFile path
+/-- All of `s`, after `acc`, or `none` if that is more than `limit` bytes. -/
+partial def readUpTo (s : IO.FS.Stream) (limit : Nat) (acc : ByteArray := .empty) : IO (Option ByteArray) := do
+  let chunk ← s.read 65536
+  if chunk.isEmpty then return some acc
+  let acc := acc ++ chunk
+  if acc.size > limit then return none else readUpTo s limit acc
+
+/-- Check the data in `path` (or standard input, for `-`) against `schema`,
+if it is at most `maxInput` bytes. -/
+def checkInput (schema : Schema) (path : String) (o : CheckOpts := {})
+    (maxInput : Nat := defaultMaxInput) : IO Outcome := do
+  -- `none` if the input is too large: checking it could run out of memory,
+  -- which can't be caught.
+  let read : IO (Option ByteArray) :=
+    if path == "-" then do readUpTo (← IO.getStdin) maxInput
+    else do
+      if (← System.FilePath.metadata path).byteSize.toNat > maxInput then return none
+      return some (← IO.FS.readBinFile path)
   match ← read.toBaseIO with
-  | .ok raw => return checkBytes schema raw o
+  | .ok (some raw) => return checkBytes schema raw o
+  | .ok none => return .error s!"it is larger than {maxInput} bytes (--max-input), so it wasn't checked"
   -- The first line: the rest repeats the path.
   | .error e => return .error s!"can't read it: {((toString e).splitOn "\n").head!}"
 
@@ -367,6 +394,7 @@ def validate (o : Opts) : CliM Unit := do
   for path in paths do
     let out ← checkInput schema path
       { hex := o.hex, full := o.annotate, fuel := o.fuel, profile := o.encoding, allViolations := o.allViolations }
+      o.maxInput
     match o.format with
     | .json => IO.println (out.toJson path root o.annotate).render
     | .text =>

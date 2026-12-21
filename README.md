@@ -32,7 +32,9 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | --- | --- |
 | `Cwtch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
 | `Cwtch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization): `encode v = serialize (preferred v)` |
-| `Cwtch/CBOR/Decode.lean` | A decoder from the binary encoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
+| `Cwtch/CBOR/DecodeList.lean` | A decoder from the binary encoding, on a list of bytes: the definition the round-trip proofs are about |
+| `Cwtch/CBOR/DecodeBytes.lean` | The same decoder on a byte array, with no recursion over long arrays, maps or chunked strings; swapped in by `@[csimp]`, proved equal (ADR 0003) |
+| `Cwtch/CBOR/Decode.lean` | Decoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
 | `Cwtch/CBOR/Diag.lean` | Diagnostic notation (RFC 8949 §8) for data items, and for encoded items with the encoding indicators of RFC 8610 Appendix G |
 | `Cwtch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
 | `Cwtch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `writeWith`, the encoding every writer chooses (definite lengths, shortest arguments, keys sorted and floats narrowed on request), of which `preferred` is the one that keeps the data item |
@@ -42,7 +44,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
 | `Cwtch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwtch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004); `Valid`, which also requires distinct keys in every map (ADR 0011) |
-| `Cwtch/Validator.lean` | An executable validator, with fuel; faster versions of its map helper and of the checker (lengths carried with lists, rules in a hash map) are swapped in by `@[csimp]`, proved equal (ADR 0003) |
+| `Cwtch/Validator.lean` | An executable validator, with fuel; faster versions of its array and map helpers and of the checker (lengths carried with lists, rules in a hash map) are swapped in by `@[csimp]`, proved equal (ADR 0003) |
 | `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism; so what the validator refuses is not valid (`not_valid_of_refused`) |
 | `Cwtch/Derivation.lean` | Reading derivations: the alternatives a choice tried, what a repetition or a map pick took; paths into a value; the sites of a valid value, each part with what it matched |
@@ -181,7 +183,7 @@ cwtch format   SCHEMA...   # print a schema in a standard layout
 cwtch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
 cwtch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 [--encoding PROFILE [--all-violations]] (--cbor DATA)...
-                [--cbor-list FILE] SCHEMA...
+                [--cbor-list FILE] [--max-input BYTES] SCHEMA...
 cwtch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
                 [--invalid [--coverage]] [--format text|json] [--out DIR] SCHEMA...
 ```
@@ -199,6 +201,13 @@ for input that couldn't be read. `cwtch --help` has the details.
 once: repeat `--cbor`, or name the inputs in a file, one per line, with
 `--cbor-list` (`-` reads the list from standard input). An input that can't
 be read is reported and the others are still checked.
+
+An input larger than `--max-input` bytes (64 MiB by default) isn't checked,
+and has no verdict (exit status 2). Checking takes memory: about 100 bytes
+for each byte of input when the data is many small items (several times
+that to explain why a long array doesn't match), about 25 for long strings. Running out of memory can't be caught, and ends `cwtch` with
+exit status 1, the status for invalid data, so keep the limit within the
+memory available.
 
 For other programs, `--format json` writes one JSON object per input, each on
 its own line (JSON Lines):

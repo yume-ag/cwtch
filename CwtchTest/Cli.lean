@@ -100,6 +100,17 @@ def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO St
   let missing := ((← checkInput S "example/no-such-file.cbor").toJson "no-such-file.cbor" "person" false).render
   unless (missing.splitOn "\"result\":\"error\",\"error\":\"can't read it: ").length == 2 do
     throw (IO.userError s!"unexpected: {missing}")
+  -- No verdict: the input is larger than `--max-input`.
+  let large ← checkInput S "example/person-valid.cbor" (maxInput := 4)
+  expect (large.toJson "person-valid.cbor" "person" false).render
+    ("{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"error\"," ++
+      "\"error\":\"it is larger than 4 bytes (--max-input), so it wasn't checked\"}")
+  unless large.exitCode == 2 do throw (IO.userError "--max-input: exit status not 2")
+
+#guard (match parseOpts ["--max-input", "10"] {} with
+  | .ok o => o.maxInput == 10
+  | .error _ => false)
+#guard opts ["--max-input"] == "--max-input needs a value"
 
 /-! ## Checking how inputs are written (`--encoding`) -/
 
