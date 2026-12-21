@@ -84,8 +84,6 @@ inductive Ty where
   /-- A byte string literal, such as `h'00ff'`. -/
   | bytesLit (b : List UInt8)
   | boolLit (b : Bool)
-  /-- `lo .. hi`, inclusive, over integers. -/
-  | range (lo hi : Int)
   /-- A range whose bounds are generic parameters (`0 .. d`): it matches once
   they are replaced by integer literals; `inclusive` is false for `...`. -/
   | rangeOf (lo hi : Ty) (inclusive : Bool)
@@ -159,6 +157,9 @@ deriving instance Repr for Ty, Group
 
 /-- `#6.n(t)`: tag `n` holding a `t`. -/
 @[match_pattern] abbrev Ty.tag (n : Nat) (t : Ty) : Ty := .tagIn (.intLit (Int.ofNat n)) t
+
+/-- `lo .. hi`, inclusive, over integers: a range whose bounds are literals. -/
+@[match_pattern] abbrev Ty.range (lo hi : Int) : Ty := .rangeOf (.intLit lo) (.intLit hi) true
 
 /-! A control adds a condition to its target, as `.and`: these name the pairs. -/
 

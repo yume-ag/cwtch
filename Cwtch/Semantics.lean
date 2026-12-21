@@ -58,7 +58,7 @@ decreasing_by omega
 /-- The types that are matched without looking inside the item. -/
 def Ty.isPrim : Ty → Bool
   | .any | .nothing _ | .eqVal _ | .simpleIn .. | .uint | .nint | .tstr | .bstr | .bool | .null | .undefined
-  | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .range _ _ | .rangeOf _ _ _
+  | .intLit _ | .textLit _ | .bytesLit _ | .boolLit _ | .rangeOf _ _ _
   | .sizeIn _ _ | .cmp _ _ | .neVal _ | .regexp _ _ | .floatW _ | .floatLit _ | .rangeF _ _ _ => true
   | _ => false
 
@@ -165,9 +165,6 @@ def primMatch : Ty → CBOR → Bool
   | .textLit s, .text s' => s == s'
   | .bytesLit b, .bytes b' => b == b'
   | .boolLit b, .bool b' => b == b'
-  | .range lo hi, v => match v.toInt? with
-    | some i => decide (lo ≤ i) && decide (i ≤ hi)
-    | none => false
   | .rangeOf (.intLit lo) (.intLit hi) incl, v => match v.toInt? with
     | some i => decide (lo ≤ i) && (if incl then decide (i ≤ hi) else decide (i < hi))
     | none => false
