@@ -109,6 +109,17 @@ def chunks {α : Type} [Content α] (mt : Nat) : Nat → List UInt8 → Except F
       | (none, _) =>
         fail (b :: bs) "a chunk of an indefinite-length string must be a definite-length string of the same type"
 
+/-- A string of major type `mt` with argument `arg`: its content, or with an
+indefinite length its chunks. `start` is where its head began. -/
+def str {α : Type} [Content α] (mt budget : Nat) (start : List UInt8) :
+    Option (ArgWidth × Nat) → List UInt8 → Except Failure (Str α × List UInt8)
+  | some (w, n), bs => do
+    let (c, bs) ← chunk start w n bs
+    .ok (.definite c, bs)
+  | none, bs => do
+    let (cs, bs) ← chunks mt budget bs
+    .ok (.indefinite cs, bs)
+
 /-- A simple value in the initial byte (below 20). -/
 def simple0 (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (Encoded × List UInt8) :=
   if ai < 20 then .ok (.simple ai, bs) else fail start s!"the additional information {ai} is reserved"
@@ -155,18 +166,12 @@ def item (budget : Nat) : Nat → List UInt8 → Except Failure (Encoded × List
       match mt, arg with
       | 0, some (w, n) => .ok (.uint w n, bs')
       | 1, some (w, n) => .ok (.nint w n, bs')
-      | 2, some (w, n) => do
-        let (c, bs') ← chunk (ib :: bs) w n bs'
-        .ok (.bytes (.definite c), bs')
-      | 2, none => do
-        let (cs, bs') ← chunks 2 budget bs'
-        .ok (.bytes (.indefinite cs), bs')
-      | 3, some (w, n) => do
-        let (c, bs') ← chunk (ib :: bs) w n bs'
-        .ok (.text (.definite c), bs')
-      | 3, none => do
-        let (cs, bs') ← chunks 3 budget bs'
-        .ok (.text (.indefinite cs), bs')
+      | 2, arg => do
+        let (s, bs') ← str 2 budget (ib :: bs) arg bs'
+        .ok (.bytes s, bs')
+      | 3, arg => do
+        let (s, bs') ← str 3 budget (ib :: bs) arg bs'
+        .ok (.text s, bs')
       | 4, some (w, n) => do
         let (xs, bs') ← items budget depth n bs'
         .ok (.array (.definite w) xs, bs')

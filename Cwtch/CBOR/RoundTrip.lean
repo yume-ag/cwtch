@@ -91,13 +91,37 @@ theorem chunks_serialize {α : Type} [Content α] (bytes : α → List UInt8)
       chunks_serialize bytes hread mt hmt cs k rest (by simp at hk; omega)
         (by simpa [Str.fits, Str.chunks] using hf.2)]
 
-theorem chunk_bytes (start : List UInt8) (c : Chunk (List UInt8)) (rest : List UInt8) :
-    chunk start c.w c.val.length (c.val ++ rest) = .ok (c, rest) :=
-  chunk_serialize id read_bytes_list start c rest
+theorem length_flatMap_chunk {α : Type} (mt : Nat) (bytes : α → List UInt8) :
+    ∀ cs : List (Chunk α), cs.length ≤ (cs.flatMap (Str.serialize.chunk mt bytes)).length
+  | [] => by simp
+  | c :: cs => by
+    have := length_flatMap_chunk mt bytes cs
+    simp only [List.flatMap_cons, List.length_append, Str.serialize.chunk, argHead, List.length_cons,
+      List.length_cons] at *; omega
 
-theorem chunk_text (start : List UInt8) (c : Chunk String) (rest : List UInt8) :
-    chunk start c.w (utf8 c.val).length (utf8 c.val ++ rest) = .ok (c, rest) :=
-  chunk_serialize utf8 read_bytes_text start c rest
+/-- A string's head is read as its argument, and the rest as the string. -/
+theorem str_serialize {α : Type} [Content α] (bytes : α → List UInt8)
+    (hread : ∀ a, Content.read (bytes a) = some a) (mt : Nat) (hmt : mt < 7) (budget : Nat)
+    (s : Str α) (rest : List UInt8) (hf : s.fits bytes = true)
+    (hl : (s.serialize mt bytes).length ≤ budget) :
+    ∃ ib bs arg bs', s.serialize mt bytes ++ rest = ib :: bs ∧ (ib >>> 5).toNat = mt ∧
+      argument (ib :: bs) (ib &&& 31).toNat bs = .ok (arg, bs') ∧
+      str mt budget (ib :: bs) arg bs' = .ok (s, rest) := by
+  cases s with
+  | definite c =>
+    simp only [Str.fits, Str.chunks, List.all_cons, List.all_nil, Bool.and_true] at hf
+    have hai := ai_lt c.w _ hf
+    refine ⟨_, _, some (c.w, (bytes c.val).length), bytes c.val ++ rest, rfl,
+      initial_mt mt (by omega) _ hai, ?_, ?_⟩
+    · simpa [initial_ai mt (by omega) _ hai] using argument_beBytes _ c.w _ (bytes c.val ++ rest) hf
+    · simp [str, chunk_serialize bytes hread, bind, Except.bind]
+  | indefinite cs =>
+    simp only [Str.serialize, List.length_cons, List.length_append] at hl
+    have := length_flatMap_chunk mt bytes cs
+    refine ⟨_, _, none, cs.flatMap (Str.serialize.chunk mt bytes) ++ [0xff] ++ rest, rfl,
+      initial_mt mt (by omega) 31 (by decide), ?_, ?_⟩
+    · simp [initial_ai mt (by omega) 31 (by decide), argument]
+    · simp [str, chunks_serialize bytes hread mt hmt cs budget rest (by omega) hf, bind, Except.bind]
 
 /-- The simple values in the initial byte decode as themselves. -/
 theorem simple_small (n : Nat) (h : n < 20) (start bs : List UInt8) :
@@ -160,14 +184,6 @@ theorem length_serializePairs : ∀ kvs : List (Encoded × Encoded), wellFormedP
     have := length_serializePairs kvs h.2
     simp [serializePairs, he]; omega
 
-theorem length_flatMap_chunk {α : Type} (mt : Nat) (bytes : α → List UInt8) :
-    ∀ cs : List (Chunk α), cs.length ≤ (cs.flatMap (Str.serialize.chunk mt bytes)).length
-  | [] => by simp
-  | c :: cs => by
-    have := length_flatMap_chunk mt bytes cs
-    simp only [List.flatMap_cons, List.length_append, Str.serialize.chunk, argHead, List.length_cons,
-      List.length_cons] at *; omega
-
 /-- Rewrite the head of an item into the argument the decoder reads. -/
 macro "head_step" mt:num w:term "," n:term "," h:term : tactic =>
   `(tactic| (
@@ -195,32 +211,16 @@ theorem item_serialize (budget : Nat) : ∀ (e : Encoded) (d : Nat) (rest : List
     simp only [wellFormed] at h
     simp only [serialize, argHead, List.cons_append]
     head_step 1 w, n, h
-  | .bytes (.definite c), _ + 1, rest, h, _, _ => by
-    simp only [wellFormed, Str.fits, Str.chunks, List.all_cons, List.all_nil, Bool.and_true] at h
-    simp only [serialize, Str.serialize, Str.serialize.chunk, argHead, List.cons_append,
-      List.append_assoc]
-    head_step 2 c.w, _, h
-    simp [chunk_bytes]
-  | .bytes (.indefinite cs), d + 1, rest, h, _, hl => by
-    simp only [wellFormed] at h
-    simp only [serialize, Str.serialize, List.length_cons, List.length_append] at hl
-    have := length_flatMap_chunk 2 id cs
-    simp only [serialize, Str.serialize, List.cons_append, List.append_assoc, ]
-    indef_step 2
-    simp [chunks_serialize id read_bytes_list 2 (by decide) cs budget rest (by omega) h]
-  | .text (.definite c), _ + 1, rest, h, _, _ => by
-    simp only [wellFormed, Str.fits, Str.chunks, List.all_cons, List.all_nil, Bool.and_true] at h
-    simp only [serialize, Str.serialize, Str.serialize.chunk, argHead, List.cons_append,
-      List.append_assoc]
-    head_step 3 c.w, _, h
-    simp [chunk_text]
-  | .text (.indefinite cs), d + 1, rest, h, _, hl => by
-    simp only [wellFormed] at h
-    simp only [serialize, Str.serialize, List.length_cons, List.length_append] at hl
-    have := length_flatMap_chunk 3 utf8 cs
-    simp only [serialize, Str.serialize, List.cons_append, List.append_assoc, ]
-    indef_step 3
-    simp [chunks_serialize utf8 read_bytes_text 3 (by decide) cs budget rest (by omega) h]
+  | .bytes s, _ + 1, rest, h, _, hl => by
+    obtain ⟨ib, bs, arg, bs', he, hmt, ha, hs⟩ :=
+      str_serialize id read_bytes_list 2 (by decide) budget s rest h hl
+    simp only [serialize, he, item, hmt, ha]
+    simp [hs, bind, Except.bind]
+  | .text s, _ + 1, rest, h, _, hl => by
+    obtain ⟨ib, bs, arg, bs', he, hmt, ha, hs⟩ :=
+      str_serialize utf8 read_bytes_text 3 (by decide) budget s rest h hl
+    simp only [serialize, he, item, hmt, ha]
+    simp [hs, bind, Except.bind]
   | .array (.definite w) xs, d + 1, rest, h, hd, hl => by
     simp only [wellFormed, Length.fits, Bool.and_eq_true] at h
     simp only [forget, depth] at hd
@@ -513,6 +513,30 @@ theorem chunks_inv {α : Type} [Content α] (bytes : α → List UInt8)
       simp [Str.serialize.chunk, hl]
     · simp [fail] at h
 
+theorem str_inv {α : Type} [Content α] (bytes : α → List UInt8)
+    (hb : ∀ b a, Content.read b = some a → bytes a = b) {mt budget : Nat} {ib : UInt8}
+    {bs bs' rest : List UInt8} {arg : Option (ArgWidth × Nat)} {s : Str α}
+    (hmt : (ib >>> 5).toNat = mt) (ha : argument (ib :: bs) (ib &&& 31).toNat bs = .ok (arg, bs'))
+    (h : str mt budget (ib :: bs) arg bs' = .ok (s, rest)) :
+    s.fits bytes = true ∧ ib :: bs = s.serialize mt bytes ++ rest := by
+  cases arg with
+  | some p =>
+    obtain ⟨w, n⟩ := p
+    obtain ⟨hf, hhead⟩ := head_of_argument ha
+    rw [str, Except.bind_eq_ok] at h
+    obtain ⟨⟨c, rest'⟩, hc, h⟩ := h
+    cases h
+    obtain ⟨rfl, rfl, rfl⟩ := chunk_inv bytes hb hc
+    exact ⟨by simpa [Str.fits, Str.chunks] using hf,
+      by simp [Str.serialize, Str.serialize.chunk, hhead, hmt]⟩
+  | none =>
+    obtain ⟨h31, rfl⟩ := argument_none ha
+    rw [str, Except.bind_eq_ok] at h
+    obtain ⟨⟨cs, rest'⟩, hc, h⟩ := h
+    cases h
+    obtain ⟨hf, rfl⟩ := chunks_inv bytes hb mt _ _ _ _ hc
+    exact ⟨hf, by rw [← initial_split ib, hmt, h31]; simp [Str.serialize]⟩
+
 theorem float_inv {w : FloatWidth} {bs : List UInt8} {e : Encoded} {rest : List UInt8}
     (h : Decode.float w bs = .ok (e, rest)) :
     e.wellFormed = true ∧ initial 7 w.ai :: bs = e.serialize ++ rest := by
@@ -587,44 +611,17 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
       cases h
       rw [hmt] at hhead
       exact ⟨by simp [wellFormed, hf], by simp [serialize, hhead]⟩
-    -- Byte strings
-    · rename_i _ _ w n hmt
-      obtain ⟨hf, hhead⟩ := head_of_argument ha
-      rw [hmt] at hhead
-      rw [Except.bind_eq_ok] at h
-      obtain ⟨⟨c, rest'⟩, hc, h⟩ := h
-      cases h
-      obtain ⟨hw, hl, rfl⟩ := chunk_inv id (fun _ _ h => bytes_read_list h) hc
-      subst hw hl
-      exact ⟨by simpa [wellFormed, Str.fits, Str.chunks] using hf,
-        by simp [serialize, Str.serialize, Str.serialize.chunk, hhead]⟩
+    -- Strings
     · rename_i _ _ hmt
-      obtain ⟨h31, rfl⟩ := argument_none ha
-      have hib : ib = initial 2 31 := by rw [← initial_split ib, hmt, h31]
       rw [Except.bind_eq_ok] at h
-      obtain ⟨⟨cs, rest'⟩, hc, h⟩ := h
+      obtain ⟨⟨s, rest'⟩, hs, h⟩ := h
       cases h
-      obtain ⟨hf, rfl⟩ := chunks_inv id (fun _ _ h => bytes_read_list h) 2 _ _ _ _ hc
-      exact ⟨by simpa [wellFormed] using hf, by simp [serialize, Str.serialize, hib]⟩
-    -- Text strings
-    · rename_i _ _ w n hmt
-      obtain ⟨hf, hhead⟩ := head_of_argument ha
-      rw [hmt] at hhead
-      rw [Except.bind_eq_ok] at h
-      obtain ⟨⟨c, rest'⟩, hc, h⟩ := h
-      cases h
-      obtain ⟨hw, hl, rfl⟩ := chunk_inv utf8 (fun _ _ h => bytes_read_text h) hc
-      subst hw hl
-      exact ⟨by simpa [wellFormed, Str.fits, Str.chunks] using hf,
-        by simp [serialize, Str.serialize, Str.serialize.chunk, hhead]⟩
+      exact str_inv id (fun _ _ h => bytes_read_list h) hmt ha hs
     · rename_i _ _ hmt
-      obtain ⟨h31, rfl⟩ := argument_none ha
-      have hib : ib = initial 3 31 := by rw [← initial_split ib, hmt, h31]
       rw [Except.bind_eq_ok] at h
-      obtain ⟨⟨cs, rest'⟩, hc, h⟩ := h
+      obtain ⟨⟨s, rest'⟩, hs, h⟩ := h
       cases h
-      obtain ⟨hf, rfl⟩ := chunks_inv utf8 (fun _ _ h => bytes_read_text h) 3 _ _ _ _ hc
-      exact ⟨by simpa [wellFormed] using hf, by simp [serialize, Str.serialize, hib]⟩
+      exact str_inv utf8 (fun _ _ h => bytes_read_text h) hmt ha hs
     -- Arrays
     · rename_i _ _ w n hmt
       obtain ⟨hf, hhead⟩ := head_of_argument ha
