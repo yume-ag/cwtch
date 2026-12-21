@@ -32,6 +32,50 @@
       optionalPkg = flake: name: system:
         nixpkgs.lib.optional ((flake.packages or { }) ? ${system}) flake.packages.${system}.${name};
     in {
+      # The cwtch command-line tool: `nix build`, `nix run . -- <args>`.
+      # It builds with nixpkgs' Lean rather than elan, so nixpkgs' lean4 must
+      # match ./lean-toolchain (the build checks this). The project has no
+      # Lake dependencies, so nothing is fetched at build time.
+      packages = forAllSystems (system: pkgs: rec {
+        default = cwtch;
+        cwtch = pkgs.stdenv.mkDerivation {
+          pname = "cwtch";
+          version = "0.1.0";
+          src = nixpkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = nixpkgs.lib.fileset.unions [
+              ./lakefile.toml
+              ./lake-manifest.json
+              ./lean-toolchain
+              ./Main.lean
+              ./Cwtch.lean
+              ./Cwtch
+            ];
+          };
+          nativeBuildInputs = [ pkgs.lean4 ];
+          buildPhase = ''
+            runHook preBuild
+            toolchain="leanprover/lean4:v${pkgs.lean4.version}"
+            if [ "$(cat lean-toolchain)" != "$toolchain" ]; then
+              echo "lean-toolchain is $(cat lean-toolchain), but nixpkgs has $toolchain" >&2
+              exit 1
+            fi
+            export HOME=$TMPDIR
+            lake build cwtch
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            install -Dm755 .lake/build/bin/cwtch $out/bin/cwtch
+            runHook postInstall
+          '';
+          meta = {
+            description = "CDDL in Lean, with verified tooling";
+            mainProgram = "cwtch";
+          };
+        };
+      });
+
       # elan reads ./lean-toolchain and fetches the pinned Lean release,
       # so Lake stays in charge of the toolchain.
       devShells = forAllSystems (system: pkgs: {

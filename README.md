@@ -407,5 +407,15 @@ lake test
 lake build cwtch
 ```
 
+To build just the `cwtch` tool with Nix, without the dev shell:
+
+```
+nix build              # result/bin/cwtch
+nix run . -- check example/sensor.cddl
+```
+
+This uses nixpkgs' Lean, which must match `lean-toolchain`; the build stops
+with an error if they differ.
+
 The Lean version is pinned in `lean-toolchain` (v4.35.0, the version
 lean-prism supports).
