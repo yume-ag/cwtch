@@ -4,7 +4,7 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted. Not yet implemented.
+Accepted. In progress: `Encoded` (Cwytch/CBOR/Encoded.lean).
 
 ## Context
 
@@ -47,9 +47,12 @@ unproved.
   * definite or indefinite length for arrays, maps and strings, and for an
     indefinite-length string its chunks, each with its own head;
   * map entries in the order they are written;
-  * the width of each float;
-  * whether a simple value is written in one byte or two, where both are
-    allowed.
+  * the width of each float.
+
+  A text string is split into chunks only between code points (RFC 8949
+  §3.2.3), so its chunks are strings. Simple values leave no choice: below 24
+  they are in the initial byte, from 32 in the byte after it, and nothing
+  else is well-formed (RFC 8949 §3.3).
 
   `forget : Encoded → CBOR` gives the value, and `serialize : Encoded →
   List UInt8` gives the bytes.

@@ -113,4 +113,44 @@ def diagOf (h : String) : Option String :=
 #guard enc (.float .double 0x3ff199999999999a) "fb3ff199999999999a"
 #guard !encodable (.float .half 0x10000)
 
+/-! ## Other encodings of the same items
+
+RFC 8949 Appendix A's indefinite-length examples, and arguments written
+longer than needed. Each is written as given, and the decoder reads it as
+its `forget`. -/
+
+open Encoded in
+/-- `e` serializes to `h` and decodes to `forget e`. -/
+def ser (e : Encoded) (h : String) : Bool :=
+  hexOf e.serialize == h &&
+    (decode ⟨e.serialize.toArray⟩).toOption.map toDiag == some (toDiag e.forget)
+
+#guard ser (.uint .w1 0) "1800"
+#guard ser (.uint .w8 1) "1b0000000000000001"
+#guard ser (.nint .w2 9) "390009"
+#guard ser (.tag .w4 1 (.uint .imm 0)) "da0000000100"
+#guard ser (.array .indefinite []) "9fff"
+open Encoded in
+#guard ser (.array .indefinite [uint .imm 1, array (.definite .imm) [uint .imm 2, uint .imm 3],
+    array .indefinite [uint .imm 4, uint .imm 5]]) "9f018202039f0405ffff"
+#guard ser (.array (.definite .w1) [.uint .imm 1]) "980101"
+#guard ser (.bytes (.indefinite [⟨.imm, [1, 2]⟩, ⟨.imm, [3, 4, 5]⟩])) "5f42010243030405ff"
+#guard ser (.bytes (.indefinite [])) "5fff"
+#guard ser (.text (.indefinite [⟨.imm, "strea"⟩, ⟨.imm, "ming"⟩])) "7f657374726561646d696e67ff"
+#guard ser (.text (.definite ⟨.w1, "a"⟩)) "780161"
+open Encoded in
+#guard ser (.map .indefinite [(text (.definite ⟨.imm, "a"⟩), uint .imm 1),
+    (text (.definite ⟨.imm, "b"⟩), array .indefinite [uint .imm 2, uint .imm 3])])
+  "bf61610161629f0203ffff"
+
+#guard (Encoded.uint .w1 255).wellFormed
+#guard !(Encoded.uint .imm 24).wellFormed
+#guard !(Encoded.uint .w1 256).wellFormed
+#guard !(Encoded.bytes (.indefinite [⟨.imm, List.replicate 24 0⟩])).wellFormed
+#guard !(Encoded.array (.definite .imm) [.simple 24]).wellFormed
+
+/-! Preferred serialization is what `encode` writes. -/
+example (v : CBOR) : (preferred v).serialize = encode v := serialize_preferred v
+example (v : CBOR) : (preferred v).forget = v := forget_preferred v
+
 end CBORTest
