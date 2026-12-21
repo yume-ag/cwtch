@@ -333,7 +333,7 @@ def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defa
     let verdict := checkRoot schema fuel v
     -- The encoding of the data, then of the CBOR its byte strings hold.
     let bad := match profile with
-      | some P => Strict.failures P schema enc (verdict == some true) allViolations fuel
+      | some P => Strict.failures P schema enc allViolations fuel
       | none => []
     if let f :: _ := bad then
       let failure := if verdict == some false then (annotate schema v fuel).firstFailure else none

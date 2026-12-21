@@ -5,7 +5,7 @@ import CwtchTest.Conway
 # Near misses
 -/
 
-open Cwtch NearMiss
+open Cwtch Derivation NearMiss
 
 namespace NearMissTest
 
@@ -49,7 +49,7 @@ def inner : Path := toA ++ [.tagged 24, .embedded false]
 and the kind of target. -/
 def siteList (S : Schema) (seed := 1) : List (String × String) :=
   match (Gen.generate S {} seed 1).valid[0]? with
-  | some v => (sites S v.1).map fun s => (s.path.label, match s.target with
+  | some v => (sites (Gen.Generated.derivation v)).map fun s => (s.path.label, match s.target with
     | .kind _ => "kind" | .prim _ => "prim" | .control .. => "control" | .bits _ => "bits" | .cbor _ => "cbor"
     | .tag _ => "tag" | .arrRun .. => "arrRun" | .repRun .. => "repRun" | .arrEnd _ => "arrEnd"
     | .mapEntry .. => "mapEntry" | .mapEnd => "mapEnd")
@@ -71,7 +71,7 @@ def siteList (S : Schema) (seed := 1) : List (String × String) :=
 the value. -/
 def pathsResolve (S : Schema) (count : Nat) : Bool :=
   (Gen.generate S {} 3 count).valid.all fun v =>
-    let ss := sites S v.1
+    let ss := sites (Gen.Generated.derivation v)
     !ss.isEmpty && ss.all fun s => (valueAt? v.1 s.path).isSome
 
 #guard pathsResolve (schema "p = {name: tstr, age: 0..150, ? email: tstr, * tstr => any}" "p") 20

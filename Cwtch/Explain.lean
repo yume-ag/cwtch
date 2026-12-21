@@ -1,5 +1,5 @@
-import Cwtch.Soundness
-import Cwtch.CBOR.Decode
+import Cwtch.Derivation
+import Cwtch.Json
 
 /-!
 # Annotated data
@@ -54,9 +54,6 @@ structure Annot where
 def Annot.failed (a : Annot) : Bool := a.status matches .fail _
 
 /-! ## Describing types and data -/
-
-def shorten (s : String) (n : Nat := 60) : String :=
-  if s.length ≤ n then s else (s.take n).toString ++ "…"
 
 def plural (n : Nat) (one : String) (many : String := one ++ "s") : String :=
   s!"{n} {if n == 1 then one else many}"
@@ -168,11 +165,6 @@ def outOfFuelMsg : String :=
 
 def unchecked (label : String) (v : CBOR) : Annot := { label, value := v.short, status := .unchecked }
 
-/-- A map key in a message. -/
-def keyText (k : CBOR) : String := shorten (CBOR.toDiag k) 30
-
-def keyLabel (k : CBOR) : String := s!"[{keyText k}]"
-
 /-- Where a map in `v` has a key twice (ADR 0011), as annotated data labelled
 `label`: the parts on the way down, failing, and the map, saying which key.
 `none` if every map in `v` has distinct keys. -/
@@ -200,12 +192,6 @@ which leftover item to blame on which repetition, the note about narrower
 floats.
 -/
 
-/-- The alternatives a choice tried, flattened, each with its derivation. -/
-partial def Matches.altLeaves {S : Schema} {t : Ty} {v : CBOR} {b : Bool} :
-    Matches S t v b → List ((t' : Ty) × (b' : Bool) × Matches S t' v b')
-  | .altR d1 d2 => d1.altLeaves ++ d2.altLeaves
-  | d => [⟨_, _, d⟩]
-
 /-- Whether matching got past the shape of the data (an array for an array
 type, and so on), so that the parts inside it are worth showing. -/
 partial def Matches.shapeOk {S : Schema} {t : Ty} {v : CBOR} {b : Bool} : Matches S t v b → Bool
@@ -214,20 +200,6 @@ partial def Matches.shapeOk {S : Schema} {t : Ty} {v : CBOR} {b : Bool} : Matche
   | .andL d => d.shapeOk
   | .and d1 d2 => d1.shapeOk || d2.shapeOk
   | _ => false
-
-/-- The first bit a derivation of `.bits` finds not allowed. -/
-def BitsOk.firstBad? {S : Schema} {ctl : Ty} {ns : List Nat} {r : Bool} : BitsOk S ctl ns r → Option Nat
-  | .nil => none
-  | .ok _ d => d.firstBad?
-  | .bad (n := n) _ => some n
-
-/-- The items a repeated entry took, and the item that stopped it, if one did. -/
-partial def ArrReps.items {S : Schema} {t : Ty} {allow : Option Nat} {xs : List CBOR} {k : Nat}
-    {rest : List CBOR} : ArrReps S t allow xs k rest →
-      List ((x : CBOR) × Matches S t x true) × Option ((x : CBOR) × Matches S t x false)
-  | .full | .nil _ => ([], none)
-  | .stop _ dx => ([], some ⟨_, dx⟩)
-  | .step _ dx d => let (is, s) := d.items; (⟨_, dx⟩ :: is, s)
 
 /-- A repetition that stopped at an item it doesn't match: the item's index,
 the item as the repetition saw it (if it got to it), and what to say if the
@@ -257,38 +229,6 @@ def ArrView.append (a b : ArrView) : ArrView :=
   { items := a.items ++ b.items, consumed := a.consumed + b.consumed, err := b.err, wanted := b.wanted,
     stops := a.stops ++ b.stops }
 
-/-- A member a pick looked at: where it is among the members it picked from,
-and the derivation for its value against the entry's value type. -/
-structure PickedMember (S : Schema) (v : Ty) (ok : Bool) where
-  idx : Nat
-  key : CBOR
-  value : CBOR
-  d : Matches S v value ok
-
-def PickedMember.shift {S : Schema} {v : Ty} {ok : Bool} (m : PickedMember S v ok) :
-    PickedMember S v ok := { m with idx := m.idx + 1 }
-
-/-- The member a pick took. -/
-def MapPick.hit? {S : Schema} {k v : Ty} {cut : Bool} {kvs : List (CBOR × CBOR)} {r : PickOut} :
-    MapPick S k v cut kvs r → Option (PickedMember S v true)
-  | .hit (a := a) _ dv => some ⟨0, a, _, dv⟩
-  | .skipKey _ d | .skipValue _ _ d => d.hit?.map (·.shift)
-  | _ => none
-
-/-- The member whose key matched, with a cut, but whose value didn't. -/
-def MapPick.cutAt? {S : Schema} {k v : Ty} {cut : Bool} {kvs : List (CBOR × CBOR)} {r : PickOut} :
-    MapPick S k v cut kvs r → Option (PickedMember S v false)
-  | .cut (a := a) _ dv => some ⟨0, a, _, dv⟩
-  | .skipKey _ d | .skipValue _ _ d => d.cutAt?.map (·.shift)
-  | _ => none
-
-/-- The first member whose key matched but whose value didn't: for a pick
-that found nothing, the likely culprit. -/
-def MapPick.culprit? {S : Schema} {k v : Ty} {cut : Bool} {kvs : List (CBOR × CBOR)} {r : PickOut} :
-    MapPick S k v cut kvs r → Option (PickedMember S v false)
-  | .skipValue (a := a) _ dv _ => some ⟨0, a, _, dv⟩
-  | .skipKey _ d => d.culprit?.map (·.shift)
-  | _ => none
 
 /-- What a map group's derivation says about the members: those it picked,
 annotated, the members left, and why it failed, if it did. -/
@@ -618,5 +558,19 @@ where
     | .unchecked, .unchecked => true
     | .ok, .ok => true
     | _, _ => false
+
+/-- An annotated tree as JSON: each node's `label`, `value`, `key` (for a map
+member), `rules`, `ty`, `status` (`ok`, `fail` or `unchecked`), `reason` (for
+a failure) and `children`. -/
+partial def Annot.toJson (a : Annot) : Json :=
+  let (status, reason) := match a.status with
+    | .ok => ("ok", none)
+    | .fail m => ("fail", some m)
+    | .unchecked => ("unchecked", none)
+  Json.objOpt
+    [ ("label", some (.str a.label)), ("value", some (.str a.value)),
+      ("key", a.key.map .str), ("rules", some (.arr (a.rules.map .str))),
+      ("ty", a.ty.map .str), ("status", some (.str status)), ("reason", reason.map .str),
+      ("children", some (.arr (a.children.map Annot.toJson))) ]
 
 end Cwtch

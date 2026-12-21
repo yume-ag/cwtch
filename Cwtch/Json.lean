@@ -1,5 +1,3 @@
-import Cwtch.Explain
-
 /-!
 # JSON output
 
@@ -50,19 +48,5 @@ def objOpt (fields : List (String × Option Json)) : Json :=
   .obj (fields.filterMap fun (k, v) => v.map (k, ·))
 
 end Json
-
-/-- An annotated tree as JSON: each node's `label`, `value`, `key` (for a map
-member), `rules`, `ty`, `status` (`ok`, `fail` or `unchecked`), `reason` (for
-a failure) and `children`. -/
-partial def Annot.toJson (a : Annot) : Json :=
-  let (status, reason) := match a.status with
-    | .ok => ("ok", none)
-    | .fail m => ("fail", some m)
-    | .unchecked => ("unchecked", none)
-  Json.objOpt
-    [ ("label", some (.str a.label)), ("value", some (.str a.value)),
-      ("key", a.key.map .str), ("rules", some (.arr (a.rules.map .str))),
-      ("ty", a.ty.map .str), ("status", some (.str status)), ("reason", reason.map .str),
-      ("children", some (.arr (a.children.map Annot.toJson))) ]
 
 end Cwtch

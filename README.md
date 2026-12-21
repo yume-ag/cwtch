@@ -43,7 +43,8 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004); `Valid`, which also requires distinct keys in every map (ADR 0011) |
 | `Cwtch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
 | `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
-| `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
+| `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism; so what the validator refuses is not valid (`not_valid_of_refused`) |
+| `Cwtch/Derivation.lean` | Reading derivations: the alternatives a choice tried, what a repetition or a map pick took; paths into a value; the sites of a valid value, each part with what it matched |
 | `Cwtch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
 | `Cwtch/Generate.lean` | Generating data for a rule from a seed; kept values come with a derivation |
 | `Cwtch/NearMiss.lean` | Near misses: valid data with one change, aimed by its derivation; kept values are proved not valid |

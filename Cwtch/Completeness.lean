@@ -647,4 +647,14 @@ theorem matches_deterministic {S : Schema} {t : Ty} {v : CBOR} {b₁ b₂ : Bool
   have := checkTy_le e₂ (Nat.le_add_left n₂ n₁)
   simp_all
 
+/-- A refused value is not valid: either a map in it has a key twice, or the
+validator's `false` is a derivation of `false` (soundness), and a value has only
+one outcome (determinism). -/
+theorem not_valid_of_refused {S : Schema} {fuel : Nat} {v : CBOR}
+    (h : checkRoot S fuel v = some false) : ¬ Valid S v := by
+  rintro ⟨hk, ⟨d⟩⟩
+  simp only [checkRoot, hk, ite_true] at h
+  have := matches_deterministic d ((sound S fuel).1 _ _ _ h)
+  simp at this
+
 end Cwtch
