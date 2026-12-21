@@ -295,22 +295,15 @@ def sound (S : Schema) : ∀ fuel,
     · intro g xs r h
       cases g with
       | empty => simp [arrG] at h; subst h; exact .empty
-      | entry o t =>
+      | entry o t | kv o _ t _ =>
         simp only [arrG, Option.bind_eq_bind] at h
         cases hr : arrReps (checkTy S fuel t) o.hi xs with
         | none => simp [hr] at h
         | some p =>
           obtain ⟨k, rest⟩ := p
           simp [hr] at h; subst h
-          exact .entry (arrReps_sound (fun x b hx => ihT _ _ _ hx) hr)
-      | kv o key t cut =>
-        simp only [arrG, Option.bind_eq_bind] at h
-        cases hr : arrReps (checkTy S fuel t) o.hi xs with
-        | none => simp [hr] at h
-        | some p =>
-          obtain ⟨k, rest⟩ := p
-          simp [hr] at h; subst h
-          exact .kv (arrReps_sound (fun x b hx => ihT _ _ _ hx) hr)
+          have d := arrReps_sound (fun x b hx => ihT _ _ _ hx) hr
+          first | exact .entry d | exact .kv d
       | seq a b =>
         simp only [arrG, Option.bind_eq_bind] at h
         cases ha : arrG S fuel a xs with
