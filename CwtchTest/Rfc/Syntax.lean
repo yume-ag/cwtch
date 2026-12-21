@@ -187,6 +187,16 @@ carries at most one control, so chained controls need parentheses). -/
 #guard parses "a = uint .ge 0 .le 10" == false
 #guard parses "a = (uint .ge 0) .le 10" == true
 
+-- A type in nested parentheses is still a type: `((t))` is `(t)` in
+-- parentheses, also as a key or a choice (`type2 = "(" S type S ")"`).
+#guard check "a = ((int)) / tstr" 1 matches .ok true
+#guard check "a = [((int)) / tstr]" (.array ["x"]) matches .ok true
+#guard check "a = {((int)) => tstr}" (.map [(1, "x")]) matches .ok true
+#guard check "a = {((int)) => tstr}" (.map [("y", "x")]) matches .ok false
+#guard check "a = (((uint)))" 1 matches .ok true
+-- Nested parentheses around a group of two are still a group.
+#guard check "a = [((uint, tstr))]" (.array [1, "x"]) matches .ok true
+
 -- EDN-only syntax (Appendix G) is not CDDL: embedded CBOR, string
 -- concatenation and slash comments are all rejected.
 #guard parses "a = <<1>>" == false

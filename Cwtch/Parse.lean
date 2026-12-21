@@ -506,9 +506,11 @@ def occur? : P (Option Occ) := do
 def genericOpen : P Bool := do
   if ← isChar '<' then token (bump); return true else return false
 
-/-- If a parenthesised group is just a type, that type. -/
+/-- If a parenthesised group is just a type, that type: `(t)`, or `((t))` and
+so on, which is the parenthesised type `(t)`. -/
 def Group0.asType? : Group0 → Option Type0
   | .choice [[.mk _ (.member none none t) _]] => some t
+  | .choice [[.mk _ (.group none g _) _]] => (asType? g).map (.ofType2 ∘ .paren)
   | _ => none
 
 mutual
