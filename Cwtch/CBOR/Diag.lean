@@ -79,3 +79,14 @@ partial def Encoded.toDiag : Encoded → String
   | e => CBOR.toDiag e.forget
 
 end Cwtch.CBOR
+
+namespace Cwtch
+
+/-- `s`, cut to `n` characters with an ellipsis if it is longer. -/
+def shorten (s : String) (n : Nat := 60) : String :=
+  if s.length ≤ n then s else (s.take n).toString ++ "…"
+
+/-- A map key in a message. -/
+def keyText (k : CBOR) : String := shorten (CBOR.toDiag k) 30
+
+end Cwtch

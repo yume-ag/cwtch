@@ -242,6 +242,10 @@ def meetsOnly (h : String) (yes : List String) : Bool :=
   some "byte 0, at $: the key 1 appears more than once (distinct keys)"
 #guard viol .canonical7049 "a201000100" ==
   some "byte 0, at $: the key 1 appears more than once (distinct keys)"
+/-! A long key twice is cut short in the message. -/
+#guard let entry := "7828" ++ String.join (List.replicate 40 "6b") ++ "00"
+  viol .deterministic ("a2" ++ entry ++ entry) ==
+  some "byte 0, at $: the key \"kkkkkkkkkkkkkkkkkkkkkkkkkkkkk… appears more than once (distinct keys)"
 /-! A key that breaks a rule itself: its path says so. -/
 #guard viol .preferred "a1180100" ==
   some "byte 1, at $<key 1>: the integer 1 is written in 2 bytes, where 1 byte would do (shortest arguments)"

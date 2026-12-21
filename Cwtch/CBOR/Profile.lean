@@ -296,7 +296,7 @@ def keys (P : Profile) (path : List Loc) (off : Nat) (kvs : List (Encoded × Enc
     Except Violation Unit := do
   order P path off kvs
   if P.distinctKeys && !CBOR.keysDistinct (Encoded.forgetPairs kvs) then
-    let k := ((CBOR.dupKey? (Encoded.forgetPairs kvs)).map toDiag).getD "?"
+    let k := ((CBOR.dupKey? (Encoded.forgetPairs kvs)).map keyText).getD "?"
     fail .distinctKeys path off s!"the key {k} appears more than once"
   else pure ()
 

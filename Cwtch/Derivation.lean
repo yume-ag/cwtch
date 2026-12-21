@@ -22,12 +22,6 @@ namespace Cwtch
 
 /-! ## Keys in labels -/
 
-def shorten (s : String) (n : Nat := 60) : String :=
-  if s.length ≤ n then s else (s.take n).toString ++ "…"
-
-/-- A map key in a message. -/
-def keyText (k : CBOR) : String := shorten (CBOR.toDiag k) 30
-
 def keyLabel (k : CBOR) : String := s!"[{keyText k}]"
 
 /-! ## Reading derivations -/
