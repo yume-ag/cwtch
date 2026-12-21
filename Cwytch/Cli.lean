@@ -20,7 +20,8 @@ cwytch check    SCHEMA...
 cwytch format   SCHEMA...
 cwytch rules    SCHEMA...
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
-                (--cbor DATA)... [--cbor-list FILE] SCHEMA...
+                [--encoding PROFILE [--all-violations]] (--cbor DATA)...
+                [--cbor-list FILE] SCHEMA...
 cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
                 [--invalid [--coverage]] [--variants] [--encoding PROFILE]
                 [--format text|json] [--out DIR] SCHEMA...
@@ -42,8 +43,8 @@ Usage:
   cwytch rules    SCHEMA...   List the rules of a schema, and whether each can
                               be used for validation.
   cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
-                  [--encoding PROFILE] (--cbor DATA)... [--cbor-list FILE]
-                  SCHEMA...
+                  [--encoding PROFILE [--all-violations]] (--cbor DATA)...
+                  [--cbor-list FILE] SCHEMA...
                               Check CBOR data against a rule (by default the
                               first rule of the schema). If it doesn't match,
                               show where and why, on the parts of the data
@@ -93,6 +94,11 @@ Options:
                     the fields profile, encoding (rule, path, embedded,
                     offset, detail, part) and schema (valid, invalid or
                     unknown), with failure if it doesn't match.
+      --all-violations
+                    With --encoding, every part that breaks a rule, not
+                    only the first (in json, the field violations: rule,
+                    path, embedded, offset and detail of each). Embedded
+                    CBOR is checked even when the data itself breaks a rule.
       --fuel N      How far the validator may go before giving up (default
                     256). Deeply nested data may need more; a run that
                     gives up has no verdict (result unknown, exit status 2),
@@ -181,6 +187,7 @@ structure Opts where
   coverage : Bool := false
   out : Option String := none
   encoding : Option CBOR.Profile := none
+  allViolations : Bool := false
   files : Array String := #[]
 
 /-- The value of a numeric option. -/
@@ -206,6 +213,7 @@ def parseOpts : List String → Opts → Except String Opts
   | "--variants" :: rest, o => parseOpts rest { o with variants := true }
   | "--coverage" :: rest, o => parseOpts rest { o with coverage := true }
   | "--out" :: d :: rest, o => parseOpts rest { o with out := some d }
+  | "--all-violations" :: rest, o => parseOpts rest { o with allViolations := true }
   | "--encoding" :: p :: rest, o =>
     match CBOR.Profile.parse p with
     | .ok P => parseOpts rest { o with encoding := some P }
@@ -300,6 +308,8 @@ inductive Outcome where
   schema says (`none` for no verdict), with the first failure if it doesn't match. -/
   | encoding (profile : String) (f : Strict.EncodingFailure) (schema : Option Bool)
     (failure : Option (String × String))
+    -- With `--all-violations`: every part that breaks a rule, `f` first.
+    (all : List Strict.EncodingFailure)
   /-- The validator ran out of fuel, so there is no verdict: more fuel may give one. -/
   | unknown
   /-- It couldn't be read as CBOR, so there is no verdict. -/
@@ -309,7 +319,7 @@ inductive Outcome where
 within `fuel`. `full` keeps the whole tree; otherwise an invalid one is pruned
 to its failures. -/
 def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defaultFuel)
-    (profile : Option CBOR.Profile := none) : IO Outcome := do
+    (profile : Option CBOR.Profile := none) (allViolations := false) : IO Outcome := do
   let read : IO ByteArray := if path == "-" then do readAll (← IO.getStdin) else IO.FS.readBinFile path
   let raw ← match ← read.toBaseIO with
     | .ok b => pure b
@@ -322,12 +332,12 @@ def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defa
     let v := enc.forget
     let verdict := checkTy schema fuel (.ref schema.root []) v
     -- The encoding of the data, then of the CBOR its byte strings hold.
-    let bad := profile.bind fun P =>
-      (Strict.topLevel P enc).orElse fun _ =>
-        if verdict == some true then Strict.embeddedFailure P schema v fuel else none
-    if let some f := bad then
+    let bad := match profile with
+      | some P => Strict.failures P schema enc (verdict == some true) allViolations fuel
+      | none => []
+    if let f :: _ := bad then
       let failure := if verdict == some false then (annotate schema v fuel).firstFailure else none
-      return .encoding (profile.map (·.describe) |>.getD "") f verdict failure
+      return .encoding (profile.map (·.describe) |>.getD "") f verdict failure (if allViolations then bad else [])
     match verdict with
     | some true => return .valid (if full then some (annotate schema v fuel) else none)
     | some false =>
@@ -344,13 +354,16 @@ def Outcome.toJson (path root : String) (full : Bool) : Outcome → Json
     Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "invalid")),
       ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)]),
       ("tree", if full then some tree.toJson else none)]
-  | .encoding profile f schema failure =>
-    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "encoding")),
-      ("profile", some (.str profile)),
-      ("encoding", some (Json.objOpt [("rule", some (.str f.violation.rule.name)),
+  | .encoding profile f schema failure all =>
+    let violation (f : Strict.EncodingFailure) (part : Bool) : Json :=
+      Json.objOpt [("rule", some (.str f.violation.rule.name)),
         ("path", some (.str f.location)), ("embedded", f.embedded.map .str),
         ("offset", some (.num f.violation.offset)), ("detail", some (.str f.violation.detail)),
-        ("part", f.part.map .str)])),
+        ("part", if part then f.part.get.map .str else none)]
+    Json.objOpt [("file", some (.str path)), ("rule", some (.str root)), ("result", some (.str "encoding")),
+      ("profile", some (.str profile)),
+      ("encoding", some (violation f true)),
+      ("violations", if all.isEmpty then none else some (.arr (all.map (violation · false)))),
       ("schema", some (.str (match schema with
         | some true => "valid" | some false => "invalid" | none => "unknown"))),
       ("failure", failure.map fun (p, m) => .obj [("path", .str p), ("reason", .str m)])]
@@ -394,7 +407,7 @@ def validate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
   let mut code : UInt32 := 0
   for path in paths do
-    let out ← checkInput schema o.hex o.annotate path o.fuel o.encoding
+    let out ← checkInput schema o.hex o.annotate path o.fuel o.encoding o.allViolations
     match o.format with
     | .json => IO.println (out.toJson path root o.annotate).render
     | .text =>
@@ -409,13 +422,21 @@ def validate (o : Opts) : CliM Unit := do
         IO.println s!"invalid: {path} does not match {root}{first}\n\n{tree.render}"
         -- Set the next input apart from the tree.
         if paths.size > 1 then IO.println ""
-      | .encoding profile f schema failure =>
+      | .encoding profile f schema failure all =>
         let v := f.violation
         let place := match f.embedded with
           | some p => s!"in the CBOR in the byte string at {p}, byte {v.offset} of it"
           | none => s!"byte {v.offset}"
         IO.println s!"encoding: {path} isn't written as {profile} requires\n  {place}, at {f.location}: {v.detail} ({v.rule.name})"
-        if let some part := f.part then IO.println s!"  the part: {shorten part 70}"
+        if let some part := f.part.get then IO.println s!"  the part: {shorten part 70}"
+        if all.length > 1 then
+          IO.println s!"  and {all.length - 1} more:"
+          for g in all.drop 1 do
+            let w := g.violation
+            let place := match g.embedded with
+              | some _ => s!"in embedded CBOR, byte {w.offset}"
+              | none => s!"byte {w.offset}"
+            IO.println s!"    {place}, at {g.location}: {w.detail} ({w.rule.name})"
         IO.println (match schema, failure with
           | some true, _ => s!"  apart from that, it matches {root}"
           | some false, some (p, m) => s!"  it doesn't match {root} either: at {p}: {m}"

@@ -159,7 +159,8 @@ cwytch check    SCHEMA...   # report every problem in a schema
 cwytch format   SCHEMA...   # print a schema in a standard layout
 cwytch rules    SCHEMA...   # list rules, their kinds, and whether each is usable
 cwytch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
-                [--encoding PROFILE] (--cbor DATA)... [--cbor-list FILE] SCHEMA...
+                [--encoding PROFILE [--all-violations]] (--cbor DATA)...
+                [--cbor-list FILE] SCHEMA...
 cwytch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
                 [--invalid [--coverage]] [--format text|json] [--out DIR] SCHEMA...
 ```
@@ -216,6 +217,22 @@ encoding: envelope-unsorted.cbor isn't written as deterministic requires
 
 In JSON the object has `profile`, `encoding` (`rule`, `path`, `embedded`,
 `offset`, `detail`, `part`) and `schema` (`valid`, `invalid` or `unknown`).
+`--all-violations` lists every part that breaks a rule, not only the first
+(in JSON, `violations`), and checks embedded CBOR even when the data itself
+breaks a rule:
+
+```
+$ printf bf646e616d657f6141626461ff6361676519002aff \
+    | cwytch validate --hex --encoding preferred --all-violations --cbor - person.cddl
+encoding: - isn't written as preferred requires
+  byte 0, at $: a map has an indefinite length (definite lengths)
+  the part: {_ "name": (_ "A", "da"), "age": 42_1}
+  and 2 more:
+    byte 6, at $["name"]: a text string has an indefinite length (definite lengths)
+    byte 17, at $["age"]: the integer 42 is written in 3 bytes, where 2 bytes would do (shortest arguments)
+  apart from that, it matches person
+```
+
 So a data set can be sorted into data that is invalid, and data that is
 valid but written in a way a consumer may refuse.
 

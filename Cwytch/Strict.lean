@@ -22,8 +22,9 @@ structure EncodingFailure where
   start of that content. -/
   embedded : Option String := none
   violation : Violation
-  /-- The part, in diagnostic notation with encoding indicators. -/
-  part : Option String
+  /-- The part, in diagnostic notation with encoding indicators: worked out
+  only when shown. -/
+  part : Thunk (Option String)
   deriving Inhabited
 
 /-- Where the part is: its path, through the byte string it is in. -/
@@ -34,38 +35,47 @@ def EncodingFailure.location (f : EncodingFailure) : String :=
 
 /-- A violation in `e`, with the part it is about. -/
 def failureOf (e : Encoded) (v : Violation) : EncodingFailure :=
-  { violation := v, part := (e.at? v.path).map (·.toDiag) }
+  { violation := v, part := Thunk.mk fun _ => (e.at? v.path).map (·.toDiag) }
 
-/-- The first part of `e` that breaks a rule of `P`. -/
-def topLevel (P : Profile) (e : Encoded) : Option EncodingFailure :=
-  (P.firstViolation e).map (failureOf e)
+/-- Every part of `e` that breaks a rule of `P`, in order. -/
+def topLevel (P : Profile) (e : Encoded) : List EncodingFailure :=
+  (P.violations e).map (failureOf e)
 
-/-- The first part of the content `b` of a byte string under `.cbor` (or
+/-- Every part of the content `b` of a byte string under `.cbor` (or
 `.cborseq`, a sequence of items) that breaks a rule of `P`. -/
-def contentFailure (P : Profile) (seq : Bool) (b : List UInt8) : Option EncodingFailure :=
+def contentFailures (P : Profile) (seq : Bool) (b : List UInt8) : List EncodingFailure :=
   if seq then
     -- Read as `decodeContent` does, in an indefinite-length array that isn't
     -- part of the content: its items start at offset 0.
     match decodeEncodedList (0x9f :: (b ++ [0xff])) with
-    | .ok (e@(.array .indefinite xs)) =>
-      match checkList P [] 0 0 xs with
-      | .error v => some (failureOf e v)
-      | .ok _ => none
-    | _ => none
+    | .ok (e@(.array .indefinite xs)) => (collectList P [] 0 0 xs).1.map (failureOf e)
+    | _ => []
   else
     match decodeEncodedList b with
     | .ok e => topLevel P e
-    | .error _ => none
+    | .error _ => []
 
-/-- The first part of CBOR embedded in `v` (which matches `S`) that breaks a
-rule of `P`. -/
-def embeddedFailure (P : Profile) (S : Schema) (v : CBOR) (fuel : Nat) : Option EncodingFailure :=
-  (NearMiss.sites S v fuel).findSome? fun site =>
+/-- Every part of the CBOR embedded in `v` (which matches `S`) that breaks a
+rule of `P`, byte string by byte string. -/
+def embeddedFailures (P : Profile) (S : Schema) (v : CBOR) (fuel : Nat) : List EncodingFailure :=
+  (NearMiss.sites S v fuel).flatMap fun site =>
     match site.target with
     | .cbor seq =>
       match NearMiss.valueAt? v site.path with
-      | some (.bytes b) => (contentFailure P seq b).map ({ · with embedded := some site.path.label })
-      | _ => none
-    | _ => none
+      | some (.bytes b) => (contentFailures P seq b).map ({ · with embedded := some site.path.label })
+      | _ => []
+    | _ => []
+
+/-- The parts of the data `e` that break a rule of `P`, then of the CBOR its
+byte strings hold, which is checked only if `S` accepts the data (`valid`):
+all of them, or only the first (`all = false`), for which embedded CBOR is
+looked at only if the data itself keeps the rules. -/
+def failures (P : Profile) (S : Schema) (e : Encoded) (valid all : Bool) (fuel : Nat) :
+    List EncodingFailure :=
+  let top := topLevel P e
+  if !all && !top.isEmpty then top.take 1
+  else
+    let fs := top ++ if valid then embeddedFailures P S e.forget fuel else []
+    if all then fs else fs.take 1
 
 end Cwytch.Strict

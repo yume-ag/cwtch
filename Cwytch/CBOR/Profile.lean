@@ -376,6 +376,58 @@ def checkPairs (P : Profile) (path : List PathStep) (i off : Nat) :
     pure (n + m + r)
 end
 
+/-- The violation a check of one part found, if any. -/
+def Check.found : Except Violation Unit → List Violation
+  | .error v => [v]
+  | .ok _ => []
+
+mutual
+/-- Every part of `e` (which starts at byte `off`, at `path`, kept in reverse)
+that breaks a rule of `P`, in the order they are written, and the number of
+bytes `e` takes: as `check`, but going on past a violation. -/
+def collect (P : Profile) (path : List PathStep) (off : Nat) : Encoded → List Violation × Nat
+  | .uint w n => (Check.found (Check.arg P path off s!"the integer {n}" w n), 1 + w.bytes)
+  | .nint w n =>
+    (Check.found (Check.arg P path off s!"the negative integer's argument {n}" w n), 1 + w.bytes)
+  | .bytes s => (Check.found (Check.str P path off "a byte string" List.length s), (s.serialize 2 id).length)
+  | .text s => (Check.found (Check.str P path off "a text string" utf8Size s), (s.serialize 3 utf8).length)
+  | .array len xs =>
+    let h := (len.head 4 xs.length).length
+    let (vs, n) := collectList P path 0 (off + h) xs
+    (Check.found (Check.len P path off "an array" xs.length len) ++ vs, h + n + len.trailer.length)
+  | .map len kvs =>
+    let h := (len.head 5 kvs.length).length
+    let (vs, n) := collectPairs P path 0 (off + h) kvs
+    (Check.found (Check.len P path off "a map" kvs.length len) ++ Check.found (Check.keys P path off kvs) ++ vs,
+      h + n + len.trailer.length)
+  | .tag w t v =>
+    let (vs, n) := collect P (.tagged t :: path) (off + 1 + w.bytes) v
+    (Check.found (Check.arg P path off s!"the tag number {t}" w t) ++ vs, 1 + w.bytes + n)
+  | .float w bits => (Check.found (Check.float P path off w bits), 1 + w.bytes)
+  | .simple n => ([], if n < 24 then 1 else 2)
+  | .bool _ | .null | .undefined => ([], 1)
+
+def collectList (P : Profile) (path : List PathStep) (i off : Nat) : List Encoded → List Violation × Nat
+  | [] => ([], 0)
+  | x :: xs =>
+    let (vs, n) := collect P (.item i :: path) off x
+    let (ws, m) := collectList P path (i + 1) (off + n) xs
+    (vs ++ ws, n + m)
+
+def collectPairs (P : Profile) (path : List PathStep) (i off : Nat) :
+    List (Encoded × Encoded) → List Violation × Nat
+  | [] => ([], 0)
+  | (k, v) :: kvs =>
+    let (vs, n) := collect P (.key i k.forget :: path) off k
+    let (ws, m) := collect P (.value i k.forget :: path) (off + n) v
+    let (us, r) := collectPairs P path (i + 1) (off + n + m) kvs
+    (vs ++ ws ++ us, n + m + r)
+end
+
+/-- Every part of `e` that breaks a rule of `P`, in the order they are
+written; the first is `firstViolation`'s. -/
+def Profile.violations (P : Profile) (e : Encoded) : List Violation := (collect P [] 0 e).1
+
 /-- The part of `e` at `path` (root first). -/
 def Encoded.at? : Encoded → List PathStep → Option Encoded
   | e, [] => some e
