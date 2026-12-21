@@ -4,8 +4,9 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted. In progress: `Encoded` (Cwytch/CBOR/Encoded.lean) and the decoder
-(Cwytch/CBOR/Decode.lean, RoundTrip.lean) are done.
+Accepted. In progress: `Encoded` (Cwytch/CBOR/Encoded.lean), the decoder
+(Cwytch/CBOR/Decode.lean, RoundTrip.lean) and profiles (Cwytch/CBOR/Profile.lean)
+are done.
 
 ## Context
 

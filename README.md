@@ -35,6 +35,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwytch/CBOR/Decode.lean` | A decoder from the binary encoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
 | `Cwytch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
 | `Cwytch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
+| `Cwytch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `check`, which finds the first part that breaks one, proved to agree with `meets` |
 | `Cwytch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
 | `Cwytch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
 | `Cwytch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |

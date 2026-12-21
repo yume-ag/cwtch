@@ -198,3 +198,72 @@ example (v : CBOR) : (preferred v).serialize = encode v := serialize_preferred v
 example (v : CBOR) : (preferred v).forget = v := forget_preferred v
 
 end CBORTest
+
+namespace CBORTest
+
+/-! ## Encoding profiles -/
+
+/-- The first part of the item `h` that breaks a rule of `p`, as a message. -/
+def viol (p : Profile) (h : String) : Option String :=
+  match decodeEncoded (bytesOf h) with
+  | .ok e => (p.firstViolation e).map toString
+  | .error _ => some "doesn't decode"
+
+/-- `h` meets the named profiles in `yes`, and not the others. -/
+def meetsOnly (h : String) (yes : List String) : Bool :=
+  Profile.named.all fun (n, p) => (viol p h).isNone == yes.contains n
+
+#guard meetsOnly "01" ["well-formed", "preferred", "deterministic", "canonical-7049"]
+#guard viol .preferred "1800" ==
+  some "byte 0, at $: the integer 0 is written in 2 bytes, where 1 byte would do (shortest arguments)"
+#guard meetsOnly "1800" ["well-formed"]
+#guard viol .preferred "9f01ff" ==
+  some "byte 0, at $: an array has an indefinite length (definite lengths)"
+#guard meetsOnly "9f01ff" ["well-formed"]
+-- {"a": [1, 0]}, the 0 written in two bytes.
+#guard viol .preferred "a1616182011800" ==
+  some "byte 5, at $[\"a\"][1]: the integer 0 is written in 2 bytes, where 1 byte would do (shortest arguments)"
+-- The second chunk's length is written in two bytes.
+#guard viol { shortestArgs := true } "5f4101580102ff" ==
+  some "byte 3, at $: the length of chunk 1 of a byte string 1 is written in 2 bytes, where 1 byte would do (shortest arguments)"
+#guard viol { shortestArgs := true } "d81800" == none
+#guard viol { shortestArgs := true } "d9001800" ==
+  some "byte 0, at $: the tag number 24 is written in 3 bytes, where 2 bytes would do (shortest arguments)"
+
+/-! Key order: {"b": 1, "a": 2} isn't sorted either way. -/
+#guard meetsOnly "a2616201616102" ["well-formed", "preferred"]
+#guard viol .deterministic "a2616201616102" ==
+  some "byte 0, at $: the key \"a\" (entry 1) comes after \"b\", but sorts before it (bytewise key order)"
+/-! {100: 0, -1: 0}: `18 64` sorts before `20` bytewise, but is longer. -/
+#guard meetsOnly "a21864002000" ["well-formed", "preferred", "deterministic"]
+#guard meetsOnly "a22000186400" ["well-formed", "preferred", "canonical-7049"]
+/-! A key twice: in order, but not distinct. -/
+#guard viol .deterministic "a201000100" ==
+  some "byte 0, at $: the key 1 appears more than once (distinct keys)"
+#guard viol .canonical7049 "a201000100" ==
+  some "byte 0, at $: the key 1 appears more than once (distinct keys)"
+/-! A key that breaks a rule itself: its path says so. -/
+#guard viol .preferred "a1180100" ==
+  some "byte 1, at $<key 1>: the integer 1 is written in 2 bytes, where 1 byte would do (shortest arguments)"
+
+/-! Floats: 1.5 fits a half. RFC 7049's canonical form leaves floats alone. -/
+#guard meetsOnly "f93e00" ["well-formed", "preferred", "deterministic", "canonical-7049"]
+#guard meetsOnly "fb3ff8000000000000" ["well-formed", "canonical-7049"]
+#guard viol .preferred "fb3ff8000000000000" ==
+  some "byte 0, at $: the float 1.5_3 is written as float64, but float16 holds it exactly (shortest floats)"
+-- 100000 is beyond a half.
+#guard (viol .preferred "fa47c35000").isNone
+#guard (viol .preferred "fb3ff199999999999a").isNone
+-- A NaN is narrowed only if its payload survives.
+#guard (viol .preferred "fb7ff8000000000000").isSome
+#guard (viol .preferred "fb7ff8000000000001").isNone
+#guard (viol .preferred "fa7fc00000").isSome
+
+/-! What `encode` writes meets preferred serialization's rules for lengths
+and arguments. -/
+example (v : CBOR) : meets { definite := true, shortestArgs := true } (preferred v) = true :=
+  meets_preferred v
+example (P : Profile) (e : Encoded) : P.firstViolation e = none ↔ meets P e = true :=
+  firstViolation_eq_none P e
+
+end CBORTest
