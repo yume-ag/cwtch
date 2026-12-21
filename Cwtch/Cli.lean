@@ -330,7 +330,7 @@ def checkInput (schema : Schema) (hex full : Bool) (path : String) (fuel := defa
   | .error e => return .error s!"it is not CBOR the validator can read: {e}"
   | .ok enc =>
     let v := enc.forget
-    let verdict := checkTy schema fuel (.ref schema.root []) v
+    let verdict := checkRoot schema fuel v
     -- The encoding of the data, then of the CBOR its byte strings hold.
     let bad := match profile with
       | some P => Strict.failures P schema enc (verdict == some true) allViolations fuel
@@ -490,7 +490,7 @@ def writeIn (P? : Option CBOR.Profile) (schema : Schema) (fuel : Nat) (want : Op
   | some P =>
     let e := P.write v
     if e.wellFormed && CBOR.meets P e &&
-        (want.all fun b => checkTy schema fuel (.ref schema.root []) e.forget == some b) then
+        (want.all fun b => checkRoot schema fuel e.forget == some b) then
       some (e.serialize, e.forget)
     else none
 

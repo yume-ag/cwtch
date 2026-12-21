@@ -241,7 +241,7 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
       match v with
       | .bytes b =>
         match CBOR.decodeContent seq b with
-        | some w => checkTy S fuel inner w
+        | some w => if w.distinct then checkTy S fuel inner w else some false
         | none => some false
       | _ => some false
     | .ref n args =>
@@ -256,7 +256,7 @@ def checkTy (S : Schema) : Nat → Ty → CBOR → Option Bool
       | _ => some false
     | .map g =>
       match v with
-      | .map kvs => if CBOR.keysDistinct kvs then MapOut.done <$> mapG S fuel g kvs else some false
+      | .map kvs => MapOut.done <$> mapG S fuel g kvs
       | _ => some false
     | .tagIn num t =>
       match v with
@@ -322,8 +322,13 @@ end
 /-- Fuel used by `validate`. -/
 def defaultFuel : Nat := 256
 
-/-- Whether `v` matches the root of `S`, within `fuel`. -/
+/-- The outcome for `v` as a whole, within `fuel`: `false` if a map in it has
+a key twice (ADR 0011), otherwise whether it matches the root of `S`. -/
+def checkRoot (S : Schema) (fuel : Nat) (v : CBOR) : Option Bool :=
+  if v.distinct then checkTy S fuel (.ref S.root []) v else some false
+
+/-- Whether `v` is valid for `S`, within `fuel`. -/
 def validate (S : Schema) (v : CBOR) (fuel := defaultFuel) : Bool :=
-  checkTy S fuel (.ref S.root []) v == some true
+  checkRoot S fuel v == some true
 
 end Cwtch

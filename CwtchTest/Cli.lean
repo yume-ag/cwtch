@@ -120,6 +120,17 @@ def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO St
       "before it\",\"part\":\"{\\\"name\\\": \\\"Ada\\\", \\\"age\\\": 200}\"},\"schema\":\"invalid\"," ++
       "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
 
+-- A key twice is invalid even where `any` matches the map (ADR 0011): the
+-- command's verdict is `validate`'s.
+#eval show IO Unit from do
+  let .ok S := schemaOfText "a = [any]" | throw (IO.userError "no schema")
+  let path := ".lake/cli-test-duplicate-key.hex"
+  IO.FS.writeFile path "81a201010102"
+  let got := ((← checkInput S true false path).toJson "dup" "a" false).render
+  let want := "{\"file\":\"dup\",\"rule\":\"a\",\"result\":\"invalid\",\"failure\":{\"path\":\"$[0]\"," ++
+    "\"reason\":\"the key 1 appears more than once: a map's keys must be distinct (RFC 8949 §5.6)\"}}"
+  unless got == want do throw (IO.userError s!"got {got}\nwanted {want}")
+
 end CliTest
 
 namespace CliTest
@@ -131,7 +142,7 @@ namespace CliTest
     | throw (IO.userError "no schema")
   let yx : CBOR := .map [("y", 2), ("x", 1)]
   -- Valid as it is, but not with its keys sorted.
-  unless checkTy S defaultFuel (.ref S.root []) yx == some true do throw (IO.userError "yx")
+  unless checkRoot S defaultFuel yx == some true do throw (IO.userError "yx")
   unless (writeIn (some .deterministic) S defaultFuel (some true) yx).isNone do
     throw (IO.userError "sorted yx should be dropped")
   unless (writeIn (some .preferred) S defaultFuel (some true) yx).map (hex ·.1) ==

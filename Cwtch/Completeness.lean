@@ -185,7 +185,11 @@ theorem mono (S : Schema) : ∀ fuel,
           simp only [checkTy] at h ⊢
           cases hd : CBOR.decodeContent seq bs with
           | none => simpa [hd] using h
-          | some w => simp only [hd] at h ⊢; exact ihT m hle _ _ _ h
+          | some w =>
+            simp only [hd] at h ⊢
+            split at h
+            · rw [if_pos ‹_›]; exact ihT m hle _ _ _ h
+            · rw [if_neg ‹_›]; exact h
         | _ => simpa [checkTy] using h
       | ref n args =>
         simp only [checkTy] at h ⊢
@@ -215,11 +219,9 @@ theorem mono (S : Schema) : ∀ fuel,
         cases v with
         | map kvs =>
           simp only [checkTy] at h ⊢
-          cases hk : CBOR.keysDistinct kvs
-          · simpa [hk] using h
           cases hg : mapG S fuel g kvs with
-          | none => simp [hk, hg] at h
-          | some o => simp [hk, hg] at h; simp [ihM m hle _ _ _ hg, h]
+          | none => simp [hg] at h
+          | some o => simp [hg] at h; simp [ihM m hle _ _ _ hg, h]
         | _ => simpa [checkTy] using h
       | tagIn num t =>
         cases v with
@@ -383,10 +385,11 @@ theorem mapPick_found_length {fk fv : CBOR → Option Bool} {cut : Bool} :
 mutual
 theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, checkTy S n t v = some b
   | t, v, _, .prim h => ⟨1, by cases t <;> simp_all [Ty.isPrim, checkTy]⟩
-  | _, _, _, .cbor hd d => by
+  | _, _, _, .cbor hd hw d => by
     obtain ⟨n, hn⟩ := matches_complete d
-    exact ⟨n + 1, by simp [checkTy, hd, hn]⟩
+    exact ⟨n + 1, by simp [checkTy, hd, hw, hn]⟩
   | _, _, _, .cborUndecodable hd => ⟨1, by simp [checkTy, hd]⟩
+  | _, _, _, .cborDup hd hw => ⟨1, by simp [checkTy, hd, hw]⟩
   | _, v, _, .cborOther hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
   | _, _, _, .ref hty d => by
     obtain ⟨n, hn⟩ := matches_complete d
@@ -405,10 +408,9 @@ theorem matches_complete {S : Schema} : ∀ {t v b}, Matches S t v b → ∃ n, 
     obtain ⟨n, hn⟩ := arrMatch_complete d
     exact ⟨n + 1, by simp [checkTy, hn]⟩
   | _, v, _, .arrayOther hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
-  | _, _, _, .map hk d => by
+  | _, _, _, .map d => by
     obtain ⟨n, hn⟩ := mapMatch_complete d
-    exact ⟨n + 1, by simp [checkTy, hk, hn]⟩
-  | _, _, _, .mapDup hk => ⟨1, by simp [checkTy, hk]⟩
+    exact ⟨n + 1, by simp [checkTy, hn]⟩
   | _, v, _, .mapOther hv => ⟨1, by cases v <;> simp_all [checkTy]⟩
   | _, _, _, .tagIn hp d => by
     obtain ⟨n, hn⟩ := matches_complete d
@@ -638,9 +640,9 @@ end
 /-- Valid data is accepted, given enough fuel. -/
 theorem validate_complete {S : Schema} {v : CBOR} (h : Valid S v) :
     ∃ fuel, validate S v fuel = true := by
-  obtain ⟨d⟩ := h
+  obtain ⟨hk, ⟨d⟩⟩ := h
   obtain ⟨n, hn⟩ := matches_complete d
-  exact ⟨n, by simp [validate, hn]⟩
+  exact ⟨n, by simp [validate, checkRoot, hk, hn]⟩
 
 /-- The validator decides the semantics. -/
 theorem valid_iff_validate {S : Schema} {v : CBOR} :

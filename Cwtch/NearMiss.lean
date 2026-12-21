@@ -176,14 +176,14 @@ partial def _root_.Cwtch.Matches.sites {S : Schema} {t : Ty} {v : CBOR} {b : Boo
   here ++ match t, v, d with
   | .any, _, .prim _ => []
   | _, _, .prim _ => [site (.prim t)]
-  | .cborOf _ seq, _, .cbor _ dw => site (.cbor seq) :: dw.sites (path ++ [.embedded seq]) rule true
+  | .cborOf _ seq, _, .cbor _ _ dw => site (.cbor seq) :: dw.sites (path ++ [.embedded seq]) rule true
   | .ref n _, _, .ref _ d' => d'.sites path (some n) false
   | _, _, .altL d' => d'.sites path rule false
   | _, _, .altR _ d2 => d2.sites path rule false
   | _, .array xs, .array da =>
     let (sites, _) := da.sites path rule 0
     sites ++ [site (.arrEnd xs.length)]
-  | _, .map kvs, .map _ dm => dm.sites path rule kvs ++ [site .mapEnd]
+  | _, .map kvs, .map dm => dm.sites path rule kvs ++ [site .mapEnd]
   | .tagIn num _, .tag n _, .tagIn _ dw => site (.tag num) :: dw.sites (path ++ [.tagged n]) rule true
   | .and _ c, _, .and d1 d2 =>
     d1.sites path rule false ++ if c.isPrim then [site (.control t c)] else d2.sites path rule false
@@ -537,11 +537,13 @@ structure Case where
   relation : Relation
   deriving Inhabited
 
-/-- A refused value is not valid: the validator's `false` is a derivation of
-`false` (soundness), and a value has only one outcome (determinism). -/
+/-- A refused value is not valid: either a map in it has a key twice, or the
+validator's `false` is a derivation of `false` (soundness), and a value has only
+one outcome (determinism). -/
 theorem not_valid_of_refused {S : Schema} {fuel : Nat} {v : CBOR}
-    (h : checkTy S fuel (.ref S.root []) v = some false) : ¬ Valid S v := by
-  rintro ⟨d⟩
+    (h : checkRoot S fuel v = some false) : ¬ Valid S v := by
+  rintro ⟨hk, ⟨d⟩⟩
+  simp only [checkRoot, hk, if_true] at h
   have := matches_deterministic d ((sound S fuel).1 _ _ _ h)
   simp at this
 
@@ -582,7 +584,7 @@ structure Counts where
 /-- Near misses of the valid values of `S`, and what happened to the
 mutations tried. -/
 structure NearMisses (S : Schema) (fuel : Nat) where
-  cases : Array { c : Case // checkTy S fuel (.ref S.root []) c.value = some false ∧ writable c.value = true } := #[]
+  cases : Array { c : Case // checkRoot S fuel c.value = some false ∧ writable c.value = true } := #[]
   tally : Tally := {}
   /-- For each aim, what happened to its mutations. -/
   coverage : Std.HashMap Aim Counts := {}
@@ -629,7 +631,7 @@ def Run.try {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) : Run S fu
   if hw : writable m.value = false then (r, false) else
   let r := { r with seen := r.seen.insert bytes, out.tally.tried := r.out.tally.tried + 1 }
   let r := r.count m fun c => { c with tried := c.tried + 1 }
-  match h : checkTy S fuel (.ref S.root []) m.value with
+  match h : checkRoot S fuel m.value with
   | some true =>
     let r := r.count m fun c => { c with absorbed := c.absorbed + 1 }
     ({ r with out.tally.absorbed := r.out.tally.absorbed + 1 }, false)

@@ -61,6 +61,13 @@ def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := 
   "$#6.24: the bytes don't hold a CBOR item: byte 0: a break with no indefinite-length item to end"
 #guard first "sealed" (.tag 24 (.bytes (CBOR.encode (input 31)))) ==
   "$#6.24<cbor>[0]: expected 32 bytes, found 31"
+-- A key twice, wherever the map is, even where `any` matches it (ADR 0011).
+#guard first "meta" (.map [("kind", "a"), ("x", .map [(1, 1), (1, 2)])]) ==
+  "$[\"x\"]: the key 1 appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
+#guard first "meta" (.map [("kind", "a"), ("kind", "b")]) ==
+  "$: the key \"kind\" appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
+#guard first "sealed" (.tag 24 (.bytes (CBOR.encode (.map [(1, 1), (1, 2)])))) ==
+  "$#6.24<cbor>: the key 1 appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
 -- A choice: the alternative with the data's shape is the one explained.
 #guard first "either" (.array [1, "x"]) ==
   "$[1]: expected uint"

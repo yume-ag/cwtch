@@ -159,6 +159,23 @@ def keyText (k : CBOR) : String := shorten (CBOR.toDiag k) 30
 
 def keyLabel (k : CBOR) : String := s!"[{keyText k}]"
 
+/-- Where a map in `v` has a key twice (ADR 0011), as annotated data labelled
+`label`: the parts on the way down, failing, and the map, saying which key.
+`none` if every map in `v` has distinct keys. -/
+partial def dupAnnot? (label : String) (v : CBOR) : Option Annot :=
+  let node (msg : String) (children : List Annot := []) : Annot :=
+    { label, value := v.short, status := .fail msg, children }
+  let inside (c : Option Annot) := c.map fun a => node "" [a]
+  match v with
+  | .array xs => inside (xs.zipIdx.findSome? fun (x, i) => dupAnnot? s!"[{i}]" x)
+  | .map kvs =>
+    match CBOR.dupKey? kvs with
+    | some k =>
+      some (node s!"the key {CBOR.toDiag k} appears more than once: a map's keys must be distinct (RFC 8949 §5.6)")
+    | none => inside (kvs.findSome? fun (k, w) => dupAnnot? (keyLabel k) k <|> dupAnnot? (keyLabel k) w)
+  | .tag n w => inside (dupAnnot? s!"#6.{n}" w)
+  | _ => none
+
 /-! ## Building the tree
 
 An explanation is the derivation of the validator's outcome (`deriveRoot`),
@@ -179,7 +196,7 @@ partial def Matches.altLeaves {S : Schema} {t : Ty} {v : CBOR} {b : Bool} :
 type, and so on), so that the parts inside it are worth showing. -/
 partial def Matches.shapeOk {S : Schema} {t : Ty} {v : CBOR} {b : Bool} : Matches S t v b → Bool
   | .ref _ d => d.shapeOk
-  | .array _ | .map .. | .mapDup _ | .tagIn .. | .cbor .. | .cborUndecodable _ => true
+  | .array _ | .map .. | .tagIn .. | .cbor .. | .cborUndecodable _ | .cborDup .. => true
   | .andL d => d.shapeOk
   | .and d1 d2 => d1.shapeOk || d2.shapeOk
   | _ => false
@@ -301,7 +318,9 @@ partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : S
         "stands for the nearest double, which is a different number")
     else mismatch
   | _, _, .prim _ => mismatch
-  | _, .bytes _, .cbor _ dw => node "what the bytes hold doesn't match" [dw.annot "<cbor>" []]
+  | _, .bytes _, .cbor _ _ dw => node "what the bytes hold doesn't match" [dw.annot "<cbor>" []]
+  | _, .bytes _, .cborDup (w := w) _ _ =>
+    node "what the bytes hold is not valid CBOR: a map in it has a key twice" (dupAnnot? "<cbor>" w).toList
   | .cborOf _ seq, .bytes bs, .cborUndecodable _ =>
     node <| if seq then "the bytes don't hold a sequence of CBOR items"
       else match CBOR.decodeList bs with
@@ -346,12 +365,7 @@ partial def Matches.annot {S : Schema} {t : Ty} {v : CBOR} {b : Bool} (label : S
       let msg := if extra.isEmpty then "" else s!"{plural extra.length "item"} left over, from item {k}"
       node msg (r.items ++ extra)
   | _, _, .arrayOther _ => mismatch
-  | _, .map kvs, .mapDup _ =>
-    let what := match CBOR.dupKey? kvs with
-      | some k => s!"the key {CBOR.toDiag k} appears more than once"
-      | none => "two of its keys are equal"
-    node s!"{what}: a map's keys must be distinct (RFC 8949 §5.6)"
-  | _, .map _, .map _ dm =>
+  | _, .map _, .map dm =>
     let r := dm.view
     match r.err with
     | some e => node e (r.members ++ r.rest.map fun (k, v) => unchecked (keyLabel k) v)
@@ -519,6 +533,8 @@ partial def MapGReps.view {S : Schema} {g : Group} {lo : Nat} {allow : Option Na
 end
 /-- `v`, annotated against the root of `S`. -/
 def annotate (S : Schema) (v : CBOR) (fuel := defaultFuel) : Annot :=
+  -- A map with a key twice makes `v` invalid whatever it matches (ADR 0011).
+  if let some a := dupAnnot? "$" v then a else
   match deriveRoot S v fuel with
   | some ⟨_, d⟩ => d.annot "$" []
   -- Out of fuel: there is no derivation to show.

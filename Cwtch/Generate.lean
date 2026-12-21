@@ -448,7 +448,7 @@ theorem decode_of_writable {v : CBOR} (h : writable v = true) :
 
 /-- A value kept: valid, as the validator says, and writable. -/
 abbrev Kept (S : Schema) (fuel : Nat) :=
-  { v : CBOR // checkTy S fuel (.ref S.root []) v = some true ∧ writable v = true }
+  { v : CBOR // checkRoot S fuel v = some true ∧ writable v = true }
 
 /-- What generating gave: the values the validator accepts, each with that
 fact; the candidates it refuses, which the generative reading of the schema
@@ -462,11 +462,11 @@ structure Generated (S : Schema) (fuel : Nat) where
 
 /-- A value kept, with its derivation. -/
 def Generated.derivation {S : Schema} {fuel : Nat} (v : Kept S fuel) : Matches S (.ref S.root []) v.1 true :=
-  (sound S fuel).1 _ _ _ v.2.1
+  (sound S fuel).1 _ _ _ (checkRoot_eq_true.1 v.2.1).2
 
 /-- Every value kept is valid. -/
 theorem Generated.valid_of_kept {S : Schema} {fuel : Nat} (v : Kept S fuel) : Valid S v.1 :=
-  ⟨Generated.derivation v⟩
+  valid_of_checkRoot v.2.1
 
 /-- Every value kept, written as CBOR, reads back as itself. -/
 theorem Generated.decode_of_kept {S : Schema} {fuel : Nat} (v : Kept S fuel) :
@@ -491,7 +491,7 @@ def generate (S : Schema) (cfg : Config) (seed count : Nat) : Generated S cfg.fu
       seen := seen.insert bytes
       -- Not data: an integer of 2^64, say, for a `uint .size 9`.
       if hw : writable v = true then
-        match h : checkTy S cfg.fuel (.ref S.root []) v with
+        match h : checkRoot S cfg.fuel v with
         | some true => out := { out with valid := out.valid.push ⟨v, h, hw⟩ }
         | some false => out := { out with refused := out.refused.push v }
         | none => out := { out with unknown := out.unknown.push v }

@@ -111,6 +111,25 @@ where
 /-- Whether the keys of a map are distinct (RFC 8949 §5.6). -/
 def CBOR.keysDistinct (kvs : List (CBOR × CBOR)) : Bool := (CBOR.dupKey? kvs).isNone
 
+mutual
+/-- Whether every map in `v`, at any depth, keys included, has distinct keys:
+whether `v` is valid CBOR (RFC 8949 §5.6), whatever schema it is checked
+against (ADR 0011). -/
+def CBOR.distinct : CBOR → Bool
+  | .array xs => CBOR.distinctList xs
+  | .map kvs => CBOR.keysDistinct kvs && CBOR.distinctPairs kvs
+  | .tag _ v => CBOR.distinct v
+  | _ => true
+
+def CBOR.distinctList : List CBOR → Bool
+  | [] => true
+  | x :: xs => CBOR.distinct x && CBOR.distinctList xs
+
+def CBOR.distinctPairs : List (CBOR × CBOR) → Bool
+  | [] => true
+  | (k, v) :: kvs => CBOR.distinct k && CBOR.distinct v && CBOR.distinctPairs kvs
+end
+
 /-- Whether `v` equals `c` as `.eq` compares them (RFC 8610 §3.8.6): two numbers
 by value, whether integers or floats; anything else as `eqNested` does, with
 fuel beyond the depth of `c`. -/
@@ -230,10 +249,13 @@ def repsOut (o : Occ) : Option (Nat × List (CBOR × CBOR)) → MapOut
 mutual
 inductive Matches (S : Schema) : Ty → CBOR → Bool → Type
   | prim : t.isPrim = true → Matches S t v (primMatch t v)
-  /-- What a `.cbor` byte string holds is what the decoder reads from it. -/
-  | cbor : CBOR.decodeContent seq b = some w → Matches S inner w r →
+  /-- What a `.cbor` byte string holds is what the decoder reads from it. It is
+  a data item of its own, so it must be valid CBOR too (ADR 0011). -/
+  | cbor : CBOR.decodeContent seq b = some w → w.distinct = true → Matches S inner w r →
       Matches S (.cborOf inner seq) (.bytes b) r
   | cborUndecodable : CBOR.decodeContent seq b = none → Matches S (.cborOf inner seq) (.bytes b) false
+  | cborDup : CBOR.decodeContent seq b = some w → w.distinct = false →
+      Matches S (.cborOf inner seq) (.bytes b) false
   | cborOther : (∀ b, v ≠ .bytes b) → Matches S (.cborOf inner seq) v false
   | ref : S.type? n args = some t → Matches S t v r → Matches S (.ref n args) v r
   | refNone : S.type? n args = none → Matches S (.ref n args) v false
@@ -242,10 +264,7 @@ inductive Matches (S : Schema) : Ty → CBOR → Bool → Type
   | altR : Matches S a v false → Matches S b v r → Matches S (.alt a b) v r
   | array : ArrMatch S g xs o → Matches S (.array g) (.array xs) (arrDone o)
   | arrayOther : (∀ xs, v ≠ .array xs) → Matches S (.array g) v false
-  | map : CBOR.keysDistinct kvs = true → MapMatch S g kvs r → Matches S (.map g) (.map kvs) r.done
-  /-- A map with two equal keys is not valid CBOR (RFC 8949 §5.6), so it matches
-  no map type. -/
-  | mapDup : CBOR.keysDistinct kvs = false → Matches S (.map g) (.map kvs) false
+  | map : MapMatch S g kvs r → Matches S (.map g) (.map kvs) r.done
   | mapOther : (∀ kvs, v ≠ .map kvs) → Matches S (.map g) v false
   | tagIn : primMatch num (.uint n) = true → Matches S t v r → Matches S (.tagIn num t) (.tag n v) r
   | tagInOther : primMatch num (.uint n) = false → Matches S (.tagIn num t) (.tag n v) false
@@ -348,7 +367,11 @@ inductive MapGReps (S : Schema) : Group → Nat → Option Nat → List (CBOR ×
       MapGReps S g (lo - 1) (Occ.dec allow) kvs' r → MapGReps S g lo allow kvs r
 end
 
-/-- `v` is valid for the schema: it matches the root rule. -/
-def Valid (S : Schema) (v : CBOR) : Prop := Nonempty (Matches S (.ref S.root []) v true)
+/-- `v` is valid for the schema: it is valid CBOR, with distinct keys in every
+map (RFC 8949 §5.6), and it matches the root rule. Matching itself doesn't
+look at keys being distinct: it is a condition on the data, checked once
+(ADR 0011). -/
+def Valid (S : Schema) (v : CBOR) : Prop :=
+  v.distinct = true ∧ Nonempty (Matches S (.ref S.root []) v true)
 
 end Cwtch

@@ -116,6 +116,16 @@ nothing; bounds may be hex; array entry keys are documentation only. -/
 #guard check "a = {* any => any}" (.map [(1, 0), (.float .half 0x3c00, 0)]) matches .ok true
 #guard check "a = {* any => any}" (.map [(.float .half 0x3c00, 0), (.float .double 0x3ff0000000000000, 0)]) matches .ok false
 #guard check "a = {* any => any}" (.map [(.array [1, .map [("a", 0)]], 0), (.array [1, .map [("a", 0)]], 1)]) matches .ok false
+-- A map with a key twice isn't valid CBOR (RFC 8949 §5.6), wherever it is,
+-- whatever type matches it (ADR 0011): under `any`, `.eq`, `.ne` and in a key.
+#guard check "a = any" (.map [(1, 1), (1, 2)]) matches .ok false
+#guard check "a = [any]" (.array [.map [(1, 1), (1, 2)]]) matches .ok false
+#guard check "a = #6.1(any)" (.tag 1 (.array [.map [("k", 0), ("k", 0)]])) matches .ok false
+#guard check "a = any .ne 0" (.map [(1, 1), (1, 2)]) matches .ok false
+#guard check "a = {* any => any}" (.map [(.map [(1, 1), (1, 2)], 0)]) matches .ok false
+-- So is the content of a `.cbor` byte string.
+#guard check "a = bstr .cbor any" (.bytes (CBOR.encode (.map [(1, 1), (1, 2)]))) matches .ok false
+#guard check "a = bstr .cbor any" (.bytes (CBOR.encode (.map [(1, 1), (2, 2)]))) matches .ok true
 -- §3.5.3's pathological example, resolved first-in-map-order (ADR 0004).
 #guard check "a = {int => int, int => 6}" (.map [(3, 5), (4, 6)]) matches .ok true
 -- Reversed member order fails: the first pick takes `(4, 6)`, leaving 5 ≠ 6.

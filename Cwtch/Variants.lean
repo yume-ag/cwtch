@@ -64,7 +64,7 @@ structure Tally where
   deriving Inhabited, Repr
 
 structure Variants (S : Schema) (fuel : Nat) where
-  cases : Array { c : Case // checkTy S fuel (.ref S.root []) c.variant.encoded.forget = some true } := #[]
+  cases : Array { c : Case // checkRoot S fuel c.variant.encoded.forget = some true } := #[]
   tally : Tally := {}
   byKind : Std.HashMap String Nat := {}
 
@@ -73,7 +73,7 @@ structure Variants (S : Schema) (fuel : Nat) where
 structure Base (S : Schema) (fuel : Nat) where
   value : CBOR
   encoded : Encoded
-  valid : checkTy S fuel (.ref S.root []) encoded.forget = some true
+  valid : checkRoot S fuel encoded.forget = some true
 
 /-- Try a variant of `b`: whether it was kept. -/
 def Variants.try {S : Schema} {fuel : Nat} (r : Variants S fuel) (seen : Std.HashSet (List UInt8))
@@ -88,7 +88,7 @@ def Variants.try {S : Schema} {fuel : Nat} (r : Variants S fuel) (seen : Std.Has
   | some [] | some (_ :: _ :: _) => ({ r with tally.rules := r.tally.rules + 1 }, seen, false)
   | _ =>
     let broken := broken.bind (·.head?) |>.bind fun (n, Q) => (Q.firstViolation v.1.encoded).map (n, ·)
-    let keep (h : checkTy S fuel (.ref S.root []) v.1.encoded.forget = some true) :=
+    let keep (h : checkRoot S fuel v.1.encoded.forget = some true) :=
       let c : Case := { value := b.value, variant := v.1, meets := meetsNamed v.1.encoded, broken,
                         keeps := v.1.change.keeps }
       let kind := v.1.change.name
@@ -96,7 +96,7 @@ def Variants.try {S : Schema} {fuel : Nat} (r : Variants S fuel) (seen : Std.Has
         seen, true)
     if hk : v.1.change.keeps = true then
       keep (by rw [Variant.forget_of_mem v.2 hk]; exact b.valid)
-    else match h : checkTy S fuel (.ref S.root []) v.1.encoded.forget with
+    else match h : checkRoot S fuel v.1.encoded.forget with
       | some true => keep h
       | _ => ({ r with tally.verdict := r.tally.verdict + 1 }, seen, false)
 
@@ -108,7 +108,7 @@ def base {S : Schema} {fuel : Nat} (P? : Option Profile) (v : Kept S fuel) : Opt
   | some P =>
     let e := P.write v.1
     if hm : meets P e = true then
-      match h : checkTy S fuel (.ref S.root []) e.forget with
+      match h : checkRoot S fuel e.forget with
       | some true => some ⟨v.1, e, h⟩
       | _ => none
     else none
@@ -151,6 +151,6 @@ def variants (S : Schema) (cfg : Config) (P? : Option Profile) (seed count : Nat
 /-- Every variant decodes to a value the validator accepts. -/
 theorem Variants.valid {S : Schema} {fuel : Nat} (r : Variants S fuel) (i : Fin r.cases.size) :
     Valid S r.cases[i].1.variant.encoded.forget :=
-  ⟨(sound S fuel).1 _ _ _ r.cases[i].2⟩
+  valid_of_checkRoot r.cases[i].2
 
 end Cwtch.Variants

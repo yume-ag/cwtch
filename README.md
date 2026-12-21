@@ -40,7 +40,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/CBOR/Variant.lean` | Encoding variants: one change to how one item is written; changes to arguments, lengths and chunks keep the data item (`Change.forget_at`) |
 | `Cwtch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
 | `Cwtch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
-| `Cwtch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004) |
+| `Cwtch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004); `Valid`, which also requires distinct keys in every map (ADR 0011) |
 | `Cwtch/Validator.lean` | An executable validator, with fuel; a faster version of its map helper is swapped in by `@[csimp]`, proved equal (ADR 0003) |
 | `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism |
@@ -95,6 +95,9 @@ See `docs/adr/` for the reasoning behind the larger decisions.
   Generic rules stay generic in the AST (`Ty.param`), and arguments are
   substituted when a reference is unfolded. Parameters can bound ranges, and
   arguments can be groups (the rule is then instantiated by the resolver).
+* Maps must have distinct keys everywhere, as RFC 8949 §5.6 requires: data
+  with a key twice in any map, even one that `any` matches or that a `.cbor`
+  byte string holds, is invalid (ADR 0011).
 * Lexical rules: the ABNF of RFC 8610 Appendix B as RFC 9682 updates it,
   strictly: no tabs, no bare CRs, and a final comment needs its newline
   (ADR 0008).

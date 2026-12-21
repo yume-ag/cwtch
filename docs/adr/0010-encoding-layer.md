@@ -133,6 +133,7 @@ unproved.
   with them are not valid) and a rule that a strict decoder applies. Map
   values are lists of pairs and can hold duplicates; validation keeps its
   own handling, and the profile rule is for rejecting them at decoding.
+  (Later: validation requires distinct keys everywhere, see ADR 0011.)
 * **Integers and big numbers.** Some deterministic profiles require a plain
   integer instead of a bignum tag when the value fits. That equates two
   different data-model values (`2(h'01')` and `1`), so it is not a rule on

@@ -227,7 +227,10 @@ def sound (S : Schema) : ∀ fuel,
           simp only [checkTy] at h
           cases hd : CBOR.decodeContent seq bs with
           | none => simp [hd] at h; subst h; exact .cborUndecodable hd
-          | some w => simp [hd] at h; exact .cbor hd (ihT _ _ _ h)
+          | some w =>
+            cases hw : w.distinct
+            · simp [hd, hw] at h; subst h; exact .cborDup hd hw
+            · simp [hd, hw] at h; exact .cbor hd hw (ihT _ _ _ h)
         | _ => simp [checkTy] at h; subst h; exact .cborOther (by simp)
       | ref n args =>
         simp only [checkTy] at h
@@ -255,11 +258,9 @@ def sound (S : Schema) : ∀ fuel,
         cases v with
         | map kvs =>
           simp only [checkTy] at h
-          cases hk : CBOR.keysDistinct kvs
-          · simp [hk] at h; subst h; exact .mapDup hk
           cases hg : mapG S fuel g kvs with
-          | none => simp [hk, hg] at h
-          | some o => simp [hk, hg] at h; subst h; exact .map hk (ihM _ _ _ hg)
+          | none => simp [hg] at h
+          | some o => simp [hg] at h; subst h; exact .map (ihM _ _ _ hg)
         | _ => simp [checkTy] at h; subst h; exact .mapOther (by simp)
       | tagIn num t =>
         cases v with
@@ -372,10 +373,23 @@ def sound (S : Schema) : ∀ fuel,
         simp only [mapG] at h
         exact .rep (mapGReps_sound (fun _ _ hx => ihM _ _ _ hx) h)
 
+/-- `checkRoot` accepts exactly when keys are distinct and the root matches. -/
+theorem checkRoot_eq_true {S : Schema} {fuel : Nat} {v : CBOR} :
+    checkRoot S fuel v = some true ↔
+      v.distinct = true ∧ checkTy S fuel (.ref S.root []) v = some true := by
+  unfold checkRoot
+  split <;> simp_all
+
+/-- What `checkRoot` accepts is valid. -/
+theorem valid_of_checkRoot {S : Schema} {fuel : Nat} {v : CBOR} (h : checkRoot S fuel v = some true) :
+    Valid S v :=
+  have h := checkRoot_eq_true.1 h
+  ⟨h.1, ⟨(sound S fuel).1 _ _ _ h.2⟩⟩
+
 theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fuel = true) :
     Valid S v := by
   simp only [validate, beq_iff_eq] at h
-  exact ⟨(sound S fuel).1 _ _ _ h⟩
+  exact valid_of_checkRoot h
 
 /-! ## Derivations of what the validator did -/
 
