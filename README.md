@@ -31,10 +31,10 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | File | Contents |
 | --- | --- |
 | `Cwtch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
-| `Cwtch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization) |
+| `Cwtch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization): `encode v = serialize (preferred v)` |
 | `Cwtch/CBOR/Decode.lean` | A decoder from the binary encoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
 | `Cwtch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
-| `Cwtch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `preferred` with `serialize (preferred v) = encode v` |
+| `Cwtch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `writeWith`, the encoding every writer chooses (definite lengths, shortest arguments, keys sorted and floats narrowed on request), of which `preferred` is the one that keeps the data item |
 | `Cwtch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `check`, which finds the first part that breaks one, proved to agree with `meets` |
 | `Cwtch/CBOR/Write.lean` | Writing data in a profile: map entries sorted, floats narrowed; what is written keeps every rule but distinct keys (`meets_write`) |
 | `Cwtch/CBOR/Variant.lean` | Encoding variants: one change to how one item is written; changes to arguments, lengths and chunks keep the data item (`Change.forget_at`) |

@@ -73,7 +73,8 @@ unproved.
 * **The encoder is `serialize` of a chosen encoding.** `preferred : CBOR →
   Encoded` chooses preferred serialization, and the current encoder is
   `serialize ∘ preferred`. Its round-trip theorem becomes a corollary of the
-  general one.
+  general one. Writing in a profile is the same choice with map keys sorted
+  and floats narrowed (`writeWith`).
 * **Profiles are rules on `Encoded`, each decidable.** The rules:
   * definite lengths only;
   * shortest arguments;

@@ -1,4 +1,4 @@
-import Cwtch.CBOR.Encode
+import Cwtch.CBOR.Float
 
 /-!
 # Encoded data items
@@ -11,8 +11,13 @@ bytes.
 
 The well-formed encodings of a data item are the `Encoded` values that
 `forget` maps to it and whose arguments fit their widths (`wellFormed`).
-`preferred` is the one `Cwtch.CBOR.Encode` writes:
-`serialize (preferred v) = encode v`.
+
+`writeWith o narrow v` is the encoding of `v` that every writer uses:
+definite lengths and shortest arguments, map entries sorted in the key order
+`o`, and floats narrowed if `narrow`. `preferred` is `writeWith .any false`,
+preferred serialization without sorting keys or narrowing floats, which
+writes the data item itself (`forget_preferred`); `Cwtch.CBOR.Encode`
+serializes it.
 
 Simple values have no choice: below 24 they are in the initial byte, from 32
 in the byte after it, and anything else is not well-formed (RFC 8949 §3.3).
@@ -20,6 +25,18 @@ Neither do floats, whose width is part of the data item (ADR 0005).
 -/
 
 namespace Cwtch.CBOR
+
+/-- `n` as `k` bytes, most significant first (the low `8 * k` bits of `n`). -/
+def beBytes : Nat → Nat → List UInt8
+  | 0, _ => []
+  | k + 1, n => (n / 256 ^ k % 256).toUInt8 :: beBytes k n
+
+/-- The initial byte of an item: major type `mt`, additional information `ai`. -/
+def initial (mt ai : Nat) : UInt8 := (mt * 32 + ai).toUInt8
+
+theorem length_beBytes : ∀ k n : Nat, (beBytes k n).length = k
+  | 0, _ => rfl
+  | k + 1, n => by simp [beBytes, length_beBytes k n]
 
 /-- How an argument (an integer, a length or a tag number) is written: in
 the initial byte, or in 1, 2, 4 or 8 bytes after it. -/
@@ -239,160 +256,137 @@ end
 
 end Encoded
 
-/-! ## Preferred serialization -/
+/-! ## Map key order -/
+
+/-- How map keys must be ordered, by their encodings. -/
+inductive KeyOrder where
+  | any
+  /-- Bytewise lexicographic (RFC 8949 §4.2.1). -/
+  | bytewise
+  /-- Shorter first, then bytewise (RFC 7049 §3.9, RFC 8949 §4.2.3). -/
+  | lengthFirst
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Bytewise lexicographic order on encodings, a prefix first. -/
+def lexLe : List UInt8 → List UInt8 → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs => a < b || (a == b && lexLe as bs)
+
+namespace KeyOrder
+
+/-- Whether the encoding `a` may come before `b`. -/
+def le : KeyOrder → List UInt8 → List UInt8 → Bool
+  | any, _, _ => true
+  | bytewise, a, b => lexLe a b
+  | lengthFirst, a, b => a.length < b.length || (a.length == b.length && lexLe a b)
+
+/-- Whether a list of encodings is in this order. -/
+def sorted (o : KeyOrder) : List (List UInt8) → Bool
+  | a :: b :: rest => o.le a b && sorted o (b :: rest)
+  | _ => true
+
+/-- The first encoding (by index) that comes after one it should come before. -/
+def firstUnsorted (o : KeyOrder) : List (List UInt8) → Option Nat
+  | a :: b :: rest => if o.le a b then (firstUnsorted o (b :: rest)).map (· + 1) else some 1
+  | _ => none
+
+@[simp] theorem sorted_any : ∀ l : List (List UInt8), any.sorted l = true
+  | [] | [_] => rfl
+  | _ :: b :: rest => by simp [sorted, le, sorted_any (b :: rest)]
+
+def name : KeyOrder → String
+  | any => "any"
+  | bytewise => "bytewise"
+  | lengthFirst => "length-first"
+
+/-- Entries sorted by their keys' encodings, in the order `o`. -/
+def sortBy (o : KeyOrder) (kvs : List (Encoded × Encoded)) : List (Encoded × Encoded) :=
+  ((kvs.map fun kv => (kv.1.serialize, kv)).mergeSort fun a b => o.le a.1 b.1).map (·.2)
+
+/-- A map's entries in the order `o`, by their keys' encodings. -/
+def sortEntries (o : KeyOrder) (kvs : List (Encoded × Encoded)) : List (Encoded × Encoded) :=
+  match o with
+  | .any => kvs
+  | _ => o.sortBy kvs
+
+end KeyOrder
+
+/-! ## Writing data -/
 
 /-- A definite-length string with the shortest head. -/
 def Str.preferred {α : Type} (content : α → List UInt8) (a : α) : Str α :=
   .definite ⟨ArgWidth.shortest (content a).length, a⟩
 
 mutual
-/-- Preferred serialization (RFC 8949 §4.2.1, without sorting map keys):
-definite lengths and shortest arguments. -/
-def preferred : CBOR → Encoded
+/-- The encoding of `v` with definite lengths and shortest arguments, map
+entries sorted in the key order `o`, and if `narrow`, each float in the
+narrowest width that holds it. -/
+def writeWith (o : KeyOrder) (narrow : Bool) : CBOR → Encoded
   | .uint n => .uint (.shortest n) n
   | .nint n => .nint (.shortest n) n
   | .bytes b => .bytes (.preferred id b)
   | .text s => .text (.preferred utf8 s)
-  | .array xs => .array (.definite (.shortest xs.length)) (preferredList xs)
-  | .map kvs => .map (.definite (.shortest kvs.length)) (preferredPairs kvs)
-  | .tag t v => .tag (.shortest t) t (preferred v)
-  | .float w bits => .float w bits
+  | .array xs => .array (.definite (.shortest xs.length)) (writeWithList o narrow xs)
+  | .map kvs => .map (.definite (.shortest kvs.length)) (o.sortEntries (writeWithPairs o narrow kvs))
+  | .tag t v => .tag (.shortest t) t (writeWith o narrow v)
+  | .float w bits => if narrow then .float (w.narrowed bits).1 (w.narrowed bits).2 else .float w bits
   | .bool b => .bool b
   | .null => .null
   | .undefined => .undefined
   | .simple n => .simple n
 
-def preferredList : List CBOR → List Encoded
+def writeWithList (o : KeyOrder) (narrow : Bool) : List CBOR → List Encoded
   | [] => []
-  | x :: xs => preferred x :: preferredList xs
+  | x :: xs => writeWith o narrow x :: writeWithList o narrow xs
 
-def preferredPairs : List (CBOR × CBOR) → List (Encoded × Encoded)
+def writeWithPairs (o : KeyOrder) (narrow : Bool) : List (CBOR × CBOR) → List (Encoded × Encoded)
   | [] => []
-  | (k, v) :: kvs => (preferred k, preferred v) :: preferredPairs kvs
+  | (k, v) :: kvs => (writeWith o narrow k, writeWith o narrow v) :: writeWithPairs o narrow kvs
 end
 
-theorem length_preferredList (xs : List CBOR) : (preferredList xs).length = xs.length := by
-  induction xs <;> simp_all [preferredList]
+/-- Preferred serialization (RFC 8949 §4.2.1, without sorting map keys):
+definite lengths and shortest arguments. Floats keep their width. -/
+def preferred : CBOR → Encoded := writeWith .any false
 
-theorem length_preferredPairs (kvs : List (CBOR × CBOR)) :
-    (preferredPairs kvs).length = kvs.length := by
+theorem length_writeWithList (o : KeyOrder) (narrow : Bool) (xs : List CBOR) :
+    (writeWithList o narrow xs).length = xs.length := by
+  induction xs <;> simp_all [writeWithList]
+
+theorem length_writeWithPairs (o : KeyOrder) (narrow : Bool) (kvs : List (CBOR × CBOR)) :
+    (writeWithPairs o narrow kvs).length = kvs.length := by
   induction kvs with
-  | nil => simp [preferredPairs]
-  | cons kv kvs ih => obtain ⟨k, v⟩ := kv; simp [preferredPairs, ih]
-
-/-! ## Theorems -/
-
-/-- The head of `Encode` is the head with the shortest width. -/
-theorem head_eq_argHead (mt n : Nat) : head mt n = argHead mt (.shortest n) n := by
-  unfold head argHead ArgWidth.shortest
-  repeat' split
-  all_goals first | omega | simp [ArgWidth.ai, ArgWidth.bytes, beBytes]
-
-/-- The shortest width fits exactly the arguments that can be written. -/
-theorem fits_shortest (n : Nat) : (ArgWidth.shortest n).fits n = decide (n < 2 ^ 64) := by
-  unfold ArgWidth.shortest
-  repeat' split
-  all_goals simp_all [ArgWidth.fits, ArgWidth.bytes]
-  all_goals first | omega | rfl
+  | nil => rfl
+  | cons kv kvs ih => obtain ⟨k, v⟩ := kv; simp [writeWithPairs, ih]
 
 theorem length_utf8 (s : String) : (utf8 s).length = s.toUTF8.size := by
   simp [utf8]
 
 mutual
-/-- Preferred serialization encodes the item itself. -/
-theorem forget_preferred : ∀ v : CBOR, (preferred v).forget = v
+theorem forget_writeWith_any : ∀ v : CBOR, (writeWith .any false v).forget = v
   | .uint _ | .nint _ | .float _ _ | .bool _ | .null | .undefined | .simple _ => rfl
-  | .bytes b => by simp [preferred, Str.preferred, Encoded.forget, Str.content]
-  | .text s => by simp [preferred, Str.preferred, Encoded.forget, Str.content]
-  | .array xs => by simp [preferred, Encoded.forget, forgetList_preferredList xs]
-  | .map kvs => by simp [preferred, Encoded.forget, forgetPairs_preferredPairs kvs]
-  | .tag t v => by simp [preferred, Encoded.forget, forget_preferred v]
-
-theorem forgetList_preferredList : ∀ xs : List CBOR, Encoded.forgetList (preferredList xs) = xs
-  | [] => rfl
-  | x :: xs => by
-    simp [preferredList, Encoded.forgetList, forget_preferred x, forgetList_preferredList xs]
-
-theorem forgetPairs_preferredPairs :
-    ∀ kvs : List (CBOR × CBOR), Encoded.forgetPairs (preferredPairs kvs) = kvs
-  | [] => rfl
-  | (k, v) :: kvs => by
-    simp [preferredPairs, Encoded.forgetPairs, forget_preferred k, forget_preferred v,
-      forgetPairs_preferredPairs kvs]
-end
-
-mutual
-/-- Writing the preferred encoding is what `encode` does. -/
-theorem serialize_preferred : ∀ v : CBOR, (preferred v).serialize = encode v
-  | .uint n => by simp [preferred, Encoded.serialize, encode, head_eq_argHead]
-  | .nint n => by simp [preferred, Encoded.serialize, encode, head_eq_argHead]
-  | .bytes b => by
-    simp [preferred, Str.preferred, Encoded.serialize, Str.serialize, Str.serialize.chunk, encode,
-      head_eq_argHead]
-  | .text s => by
-    simp [preferred, Str.preferred, Encoded.serialize, Str.serialize, Str.serialize.chunk, encode,
-      head_eq_argHead, utf8]
-  | .array xs => by
-    simp [preferred, Encoded.serialize, encode, head_eq_argHead, Length.head, Length.trailer,
-      length_preferredList, serializeList_preferredList xs]
+  | .bytes b => by simp [writeWith, Str.preferred, Encoded.forget, Str.content]
+  | .text s => by simp [writeWith, Str.preferred, Encoded.forget, Str.content]
+  | .array xs => by simp [writeWith, Encoded.forget, forgetList_writeWithList xs]
   | .map kvs => by
-    simp [preferred, Encoded.serialize, encode, head_eq_argHead, Length.head, Length.trailer,
-      length_preferredPairs, serializePairs_preferredPairs kvs]
-  | .tag t v => by simp [preferred, Encoded.serialize, encode, head_eq_argHead, serialize_preferred v]
-  | .float _ _ => rfl
-  | .bool b => by cases b <;> rfl
-  | .null | .undefined => rfl
-  | .simple _ => rfl
+    simp [writeWith, KeyOrder.sortEntries, Encoded.forget, forgetPairs_writeWithPairs kvs]
+  | .tag t v => by simp [writeWith, Encoded.forget, forget_writeWith_any v]
 
-theorem serializeList_preferredList :
-    ∀ xs : List CBOR, Encoded.serializeList (preferredList xs) = encodeList xs
+theorem forgetList_writeWithList :
+    ∀ xs : List CBOR, Encoded.forgetList (writeWithList .any false xs) = xs
   | [] => rfl
   | x :: xs => by
-    simp [preferredList, Encoded.serializeList, encodeList, serialize_preferred x,
-      serializeList_preferredList xs]
+    simp [writeWithList, Encoded.forgetList, forget_writeWith_any x, forgetList_writeWithList xs]
 
-theorem serializePairs_preferredPairs :
-    ∀ kvs : List (CBOR × CBOR), Encoded.serializePairs (preferredPairs kvs) = encodePairs kvs
+theorem forgetPairs_writeWithPairs :
+    ∀ kvs : List (CBOR × CBOR), Encoded.forgetPairs (writeWithPairs .any false kvs) = kvs
   | [] => rfl
   | (k, v) :: kvs => by
-    simp [preferredPairs, Encoded.serializePairs, encodePairs, serialize_preferred k,
-      serialize_preferred v, serializePairs_preferredPairs kvs]
+    simp [writeWithPairs, Encoded.forgetPairs, forget_writeWith_any k, forget_writeWith_any v,
+      forgetPairs_writeWithPairs kvs]
 end
 
-mutual
-/-- The preferred encoding is well-formed exactly when the item can be
-written. -/
-theorem wellFormed_preferred : ∀ v : CBOR, (preferred v).wellFormed = encodable v
-  | .uint n | .nint n => by simp [preferred, Encoded.wellFormed, encodable, fits_shortest]
-  | .bytes b => by
-    simp [preferred, Str.preferred, Encoded.wellFormed, Str.fits, Str.chunks, encodable,
-      fits_shortest]
-  | .text s => by
-    simp [preferred, Str.preferred, Encoded.wellFormed, Str.fits, Str.chunks, encodable,
-      fits_shortest, length_utf8]
-  | .array xs => by
-    simp [preferred, Encoded.wellFormed, encodable, Length.fits, fits_shortest,
-      length_preferredList, wellFormedList_preferredList xs]
-  | .map kvs => by
-    simp [preferred, Encoded.wellFormed, encodable, Length.fits, fits_shortest,
-      length_preferredPairs, wellFormedPairs_preferredPairs kvs]
-  | .tag t v => by
-    simp [preferred, Encoded.wellFormed, encodable, fits_shortest, wellFormed_preferred v]
-  | .float _ _ | .bool _ | .null | .undefined | .simple _ => rfl
-
-theorem wellFormedList_preferredList :
-    ∀ xs : List CBOR, Encoded.wellFormedList (preferredList xs) = encodableList xs
-  | [] => rfl
-  | x :: xs => by
-    simp [preferredList, Encoded.wellFormedList, encodableList, wellFormed_preferred x,
-      wellFormedList_preferredList xs]
-
-theorem wellFormedPairs_preferredPairs :
-    ∀ kvs : List (CBOR × CBOR), Encoded.wellFormedPairs (preferredPairs kvs) = encodablePairs kvs
-  | [] => rfl
-  | (k, v) :: kvs => by
-    simp [preferredPairs, Encoded.wellFormedPairs, encodablePairs, wellFormed_preferred k,
-      wellFormed_preferred v, wellFormedPairs_preferredPairs kvs]
-end
+/-- Preferred serialization encodes the item itself. -/
+theorem forget_preferred (v : CBOR) : (preferred v).forget = v := forget_writeWith_any v
 
 end Cwtch.CBOR

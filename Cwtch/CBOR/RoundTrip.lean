@@ -878,9 +878,8 @@ theorem depth_forget_preferred (v : CBOR) : depth (preferred v).forget = depth v
 /-- Decoding reads back what encoding writes. -/
 theorem decode_encodeBytes (v : CBOR) (he : encodable v = true) (hd : depth v ≤ maxDepth) :
     decode (encodeBytes v) = .ok v := by
-  have h := decodeList_serialize (preferred v) (by rw [wellFormed_preferred]; exact he)
-    (by rw [depth_forget_preferred]; exact hd)
-  rw [serialize_preferred, forget_preferred] at h
-  simpa [decode, encodeBytes] using h
+  have h := decodeList_serialize (preferred v) he (by rw [depth_forget_preferred]; exact hd)
+  rw [forget_preferred] at h
+  simpa [decode, encodeBytes, encode] using h
 
 end Cwtch.CBOR

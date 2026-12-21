@@ -82,5 +82,22 @@ instance : OfNat CBOR n := ⟨uint n⟩
 instance : Coe String CBOR := ⟨text⟩
 instance : Coe Bool CBOR := ⟨bool⟩
 
+mutual
+/-- How deeply arrays, maps and tags nest in an item, counting the item. -/
+def depth : CBOR → Nat
+  | .array xs => depthList xs + 1
+  | .map kvs => depthPairs kvs + 1
+  | .tag _ v => depth v + 1
+  | _ => 1
+
+def depthList : List CBOR → Nat
+  | [] => 0
+  | x :: xs => max (depth x) (depthList xs)
+
+def depthPairs : List (CBOR × CBOR) → Nat
+  | [] => 0
+  | (k, v) :: kvs => max (max (depth k) (depth v)) (depthPairs kvs)
+end
+
 end CBOR
 end Cwtch

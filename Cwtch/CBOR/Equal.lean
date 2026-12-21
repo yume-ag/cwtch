@@ -1,4 +1,3 @@
-import Cwtch.CBOR.Encode
 import Cwtch.CBOR.Float
 
 /-!

@@ -4,16 +4,18 @@ import Cwtch.CBOR.Profile
 # Writing data in a profile
 
 `Profile.write P v` chooses an encoding of `v` that keeps the rules of `P`
-(ADR 0010): definite lengths and shortest arguments, which every profile
-allows; floats in the narrowest width that holds them, if `P` asks for that;
-and map entries sorted by their keys' encodings, if `P` asks for an order.
+(ADR 0010): `writeWith`, with definite lengths and shortest arguments, which
+every profile allows; floats in the narrowest width that holds them, if `P`
+asks for that; and map entries sorted by their keys' encodings, if `P` asks
+for an order.
 
 * `meets_write`: the encoding keeps every rule of `P` but two. Distinct keys
   depend on the data, not the encoding. Narrowing a float converts its bit
   pattern (`FloatWidth.convert`), which the tests check for every half and
   for single and double examples, but which isn't proved; `meets` checks it.
-* `write_eq_preferred`: without an order or narrower floats, `write` is
-  `preferred`, so the data is unchanged (`forget_preferred`). Otherwise the
+* `meets_preferred`: so the encoding `preferred` chooses, which is `write`
+  without an order or narrower floats, has definite lengths and shortest
+  arguments. It writes the data unchanged (`forget_preferred`). Otherwise the
   data changes as the profile says: sorting reorders a map's entries, and
   narrowing changes a float's width (not its value). Since map matching
   follows the map's order (ADR 0004), a sorted map may not match where the
@@ -22,44 +24,8 @@ and map entries sorted by their keys' encodings, if `P` asks for an order.
 
 namespace Cwtch.CBOR
 
-/-! ## Sorting map entries -/
-
-/-- Entries sorted by their keys' encodings, in the order `o`. -/
-def KeyOrder.sortBy (o : KeyOrder) (kvs : List (Encoded × Encoded)) : List (Encoded × Encoded) :=
-  ((kvs.map fun kv => (kv.1.serialize, kv)).mergeSort fun a b => o.le a.1 b.1).map (·.2)
-
-/-- A map's entries in the order `o`, by their keys' encodings. -/
-def KeyOrder.sortEntries (o : KeyOrder) (kvs : List (Encoded × Encoded)) : List (Encoded × Encoded) :=
-  match o with
-  | .any => kvs
-  | _ => o.sortBy kvs
-
-/-! ## Writing -/
-
-mutual
 /-- An encoding of `v` that keeps the rules of `P`, but for distinct keys. -/
-def Profile.write (P : Profile) : CBOR → Encoded
-  | .uint n => .uint (.shortest n) n
-  | .nint n => .nint (.shortest n) n
-  | .bytes b => .bytes (.preferred id b)
-  | .text s => .text (.preferred utf8 s)
-  | .array xs => .array (.definite (.shortest xs.length)) (Profile.writeList P xs)
-  | .map kvs => .map (.definite (.shortest kvs.length)) (P.keyOrder.sortEntries (Profile.writePairs P kvs))
-  | .tag t v => .tag (.shortest t) t (Profile.write P v)
-  | .float w bits => if P.shortestFloats then .float (w.narrowed bits).1 (w.narrowed bits).2 else .float w bits
-  | .bool b => .bool b
-  | .null => .null
-  | .undefined => .undefined
-  | .simple n => .simple n
-
-def Profile.writeList (P : Profile) : List CBOR → List Encoded
-  | [] => []
-  | x :: xs => Profile.write P x :: Profile.writeList P xs
-
-def Profile.writePairs (P : Profile) : List (CBOR × CBOR) → List (Encoded × Encoded)
-  | [] => []
-  | (k, v) :: kvs => (Profile.write P k, Profile.write P v) :: Profile.writePairs P kvs
-end
+def Profile.write (P : Profile) : CBOR → Encoded := writeWith P.keyOrder P.shortestFloats
 
 /-! ## Sorted -/
 
@@ -165,71 +131,60 @@ theorem meetsPairs_eq_all (P : Profile) :
   | [] => rfl
   | (k, v) :: kvs => by simp [meetsPairs, meetsPairs_eq_all P kvs, Bool.and_assoc]
 
-theorem length_writeList (P : Profile) (xs : List CBOR) : (P.writeList xs).length = xs.length := by
-  induction xs <;> simp_all [Profile.writeList]
-
-theorem length_writePairs (P : Profile) (kvs : List (CBOR × CBOR)) :
-    (P.writePairs kvs).length = kvs.length := by
-  induction kvs with
-  | nil => rfl
-  | cons kv kvs ih => obtain ⟨k, v⟩ := kv; simp [Profile.writePairs, ih]
-
 mutual
-/-- `write` keeps every rule of `P` but distinct keys and narrower floats. -/
-theorem meets_write (P : Profile) : ∀ v : CBOR,
-    meets { P with distinctKeys := false, shortestFloats := false } (P.write v) = true
+/-- `writeWith o narrow` keeps every rule but distinct keys and narrower
+floats, with keys in the order `o`. -/
+theorem meets_writeWith (P : Profile) (narrow : Bool) : ∀ v : CBOR,
+    meets { P with distinctKeys := false, shortestFloats := false } (writeWith P.keyOrder narrow v) = true
   | .uint _ | .nint _ | .bytes _ | .text _ | .bool _ | .null | .undefined | .simple _ => by
-    simp [Profile.write, meets, Profile.argOk, Profile.strOk, Str.preferred, utf8Size, length_utf8]
+    simp [writeWith, meets, Profile.argOk, Profile.strOk, Str.preferred, utf8Size, length_utf8]
   | .float w bits => by
-    simp only [Profile.write]; split <;> simp [meets, Profile.floatOk]
+    simp only [writeWith]; split <;> simp [meets, Profile.floatOk]
   | .array xs => by
-    simp [Profile.write, meets, Profile.lenOk, Profile.argOk, length_writeList,
-      meetsList_writeList P xs]
+    simp [writeWith, meets, Profile.lenOk, Profile.argOk, length_writeWithList,
+      meetsList_writeWithList P narrow xs]
   | .map kvs => by
-    have hp := KeyOrder.sortEntries_perm P.keyOrder (P.writePairs kvs)
-    have hm := meetsPairs_writePairs P kvs
+    have hp := KeyOrder.sortEntries_perm P.keyOrder (writeWithPairs P.keyOrder narrow kvs)
+    have hm := meetsPairs_writeWithPairs P narrow kvs
     rw [meetsPairs_eq_all, List.all_eq_true] at hm
-    simp only [Profile.write, meets, Profile.lenOk, Profile.argOk, Profile.keysOk,
-      KeyOrder.sorted_sortEntries, meetsPairs_eq_all, hp.length_eq, length_writePairs,
+    simp only [writeWith, meets, Profile.lenOk, Profile.argOk, Profile.keysOk,
+      KeyOrder.sorted_sortEntries, meetsPairs_eq_all, hp.length_eq, length_writeWithPairs,
       Bool.and_eq_true, List.all_eq_true]
     refine ⟨⟨by simp, by simp⟩, fun kv hkv => by simpa using hm kv (hp.mem_iff.mp hkv)⟩
-  | .tag t v => by simp [Profile.write, meets, Profile.argOk, meets_write P v]
+  | .tag t v => by simp [writeWith, meets, Profile.argOk, meets_writeWith P narrow v]
 
-theorem meetsList_writeList (P : Profile) : ∀ xs : List CBOR,
-    meetsList { P with distinctKeys := false, shortestFloats := false } (P.writeList xs) = true
+theorem meetsList_writeWithList (P : Profile) (narrow : Bool) : ∀ xs : List CBOR,
+    meetsList { P with distinctKeys := false, shortestFloats := false }
+      (writeWithList P.keyOrder narrow xs) = true
   | [] => rfl
-  | x :: xs => by simp [Profile.writeList, meetsList, meets_write P x, meetsList_writeList P xs]
+  | x :: xs => by
+    simp [writeWithList, meetsList, meets_writeWith P narrow x, meetsList_writeWithList P narrow xs]
 
-theorem meetsPairs_writePairs (P : Profile) : ∀ kvs : List (CBOR × CBOR),
-    meetsPairs { P with distinctKeys := false, shortestFloats := false } (P.writePairs kvs) = true
+theorem meetsPairs_writeWithPairs (P : Profile) (narrow : Bool) : ∀ kvs : List (CBOR × CBOR),
+    meetsPairs { P with distinctKeys := false, shortestFloats := false }
+      (writeWithPairs P.keyOrder narrow kvs) = true
   | [] => rfl
   | (k, v) :: kvs => by
-    simp [Profile.writePairs, meetsPairs, meets_write P k, meets_write P v,
-      meetsPairs_writePairs P kvs]
+    simp [writeWithPairs, meetsPairs, meets_writeWith P narrow k, meets_writeWith P narrow v,
+      meetsPairs_writeWithPairs P narrow kvs]
 end
 
-mutual
+/-- `write` keeps every rule of `P` but distinct keys and narrower floats. -/
+theorem meets_write (P : Profile) (v : CBOR) :
+    meets { P with distinctKeys := false, shortestFloats := false } (P.write v) = true :=
+  meets_writeWith P P.shortestFloats v
+
+/-- `preferred` writes definite lengths and shortest arguments. It keeps the
+width of floats, so it meets `Profile.preferred` only where those are already
+the narrowest. -/
+theorem meets_preferred (v : CBOR) :
+    meets { definite := true, shortestArgs := true } (preferred v) = true :=
+  meets_writeWith { definite := true, shortestArgs := true } false v
+
 /-- With no key order and no narrowing of floats, `write` is `preferred`: the
 data is written as it is. -/
 theorem write_eq_preferred (P : Profile) (ho : P.keyOrder = .any) (hf : P.shortestFloats = false) :
-    ∀ v : CBOR, P.write v = preferred v
-  | .uint _ | .nint _ | .bytes _ | .text _ | .bool _ | .null | .undefined | .simple _ => rfl
-  | .float _ _ => by simp [Profile.write, preferred, hf]
-  | .array xs => by simp [Profile.write, preferred, writeList_eq P ho hf xs]
-  | .map kvs => by simp [Profile.write, preferred, ho, KeyOrder.sortEntries, writePairs_eq P ho hf kvs]
-  | .tag t v => by simp [Profile.write, preferred, write_eq_preferred P ho hf v]
-
-theorem writeList_eq (P : Profile) (ho : P.keyOrder = .any) (hf : P.shortestFloats = false) :
-    ∀ xs : List CBOR, P.writeList xs = preferredList xs
-  | [] => rfl
-  | x :: xs => by simp [Profile.writeList, preferredList, write_eq_preferred P ho hf x,
-      writeList_eq P ho hf xs]
-
-theorem writePairs_eq (P : Profile) (ho : P.keyOrder = .any) (hf : P.shortestFloats = false) :
-    ∀ kvs : List (CBOR × CBOR), P.writePairs kvs = preferredPairs kvs
-  | [] => rfl
-  | (k, v) :: kvs => by simp [Profile.writePairs, preferredPairs, write_eq_preferred P ho hf k,
-      write_eq_preferred P ho hf v, writePairs_eq P ho hf kvs]
-end
+    P.write = preferred := by
+  simp [Profile.write, preferred, ho, hf]
 
 end Cwtch.CBOR

@@ -29,50 +29,6 @@ for floats, whose width it keeps (ADR 0005): `meets_preferred`.
 
 namespace Cwtch.CBOR
 
-/-- How map keys must be ordered, by their encodings. -/
-inductive KeyOrder where
-  | any
-  /-- Bytewise lexicographic (RFC 8949 §4.2.1). -/
-  | bytewise
-  /-- Shorter first, then bytewise (RFC 7049 §3.9, RFC 8949 §4.2.3). -/
-  | lengthFirst
-  deriving Repr, DecidableEq, Inhabited
-
-/-- Bytewise lexicographic order on encodings, a prefix first. -/
-def lexLe : List UInt8 → List UInt8 → Bool
-  | [], _ => true
-  | _ :: _, [] => false
-  | a :: as, b :: bs => a < b || (a == b && lexLe as bs)
-
-namespace KeyOrder
-
-/-- Whether the encoding `a` may come before `b`. -/
-def le : KeyOrder → List UInt8 → List UInt8 → Bool
-  | any, _, _ => true
-  | bytewise, a, b => lexLe a b
-  | lengthFirst, a, b => a.length < b.length || (a.length == b.length && lexLe a b)
-
-/-- Whether a list of encodings is in this order. -/
-def sorted (o : KeyOrder) : List (List UInt8) → Bool
-  | a :: b :: rest => o.le a b && sorted o (b :: rest)
-  | _ => true
-
-/-- The first encoding (by index) that comes after one it should come before. -/
-def firstUnsorted (o : KeyOrder) : List (List UInt8) → Option Nat
-  | a :: b :: rest => if o.le a b then (firstUnsorted o (b :: rest)).map (· + 1) else some 1
-  | _ => none
-
-@[simp] theorem sorted_any : ∀ l : List (List UInt8), any.sorted l = true
-  | [] | [_] => rfl
-  | _ :: b :: rest => by simp [sorted, le, sorted_any (b :: rest)]
-
-def name : KeyOrder → String
-  | any => "any"
-  | bytewise => "bytewise"
-  | lengthFirst => "length-first"
-
-end KeyOrder
-
 structure Profile where
   definite : Bool := false
   shortestArgs : Bool := false
@@ -553,43 +509,7 @@ theorem firstViolation_eq_none (P : Profile) (e : Encoded) :
   unfold Profile.firstViolation
   cases check P [] 0 e <;> simp [okB]
 
-/-! ## The encoding `preferred` chooses -/
-
-mutual
-/-- `CBOR.preferred` writes definite lengths and shortest arguments. It keeps
-the width of floats, so it meets `Profile.preferred` only where those are
-already the narrowest. -/
-theorem meets_preferred : ∀ v : CBOR,
-    meets { definite := true, shortestArgs := true } (preferred v) = true
-  | .uint _ | .nint _ | .bytes _ | .text _ | .float _ _ | .bool _ | .null | .undefined | .simple _ => by
-    simp [preferred, meets, Profile.argOk, Profile.strOk, Str.preferred, Profile.floatOk, utf8Size,
-      length_utf8]
-  | .array xs => by
-    simp [preferred, meets, Profile.lenOk, Profile.argOk, length_preferredList,
-      meetsList_preferredList xs]
-  | .map kvs => by
-    simp [preferred, meets, Profile.lenOk, Profile.argOk, Profile.keysOk,
-      length_preferredPairs, meetsPairs_preferredPairs kvs]
-  | .tag t v => by simp [preferred, meets, Profile.argOk, meets_preferred v]
-
-theorem meetsList_preferredList : ∀ xs : List CBOR,
-    meetsList { definite := true, shortestArgs := true } (preferredList xs) = true
-  | [] => rfl
-  | x :: xs => by simp [preferredList, meetsList, meets_preferred x, meetsList_preferredList xs]
-
-theorem meetsPairs_preferredPairs : ∀ kvs : List (CBOR × CBOR),
-    meetsPairs { definite := true, shortestArgs := true } (preferredPairs kvs) = true
-  | [] => rfl
-  | (k, v) :: kvs => by
-    simp [preferredPairs, meetsPairs, meets_preferred k, meets_preferred v,
-      meetsPairs_preferredPairs kvs]
-end
-
 /-! ## Offsets are where the parts start -/
-
-theorem length_beBytes : ∀ k n : Nat, (beBytes k n).length = k
-  | 0, _ => rfl
-  | k + 1, n => by simp [beBytes, length_beBytes k n]
 
 theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
     (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by

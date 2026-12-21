@@ -194,7 +194,7 @@ def same (h : String) : Bool :=
 #guard (decode (bytesOf "7f62c3bcff")).toOption.map toDiag == some "\"ü\""
 
 /-! Preferred serialization is what `encode` writes. -/
-example (v : CBOR) : (preferred v).serialize = encode v := serialize_preferred v
+example (v : CBOR) : (preferred v).serialize = encode v := rfl
 example (v : CBOR) : (preferred v).forget = v := forget_preferred v
 
 end CBORTest
