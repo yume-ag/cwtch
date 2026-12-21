@@ -199,6 +199,21 @@ def sym (s : String) : P Unit := do
   if ← lookingAt s then token (bump s.utf8ByteSize)
   else fail s!"expected '{s}'"
 
+/-- `p` between the tokens `o` and `c`, such as parentheses. -/
+def between {α : Type} (o c : String) (p : P α) : P α := do
+  sym o
+  let a ← p
+  sym c
+  return a
+
+/-- One or more `p`, separated by commas. -/
+def sepBy1 {α : Type} (p : P α) : P (List α) := do
+  let mut xs := #[← p]
+  while ← isChar ',' do
+    sym ","
+    xs := xs.push (← p)
+  return xs.toList
+
 /-- A `/` for a type choice, which is not `//` or `/=`. -/
 def isTypeSlash : P Bool := do
   return (← isChar '/') && (← peekAt 1) != some (b '/') && (← peekAt 1) != some (b '=')
@@ -547,13 +562,7 @@ partial def nameArgs : P (Name × List Type1) := do
   let s ← identRaw
   let n : Name := { str := s, pos }
   if ← isChar '<' then
-    token (bump)
-    let mut args := #[← type1]
-    while ← isChar ',' do
-      sym ","
-      args := args.push (← type1)
-    sym ">"
-    return (n, args.toList)
+    return (n, ← between "<" ">" (sepBy1 type1))
   endToken
   return (n, [])
 
@@ -564,20 +573,11 @@ partial def type2 : P Type2 := do
   | none => fail "expected a type, but the file ends here"
   | some c =>
     if c == b '(' then
-      sym "("
-      let t ← type0
-      sym ")"
-      return .paren t
+      return .paren (← between "(" ")" type0)
     else if c == b '{' then
-      sym "{"
-      let g ← group0
-      sym "}"
-      return .map g
+      return .map (← between "{" "}" group0)
     else if c == b '[' then
-      sym "["
-      let g ← group0
-      sym "]"
-      return .array g
+      return .array (← between "[" "]" group0)
     else if c == b '~' then
       sym "~"
       let (n, args) ← nameArgs
@@ -585,10 +585,7 @@ partial def type2 : P Type2 := do
     else if c == b '&' then
       sym "&"
       if ← isChar '(' then
-        sym "("
-        let g ← group0
-        sym ")"
-        return .enum g pos
+        return .enum (← between "(" ")" group0) pos
       let (n, args) ← nameArgs
       return .enumRef n args
     else if c == b '#' then
@@ -599,21 +596,14 @@ partial def type2 : P Type2 := do
           bump
           let mt := d.toNat - '0'.toNat
           if mt == 6 && (← isChar '.') && (← peekAt 1) == some (b '<') then
-            bump; sym "<"
-            let num ← type0
-            sym ">"
-            sym "("
-            let t ← type0
-            sym ")"
-            return .tagOf num t pos
+            bump
+            let num ← between "<" ">" type0
+            return .tagOf num (← between "(" ")" type0) pos
           let ai ← if (← isChar '.') && (← peekAt 1).any isDigit then
               bump; pure (some (← uintRaw).1)
             else pure none
           if mt == 6 && (← isChar '(') then
-            sym "("
-            let t ← type0
-            sym ")"
-            return .tag ai t pos
+            return .tag ai (← between "(" ")" type0) pos
           endToken
           return .major mt ai pos
       | none => pure ()
@@ -658,9 +648,7 @@ partial def grpent : P Entry := do
   let occ ← occur?
   if ← isChar '(' then
     let pos ← curPos
-    sym "("
-    let g ← group0
-    sym ")"
+    let g ← between "(" ")" group0
     -- `(a / b) => c` and `(a) / b` use a parenthesised type, not a group.
     let typeFollows ← (do
       return (← lookingAt "=>") || (← isChar '^') || (← isTypeSlash) || (← lookingAt "..") ||
@@ -699,14 +687,7 @@ def rule : P Rule := do
   let pos ← curPos
   let s ← identRaw
   let n : Name := { str := s, pos }
-  let params ← if ← isChar '<' then do
-      token (bump)
-      let mut ps := #[← name]
-      while ← isChar ',' do
-        sym ","
-        ps := ps.push (← name)
-      sym ">"
-      pure ps.toList
+  let params ← if ← isChar '<' then between "<" ">" (sepBy1 name)
     else endToken; pure []
   let assign ←
     if ← lookingAt "//=" then sym "//="; pure Assign.groupAlt
