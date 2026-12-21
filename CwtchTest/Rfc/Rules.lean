@@ -94,6 +94,9 @@ A parameter shadows an outer rule of the same name, within the generic rule. -/
 #guard check "a = r<3>  r<d> = 0 ... d" 3 matches .ok false
 #guard check "a = r<3>  r<d> = d .. 9" 3 matches .ok true
 #guard check "a = r<3>  r<d> = d .. 9" 2 matches .ok false
+-- A parameter as the bound of a tag number (RFC 9682 §3.2).
+#guard check "a = t<5>  t<d> = #6.<0 .. d>(uint)" (.tag 3 1) matches .ok true
+#guard check "a = t<5>  t<d> = #6.<0 .. d>(uint)" (.tag 6 1) matches .ok false
 
 /-! ## Generic arguments that are groups (§3.10) -/
 

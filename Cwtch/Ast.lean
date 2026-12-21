@@ -183,7 +183,7 @@ def Ty.subst (σ : List Ty) : Ty → Ty
   | .cborOf i seq => .cborOf (i.subst σ) seq
   | .array g => .array (g.subst σ)
   | .map g => .map (g.subst σ)
-  | .tagIn num t => .tagIn num (t.subst σ)
+  | .tagIn num t => .tagIn (num.subst σ) (t.subst σ)
   | .and a b => .and (a.subst σ) (b.subst σ)
   | .bitsOf c => .bitsOf (c.subst σ)
   | t => t
