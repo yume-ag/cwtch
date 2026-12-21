@@ -189,7 +189,7 @@ partial def dupAnnot? (step : Option Step) (v : CBOR) : Option Annot :=
   | .map kvs =>
     match CBOR.dupKey? kvs with
     | some k =>
-      some (node s!"the key {CBOR.toDiag k} appears more than once: a map's keys must be distinct (RFC 8949 §5.6)")
+      some (node s!"the key {keyText k} appears more than once: a map's keys must be distinct (RFC 8949 §5.6)")
     | none => inside (kvs.zipIdx.findSome? fun ((k, w), i) =>
       dupAnnot? (some (.member i k)) k <|> dupAnnot? (some (.member i k)) w)
   | .tag n w => inside (dupAnnot? (some (.tagged n)) w)

@@ -68,6 +68,25 @@ def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := 
   "$: the key \"kind\" appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
 #guard first "sealed" (.tag 24 (.bytes (CBOR.encode (.map [(1, 1), (1, 2)])))) ==
   "$#6.24<cbor>: the key 1 appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
+-- A long key is shortened.
+#guard first "meta" (.map [("kind", "a"), ("x", .map [(.text (String.ofList (List.replicate 100 'k')), 1),
+    (.text (String.ofList (List.replicate 100 'k')), 2)])]) ==
+  "$[\"x\"]: the key \"kkkkkkkkkkkkkkkkkkkkkkkkkkkkk… appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
+-- Keys that are not atomic: floats by value across widths (0.0 and -0.0), and
+-- maps whatever the order of their entries, among many atomic keys.
+#guard first "meta" (.map [("kind", "a"),
+    ("x", .map ((List.range 20).map (fun i => (CBOR.uint i, CBOR.null)) ++
+      [(.float .half 0, 1), (.float .double 0x8000000000000000, 2)]))]) ==
+  "$[\"x\"]: the key 0.0_1 appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
+#guard first "meta" (.map [("kind", "a"),
+    ("x", .map [(.map ((List.range 20).map fun i => (CBOR.uint i, CBOR.uint i)), 1),
+      (.map ((List.range 20).reverse.map fun i => (CBOR.uint i, CBOR.uint i)), 2)])]) |>.endsWith
+  "appears more than once: a map's keys must be distinct (RFC 8949 §5.6)"
+-- 1 and 1.0 are different keys, and NaN is not equal to itself.
+#guard (CBOR.dupKey? [(1, .null), (.float .half 0x3c00, .null)]).isNone
+#guard (CBOR.dupKey? [(.float .half 0x7e00, .null), (.float .half 0x7e00, .null)]).isNone
+#guard CBOR.keysDistinct ((List.range 5000).map fun i => (CBOR.uint i, CBOR.null))
+#guard (CBOR.dupKey? ((List.range 5000).map (fun i => (CBOR.uint i, CBOR.null)) ++ [(4999, .null)])).isSome
 -- A choice: the alternative with the data's shape is the one explained.
 #guard first "either" (.array [1, "x"]) ==
   "$[1]: expected uint"
