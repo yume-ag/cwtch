@@ -1,4 +1,5 @@
 import Std.Data.HashSet
+import Std.Data.HashMap
 import Cwtch.Soundness
 import Cwtch.CBOR.Encode
 import Cwtch.CBOR.RoundTrip
@@ -494,5 +495,38 @@ def generate (S : Schema) (cfg : Config) (seed count : Nat) : Generated S cfg.fu
         | none => out := { out with unknown := out.unknown.push v }
       else out := { out with failed := out.failed + 1 }
   return out
+
+/-! ## Taking turns -/
+
+/-- Candidates made from several values, tried in turns until `enough`: on
+each turn, a value tries its candidates, of the kinds kept least often so far
+first, until one is kept (`attempt` says whether it was). A candidate with the
+same bytes as one tried before isn't tried again: `repeated` counts it. -/
+def takeTurns {α σ : Type} (queues : Array (List α)) (kind : α → String) (bytes : α → List UInt8)
+    (enough : σ → Bool) (repeated : σ → σ) (attempt : σ → α → σ × Bool) (init : σ) : σ := Id.run do
+  let mut s := init
+  let mut queues := queues
+  let mut seen : Std.HashSet (List UInt8) := {}
+  let mut byKind : Std.HashMap String Nat := {}
+  while !enough s && queues.any (!·.isEmpty) do
+    for i in [0:queues.size] do
+      let mut xs := queues[i]!.mergeSort fun a b => byKind.getD (kind a) 0 ≤ byKind.getD (kind b) 0
+      while !enough s do
+        match xs with
+        | [] => break
+        | x :: rest =>
+          xs := rest
+          let b := bytes x
+          if seen.contains b then
+            s := repeated s
+            continue
+          seen := seen.insert b
+          let (s', kept) := attempt s x
+          s := s'
+          if kept then
+            byKind := byKind.insert (kind x) (byKind.getD (kind x) 0 + 1)
+            break
+      queues := queues.set! i xs
+  return s
 
 end Cwtch.Gen

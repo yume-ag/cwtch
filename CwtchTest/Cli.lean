@@ -212,4 +212,24 @@ namespace CliTest
     unless (CBOR.Profile.rulesOf .deterministic).any (fun (_, Q) => Q.firstViolation c.1.variant.encoded |>.isSome) do
       throw (IO.userError s!"{v}")
 
+
+-- The rule a variant breaks, from one pass, is the one rule whose profile
+-- it doesn't meet, even where a part's first violation hides another: keys
+-- out of order and twice, or an indefinite-length string with a long chunk.
+#guard
+  let old (P : CBOR.Profile) (e : CBOR.Encoded) : Option (String × String) :=
+    match P.rulesOf.filter fun (_, Q) => !CBOR.meets Q e with
+    | [(n, Q)] => (Q.firstViolation e).map (n, toString ·)
+    | _ => none
+  let k (n : Nat) : CBOR.Encoded := .uint .imm n
+  let str (w : CBOR.ArgWidth) : CBOR.Encoded := .text (.indefinite [⟨w, "a"⟩])
+  let es : List CBOR.Encoded :=
+    [.map (.definite .imm) [(k 2, .null), (k 1, .null), (k 1, .null)],
+     .map (.definite .imm) [(k 2, .null), (k 1, .null)],
+     .map (.definite .imm) [(k 1, .null), (k 1, .null)],
+     .map .indefinite [(k 1, .null), (k 2, .null)],
+     .array (.definite .imm) [str .imm, str .w1, .uint .w1 3],
+     .array (.definite .imm) [str .imm], .array (.definite .imm) [str .w1], .float .double 0, k 1]
+  [CBOR.Profile.deterministic, .preferred, .canonical7049, .wellFormed, { shortestArgs := true }].all fun P =>
+    es.all fun e => (Variants.brokenRule P e).map (fun (n, v) => (n, toString v)) == old P e
 end CliTest

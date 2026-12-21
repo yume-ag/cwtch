@@ -260,22 +260,39 @@ structure Variant where
   encoded : Encoded
   deriving Inhabited
 
+/-- `c` at an item, if what it gives is well-formed. -/
+def Change.applyWF (c : Change) (e : Encoded) : Option Encoded := (c.apply e).filter Encoded.wellFormed
+
+theorem Change.forget_applyWF {c : Change} (hc : c.keeps = true) {e e' : Encoded}
+    (h : c.applyWF e = some e') : e'.forget = e.forget := by
+  simp only [Change.applyWF, Option.filter_eq_some_iff] at h
+  exact Change.forget_apply hc h.1
+
 /-- Every encoding of `e` with one change that is well-formed. Those whose
-change `keeps` the data item forget to `e.forget` (`Change.forget_at`). -/
+change `keeps` the data item forget to `e.forget` (`Change.forget_at`). When
+`e` is well-formed, the change keeps the rest of it so, so only the item
+changed is checked. -/
 def Encoded.variants (e : Encoded) : List Variant :=
-  e.places.flatMap fun (p, x) => (Change.candidates x).filterMap fun c => do
-    let e' ← e.modifyAt c.apply p
-    guard e'.wellFormed
-    return ⟨p, c, e'⟩
+  let wf := e.wellFormed
+  e.places.flatMap fun (p, x) => (Change.candidates x).filterMap fun c =>
+    if wf then (e.modifyAt c.applyWF p).map (⟨p, c, ·⟩)
+    else do
+      let e' ← e.modifyAt c.apply p
+      guard e'.wellFormed
+      return ⟨p, c, e'⟩
 
 theorem Variant.forget_of_mem {e : Encoded} {v : Variant} (h : v ∈ e.variants) (hc : v.change.keeps = true) :
     v.encoded.forget = e.forget := by
   simp only [Encoded.variants, List.mem_flatMap, List.mem_filterMap] at h
   obtain ⟨⟨p, _⟩, _, c, _, hv⟩ := h
-  simp only [bind, Option.bind_eq_some_iff, guard, pure] at hv
-  obtain ⟨e', he', _, hv⟩ := hv
-  split at hv <;> simp at hv
-  subst hv
-  exact Change.forget_at hc he'
+  split at hv
+  · simp only [Option.map_eq_some_iff] at hv
+    obtain ⟨e', he', rfl⟩ := hv
+    exact Encoded.forget_modifyAt (fun _ _ => Change.forget_applyWF hc) p e e' he'
+  · simp only [bind, Option.bind_eq_some_iff, guard, pure] at hv
+    obtain ⟨e', he', _, hv⟩ := hv
+    split at hv <;> simp at hv
+    subst hv
+    exact Change.forget_at hc he'
 
 end Cwtch.CBOR

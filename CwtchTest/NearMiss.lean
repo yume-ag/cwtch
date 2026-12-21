@@ -163,4 +163,16 @@ def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
   sum (·.kept) == n.cases.size && sum (·.tried) == n.tally.tried && sum (·.absorbed) == n.tally.absorbed &&
   n.aims.all fun (_, c) => c.tried ≤ c.offered && c.kept + c.absorbed ≤ c.tried
 
+
+/-! ## Writable in place -/
+
+-- A mutation can be written exactly when the value it builds can be.
+#guard
+  let root : CBOR := .array [.array [1], .map [("a", .tag 1 2)]]
+  let s (p : Path) : Site := { path := p, target := .mapEnd, rule := none }
+  let deep := (List.range (CBOR.maxDepth - 2)).foldl (fun v _ => CBOR.array [v]) (.uint 0)
+  [([], .uint 0), ([.item 0, .item 0], .uint (2 ^ 64)), ([.item 1, .member 0 "a"], deep),
+   ([.item 1, .member 0 "a"], .array [deep]), ([.item 0], .array [deep])].all fun (p, w) =>
+    (Mutation.of root ((valueAt? root p).getD .null) (s p) "x" fun _ => some w).map (Gen.writable ·.value.get) ==
+      ((modifyAt (fun _ => some w) root p).toList.filter Gen.writable).map fun _ => true
 end NearMissTest

@@ -62,7 +62,6 @@ structure Tally where
 structure Variants (S : Schema) (fuel : Nat) where
   cases : Array { c : Case // checkRoot S fuel c.variant.encoded.forget = some true } := #[]
   tally : Tally := {}
-  byKind : Std.HashMap String Nat := {}
 
 /-- A value written as the start for its variants, with the validator's
 `true` for it. -/
@@ -71,30 +70,54 @@ structure Base (S : Schema) (fuel : Nat) where
   encoded : Encoded
   valid : checkRoot S fuel encoded.forget = some true
 
-/-- Try a variant of `b`: whether it was kept. -/
-def Variants.try {S : Schema} {fuel : Nat} (r : Variants S fuel) (seen : Std.HashSet (List UInt8))
-    (P? : Option Profile) (b : Base S fuel) (v : { v : Variant // v ∈ b.encoded.variants }) :
-    Variants S fuel × Std.HashSet (List UInt8) × Bool :=
-  let bytes := v.1.encoded.serialize
-  if seen.contains bytes then ({ r with tally.repeated := r.tally.repeated + 1 }, seen, false) else
-  let seen := seen.insert bytes
+/-- The profile with only the rule `r`. -/
+def ruleOnly : CBOR.Rule → Profile
+  | .definite => { definite := true }
+  | .shortestArgs => { shortestArgs := true }
+  | .shortestFloats => { shortestFloats := true }
+  | .keyOrder o => { keyOrder := o }
+  | .distinctKeys => { distinctKeys := true }
+
+/-- Whether the part `v` names breaks a rule of `P` that its first violation
+hides: a key twice in a map whose keys are out of order, or a chunk's
+length longer than it need be in an indefinite-length string. -/
+def hidesAnother (P : Profile) (e : Encoded) (v : Violation) : Bool :=
+  match v.rule, e.at? v.path with
+  | .keyOrder _, some (.map _ kvs) => P.distinctKeys && !CBOR.keysDistinct (Encoded.forgetPairs kvs)
+  | .definite, some (.bytes s) => !({ shortestArgs := P.shortestArgs } : Profile).strOk List.length s
+  | .definite, some (.text s) => !({ shortestArgs := P.shortestArgs } : Profile).strOk utf8Size s
+  | _, _ => false
+
+/-- The rule of `P` that `e` breaks, by its name in `Profile.rules`, and the
+first part that breaks it, if `e` breaks exactly one. -/
+def brokenRule (P : Profile) (e : Encoded) : Option (String × Violation) :=
+  match P.violations e with
+  | [] => none
+  | vs@(v :: _) =>
+    if vs.any fun w => w.rule != v.rule || hidesAnother P e w then none
+    else (P.rulesOf.find? (·.2 == ruleOnly v.rule)).map (·.1, v)
+
+/-- A variant of a base. -/
+abbrev Variants.Item (S : Schema) (fuel : Nat) := (b : Base S fuel) × { v : Variant // v ∈ b.encoded.variants }
+
+/-- Try a variant of a base: whether it was kept. -/
+def Variants.try {S : Schema} {fuel : Nat} (P? : Option Profile) (r : Variants S fuel) (x : Variants.Item S fuel) :
+    Variants S fuel × Bool :=
+  let ⟨b, v⟩ := x
   let r := { r with tally.tried := r.tally.tried + 1 }
-  let broken := P?.map fun P => P.rulesOf.filter fun (_, Q) => !meets Q v.1.encoded
+  let broken := P?.map (brokenRule · v.1.encoded)
   match broken with
-  | some [] | some (_ :: _ :: _) => ({ r with tally.rules := r.tally.rules + 1 }, seen, false)
+  | some none => ({ r with tally.rules := r.tally.rules + 1 }, false)
   | _ =>
-    let broken := broken.bind (·.head?) |>.bind fun (n, Q) => (Q.firstViolation v.1.encoded).map (n, ·)
     let keep (h : checkRoot S fuel v.1.encoded.forget = some true) :=
-      let c : Case := { value := b.value, variant := v.1, meets := meetsNamed v.1.encoded, broken,
+      let c : Case := { value := b.value, variant := v.1, meets := meetsNamed v.1.encoded, broken := broken.join,
                         keeps := v.1.change.keeps }
-      let kind := v.1.change.name
-      ({ r with cases := r.cases.push ⟨c, h⟩, byKind := r.byKind.insert kind (r.byKind.getD kind 0 + 1) },
-        seen, true)
+      ({ r with cases := r.cases.push ⟨c, h⟩ }, true)
     if hk : v.1.change.keeps = true then
       keep (by rw [Variant.forget_of_mem v.2 hk]; exact b.valid)
     else match h : checkRoot S fuel v.1.encoded.forget with
       | some true => keep h
-      | _ => ({ r with tally.verdict := r.tally.verdict + 1 }, seen, false)
+      | _ => ({ r with tally.verdict := r.tally.verdict + 1 }, false)
 
 /-- `v` written as the start for variants: in `P`, if it keeps `P`'s rules
 and its verdict, or as preferred serialization. -/
@@ -111,38 +134,24 @@ def base {S : Schema} {fuel : Nat} (P? : Option Profile) (v : Kept S fuel) : Opt
 
 /-- `count` encoding variants of valid values of `S`, from a seed (with a
 profile, encoding near misses). They are made from `count` valid values (or
-as many as there are), taking turns: on each turn, a value tries its
-variants, of the kinds kept least often so far first, until one is kept. -/
+as many as there are), taking turns (`takeTurns`): on each turn, a value
+tries its variants, of the kinds kept least often so far first, until one is
+kept. -/
 def variants (S : Schema) (cfg : Config) (P? : Option Profile) (seed count : Nat) :
     Variants S cfg.fuel := Id.run do
   let valid := (Gen.generate S cfg seed count).valid
   let mut rng : SplitMix := ⟨seed.toUInt64 + 2⟩
   let mut r : Variants S cfg.fuel := { tally.values := valid.size }
-  let mut queues : Array ((b : Base S cfg.fuel) × List { v : Variant // v ∈ b.encoded.variants }) := #[]
+  let mut queues : Array (List (Variants.Item S cfg.fuel)) := #[]
   for v in valid do
     match base P? v with
     | none => r := { r with tally.unwritable := r.tally.unwritable + 1 }
     | some b =>
       let (vs, st) := (shuffle b.encoded.variants.attach).run.run { rng, steps := cfg.steps }
       rng := st.rng
-      queues := queues.push ⟨b, vs.getD []⟩
-  let mut seen : Std.HashSet (List UInt8) := {}
-  while r.cases.size < count && queues.any (!·.2.isEmpty) do
-    for i in [0:queues.size] do
-      let some ⟨b, vs⟩ := queues[i]? | continue
-      let mut vs := vs.mergeSort fun x y =>
-        r.byKind.getD x.1.change.name 0 ≤ r.byKind.getD y.1.change.name 0
-      while r.cases.size < count do
-        match vs with
-        | [] => break
-        | v :: rest =>
-          vs := rest
-          let (r', seen', kept) := r.try seen P? b v
-          r := r'
-          seen := seen'
-          if kept then break
-      queues := queues.set! i ⟨b, vs⟩
-  return r
+      queues := queues.push ((vs.getD []).map (⟨b, ·⟩))
+  return takeTurns queues (·.2.1.change.name) (·.2.1.encoded.serialize) (count ≤ ·.cases.size)
+    (fun r => { r with tally.repeated := r.tally.repeated + 1 }) (Variants.try P?) r
 
 /-- Every variant decodes to a value the validator accepts. -/
 theorem Variants.valid {S : Schema} {fuel : Nat} (r : Variants S fuel) (i : Fin r.cases.size) :

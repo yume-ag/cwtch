@@ -206,8 +206,29 @@ of change, and the value changed. -/
 structure Mutation where
   kind : String
   site : Site
-  value : CBOR
+  /-- Built only when the mutation is tried. -/
+  value : Thunk CBOR
   deriving Inhabited
+
+/-- Whether `v`, with the part at `p` replaced by `w`, can be written, where
+`v` can be and `p` holds no embedded CBOR: the rest of `v` is as it was, so
+only `w` and how deep it is matter. -/
+def writableAt (p : Path) (w : CBOR) : Bool :=
+  CBOR.encodable w && decide (p.length + CBOR.depth w ≤ CBOR.maxDepth)
+
+/-- The mutation of the writable value `root` that changes the part `here`,
+at the site `s`, by `f`, if `f` applies and the result can be written. It is
+built only when tried. -/
+def Mutation.of (root here : CBOR) (s : Site) (kind : String) (f : CBOR → Option CBOR) : List Mutation :=
+  -- In embedded CBOR, writing the part again decides what is there: build it.
+  if s.path.any (· matches .embedded _) then
+    (modifyAt f root s.path).toList.filter writable |>.map fun v => { kind, site := s, value := Thunk.pure v }
+  else match f here with
+    | some w =>
+      if writableAt s.path w then
+        [{ kind, site := s, value := Thunk.mk fun _ => (modifyAt (fun _ => some w) root s.path).getD root }]
+      else []
+    | none => []
 
 variable (S : Schema) (cfg : Config)
 
@@ -236,8 +257,7 @@ def deref : Nat → Ty → Ty
 def mutations (root : CBOR) (s : Site) : Gen (List Mutation) := do
   let some here := valueAt? root s.path | return []
   -- Only changes that can be written: not an integer of 2^64, say.
-  let edit (kind : String) (f : CBOR → Option CBOR) : List Mutation :=
-    (modifyAt f root s.path).toList.filter writable |>.map fun value => { kind, site := s, value }
+  let edit := Mutation.of root here s
   let put (kind : String) (w : CBOR) := edit kind fun _ => some w
   match s.target with
   | .kind _ => return put "kind" (nearKind here) ++ put "kind" (← oneOf (kindPool.filter (kindOf · != kindOf here)))
@@ -409,45 +429,35 @@ theorem NearMisses.decode {S : Schema} {fuel : Nat} (n : NearMisses S fuel) (i :
     CBOR.decode (CBOR.encodeBytes n.cases[i].1.value) = .ok n.cases[i].1.value :=
   decode_of_writable n.cases[i].2.2
 
-/-- A run of near misses so far. -/
-structure Run (S : Schema) (fuel : Nat) where
-  out : NearMisses S fuel := {}
-  /-- The encodings of the values tried. -/
-  seen : Std.HashSet (List UInt8) := {}
-  /-- How many cases of each kind were kept: kinds kept less often are tried
-  first. -/
-  byKind : Std.HashMap String Nat := {}
-
 /-- Count `m` for its aim. -/
-def Run.count {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) (f : Counts → Counts) : Run S fuel :=
-  { r with out.coverage := r.out.coverage.alter m.aim fun c => some (f (c.getD {})) }
+def NearMisses.count {S : Schema} {fuel : Nat} (r : NearMisses S fuel) (m : Mutation) (f : Counts → Counts) :
+    NearMisses S fuel :=
+  { r with coverage := r.coverage.alter m.aim fun c => some (f (c.getD {})) }
 
 /-- Try the mutation `m`: whether it was kept. -/
-def Run.try {S : Schema} {fuel : Nat} (r : Run S fuel) (m : Mutation) : Run S fuel × Bool :=
-  let bytes := CBOR.encode m.value
-  if r.seen.contains bytes then ({ r with out.tally.repeated := r.out.tally.repeated + 1 }, false) else
-  -- Not data: an integer of 2^64, say, from one too many bytes for a `uint .size 8`.
-  if hw : writable m.value = false then (r, false) else
-  let r := { r with seen := r.seen.insert bytes, out.tally.tried := r.out.tally.tried + 1 }
+def NearMisses.try {S : Schema} {fuel : Nat} (r : NearMisses S fuel) (m : Mutation) : NearMisses S fuel × Bool :=
+  let value := m.value.get
+  -- Not data: an integer of 2^64, say. `Mutation.of` made only writable ones.
+  if hw : writable value = false then (r, false) else
+  let r := { r with tally.tried := r.tally.tried + 1 }
   let r := r.count m fun c => { c with tried := c.tried + 1 }
-  match h : checkRoot S fuel m.value with
+  match h : checkRoot S fuel value with
   | some true =>
     let r := r.count m fun c => { c with absorbed := c.absorbed + 1 }
-    ({ r with out.tally.absorbed := r.out.tally.absorbed + 1 }, false)
-  | none => ({ r with out.tally.unknown := r.out.tally.unknown + 1 }, false)
+    ({ r with tally.absorbed := r.tally.absorbed + 1 }, false)
+  | none => ({ r with tally.unknown := r.tally.unknown + 1 }, false)
   | some false =>
-    let failure := (annotate S m.value fuel).firstFailureAt.getD ([], "")
+    let failure := (annotate S value fuel).firstFailureAt.getD ([], "")
     let rel := relation m.site.path failure.1
-    let r := if rel == .elsewhere then { r with out.tally.elsewhere := r.out.tally.elsewhere + 1 } else r
+    let r := if rel == .elsewhere then { r with tally.elsewhere := r.tally.elsewhere + 1 } else r
     let r := r.count m fun c => { c with kept := c.kept + 1 }
-    let c : Case := { value := m.value, kind := m.kind, site := m.site, failure, relation := rel }
-    ({ r with out.cases := r.out.cases.push ⟨c, h, by simpa using hw⟩, out.tally.kept := r.out.tally.kept + 1,
-              byKind := r.byKind.insert m.kind (r.byKind.getD m.kind 0 + 1) }, true)
+    let c : Case := { value, kind := m.kind, site := m.site, failure, relation := rel }
+    ({ r with cases := r.cases.push ⟨c, h, by simpa using hw⟩, tally.kept := r.tally.kept + 1 }, true)
 
 /-- `count` near misses of `S`, from a seed. They are made from `count`
-valid values (or as many as there are), taking turns: on each turn, a value
-tries its mutations, of the kinds kept least often so far first, until one is
-kept. -/
+valid values (or as many as there are), taking turns (`takeTurns`): on each
+turn, a value tries its mutations, of the kinds kept least often so far
+first, until one is kept. -/
 def nearMisses (S : Schema) (cfg : Config) (seed count : Nat) : NearMisses S cfg.fuel := Id.run do
   let valid := (Gen.generate S cfg seed count).valid
   -- Each value's mutations, in a random order.
@@ -458,22 +468,11 @@ def nearMisses (S : Schema) (cfg : Config) (seed count : Nat) : NearMisses S cfg
     let (ms, st) := make.run.run { rng, steps := cfg.steps }
     rng := st.rng
     queues := queues.push (ms.getD [])
-  let mut r : Run S cfg.fuel := { out.from_ := valid.size }
+  let mut r : NearMisses S cfg.fuel := { from_ := valid.size }
   for ms in queues do
     for m in ms do
       r := r.count m fun c => { c with offered := c.offered + 1 }
-  while r.out.cases.size < count && queues.any (!·.isEmpty) do
-    for i in [0:queues.size] do
-      let mut ms := queues[i]!.mergeSort fun a b => r.byKind.getD a.kind 0 ≤ r.byKind.getD b.kind 0
-      while r.out.cases.size < count do
-        match ms with
-        | [] => break
-        | m :: rest =>
-          ms := rest
-          let (r', kept) := r.try m
-          r := r'
-          if kept then break
-      queues := queues.set! i ms
-  return r.out
+  return takeTurns queues (·.kind) (CBOR.encode ·.value.get) (count ≤ ·.cases.size)
+    (fun r => { r with tally.repeated := r.tally.repeated + 1 }) NearMisses.try r
 
 end Cwtch.NearMiss
