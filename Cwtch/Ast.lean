@@ -34,10 +34,6 @@ def opt : Occ := ⟨0, some 1⟩
 def many : Occ := ⟨0, none⟩
 /-- `+` -/
 def some1 : Occ := ⟨1, none⟩
-
-/-- Does `k` repetitions satisfy the indicator? -/
-def allows (o : Occ) (k : Nat) : Bool :=
-  o.lo ≤ k && match o.hi with | some h => k ≤ h | none => true
 end Occ
 
 /-- An ordering control: `.lt`, `.le`, `.gt` or `.ge` (RFC 8610 §3.8.6). `.eq`

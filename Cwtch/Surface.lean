@@ -54,7 +54,8 @@ inductive BytesEnc where
 back unchanged. -/
 inductive Value where
   | int (i : Int) (src : String)
-  /-- Floats aren't in the data model yet, so only the spelling is kept. -/
+  /-- Only the spelling is kept: the resolver reads it as the nearest double
+  (ADR 0005). -/
   | float (src : String)
   /-- `s` is the decoded text, `src` what is between the quotes. -/
   | text (s : String) (src : String)
@@ -182,12 +183,6 @@ arguments. -/
 partial def Type0.asRef? : Type0 → Option (Name × List Type1)
   | .choice [.plain (.ref n args)] => some (n, args)
   | .choice [.plain (.paren t)] => t.asRef?
-  | _ => none
-
-/-- If the type is an integer literal, perhaps in parentheses, its value. -/
-partial def Type0.asInt? : Type0 → Option Int
-  | .choice [.plain (.value (.int i _) _)] => some i
-  | .choice [.plain (.paren t)] => t.asInt?
   | _ => none
 
 def Type0.ofType2 (t : Type2) : Type0 := .choice [.plain t]
