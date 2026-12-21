@@ -1,5 +1,6 @@
 import Cwtch.Derivation
 import Cwtch.Json
+import Cwtch.CBOR.Diag
 
 /-!
 # Annotated data

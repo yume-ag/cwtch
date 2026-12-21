@@ -183,7 +183,7 @@ namespace CliTest
   unless r.cases.size == 20 do throw (IO.userError s!"{r.cases.size} near misses")
   for c in r.cases do
     let some (_, v) := c.1.broken | throw (IO.userError "no rule broken")
-    unless (Variants.rulesOf .deterministic).any (fun (_, Q) => Q.firstViolation c.1.variant.encoded |>.isSome) do
+    unless (CBOR.Profile.rulesOf .deterministic).any (fun (_, Q) => Q.firstViolation c.1.variant.encoded |>.isSome) do
       throw (IO.userError s!"{v}")
 
 end CliTest

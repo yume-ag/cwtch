@@ -1,5 +1,6 @@
 import Cwtch.CBOR
 import Cwtch.CBOR.Decode
+import Cwtch.CBOR.Diag
 import Cwtch.CBOR.Encode
 import Cwtch.CBOR.RoundTrip
 import Cwtch.CBOR.Encoded

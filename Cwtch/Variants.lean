@@ -24,10 +24,6 @@ namespace Cwtch.Variants
 
 open CBOR Gen
 
-/-- The rules of `P`, each as a profile with only that rule. -/
-def rulesOf (P : Profile) : List (String × Profile) :=
-  Profile.rules.filter fun (_, Q) => (Profile.union P Q).toOption == some P
-
 /-- The named profiles that `e` meets. -/
 def meetsNamed (e : Encoded) : List String :=
   (Profile.named.filter fun (_, P) => meets P e).map (·.1)
@@ -83,7 +79,7 @@ def Variants.try {S : Schema} {fuel : Nat} (r : Variants S fuel) (seen : Std.Has
   if seen.contains bytes then ({ r with tally.repeated := r.tally.repeated + 1 }, seen, false) else
   let seen := seen.insert bytes
   let r := { r with tally.tried := r.tally.tried + 1 }
-  let broken := P?.map fun P => (rulesOf P).filter fun (_, Q) => !meets Q v.1.encoded
+  let broken := P?.map fun P => P.rulesOf.filter fun (_, Q) => !meets Q v.1.encoded
   match broken with
   | some [] | some (_ :: _ :: _) => ({ r with tally.rules := r.tally.rules + 1 }, seen, false)
   | _ =>

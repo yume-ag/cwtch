@@ -1,5 +1,6 @@
 import Cwtch.Soundness
 import Cwtch.CBOR.Decode
+import Cwtch.CBOR.Diag
 
 /-!
 # Derivations

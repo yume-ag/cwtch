@@ -33,6 +33,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/CBOR.lean` | CBOR data items (the data model, not the encoding) |
 | `Cwtch/CBOR/Encode.lean` | An encoder to the binary encoding (preferred serialization): `encode v = serialize (preferred v)` |
 | `Cwtch/CBOR/Decode.lean` | A decoder from the binary encoding, keeping how each item was written (`decodeEncoded`) or not (`decode`) |
+| `Cwtch/CBOR/Diag.lean` | Diagnostic notation (RFC 8949 §8) for data items, and for encoded items with the encoding indicators of RFC 8610 Appendix G |
 | `Cwtch/CBOR/RoundTrip.lean` | The decoder reads exactly the encodings: every well-formed `Encoded` is read back as itself, and what is read is written back as the bytes it came from; hence `decode (encodeBytes v) = .ok v` |
 | `Cwtch/CBOR/Encoded.lean` | Encodings as data (ADR 0010): every choice an encoder makes; `forget`, `serialize`, and `writeWith`, the encoding every writer chooses (definite lengths, shortest arguments, keys sorted and floats narrowed on request), of which `preferred` is the one that keeps the data item |
 | `Cwtch/CBOR/Profile.lean` | Encoding profiles (ADR 0010): rules on `Encoded` (definite lengths, shortest arguments and floats, key order, distinct keys), the named profiles well-formed, preferred, deterministic and canonical-7049, and `violations`, every part that breaks one with its offset and path, proved empty exactly when `meets` holds |

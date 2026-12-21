@@ -1,5 +1,5 @@
 import Cwtch.CBOR.Encoded
-import Cwtch.CBOR.Decode
+import Cwtch.CBOR.Diag
 import Cwtch.CBOR.Equal
 
 /-!
@@ -83,6 +83,10 @@ def union (P Q : Profile) : Except String Profile := do
     distinctKeys := P.distinctKeys || Q.distinctKeys }
   pure P'
 
+/-- The rules of `P`, each as a profile with only that rule. -/
+def rulesOf (P : Profile) : List (String × Profile) :=
+  rules.filter fun (_, Q) => (union P Q).toOption == some P
+
 /-- A profile as the command line writes it: names of profiles and rules,
 separated by commas, for all their rules (`deterministic`,
 `well-formed,definite-lengths`). -/
@@ -99,9 +103,7 @@ def parse (s : String) : Except String Profile :=
 def describe (P : Profile) : String :=
   match named.find? (·.2 == P) with
   | some (n, _) => n
-  | none =>
-    let rs := rules.filter fun (_, Q) => (union P Q).toOption == some P
-    ", ".intercalate (rs.map (·.1))
+  | none => ", ".intercalate (P.rulesOf.map (·.1))
 
 /-! ## The rules for one part -/
 
