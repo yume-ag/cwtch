@@ -168,6 +168,39 @@ length, and an indefinite-length array, match exactly as the preferred forms. -/
 #guard checkEncoded "a = uint .size 1" "190001" matches .ok true
 #guard checkEncoded "a = [uint, [uint]]" "9f019f02ffff" matches .ok true
 
+/-! ## Ordered choice over recursive types is not exponential (ADR 0012)
+
+An ordered choice whose alternatives begin with the same recursive part checks
+that part again in each alternative, at every level of the data. The
+validator remembers those checks per data item, so these finish at once; 60
+levels deep, checking everything again would take longer than the universe's
+age. -/
+
+/-- `base` wrapped `n` times by `wrap`. -/
+def nest (wrap : CBOR → CBOR) (base : CBOR) : Nat → CBOR
+  | 0 => base
+  | n + 1 => wrap (nest wrap base n)
+
+/-- `[[[…[5, last]…, 1], 1]]`, `n` deep. -/
+def deep (n : Nat) (last : Nat := 1) : CBOR :=
+  nest (fun v => .array [v, 1]) (.array [5, .uint last]) n
+
+#guard check "r = [g]  g = (x, 0 // x, 1)  x = [g] / int" (deep 60) matches .ok true
+#guard check "r = [g]  g = (x, 0 // x, 1)  x = [g] / int" (deep 60 2) matches .ok false
+#guard check "t = [t, 0] / [t, 1] / int" (deep 60) matches .ok true
+#guard check "t = [t, 0] / [t, 1] / int" (deep 60 2) matches .ok false
+-- The cycle runs through an inline array, not a rule of its own.
+#guard check "r = [g]  g = ([g], 0 // [g], 1)" (nest (fun v => .array [v, 1]) (.array []) 60)
+  matches .ok false
+#guard check "r = [g]  g = ([g], 0 // [g], 1 // int)" (nest (fun v => .array [v, 1]) (.array [5]) 60)
+  matches .ok true
+-- Each embedded item is decoded once, and its checks are remembered apart
+-- from the enclosing item's.
+#guard check "t = [e, 0] / [e, 1] / int  e = bytes .cbor t"
+  (nest (fun v => .array [.bytes (CBOR.encode v), 1]) 5 40) matches .ok true
+#guard check "t = [e, 0] / [e, 1] / int  e = bytes .cbor t"
+  (nest (fun v => .array [.bytes (CBOR.encode v), 1]) (.array [5, 2]) 40) matches .ok false
+
 /-! ## The validator decides the semantics -/
 
 example (S : Schema) (v : CBOR) : Valid S v ↔ ∃ fuel, validate S v fuel = true :=

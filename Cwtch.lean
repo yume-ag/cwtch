@@ -12,6 +12,9 @@ import Cwtch.CBOR.Variant
 import Cwtch.CBOR.Equal
 import Cwtch.Ast
 import Cwtch.Semantics
+import Cwtch.Validator.Basic
+import Cwtch.Validator.Monotone
+import Cwtch.Validator.Memo
 import Cwtch.Validator
 import Cwtch.Soundness
 import Cwtch.Completeness

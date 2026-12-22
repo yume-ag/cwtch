@@ -42,9 +42,12 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/CBOR/Write.lean` | Writing data in a profile, as `writeWith` with its key order and float rule: map entries sorted, floats narrowed; what is written keeps every rule but distinct keys (`meets_write`) |
 | `Cwtch/CBOR/Variant.lean` | Encoding variants: one change to how one item is written; changes to arguments, lengths and chunks keep the data item (`Change.forget_at`) |
 | `Cwtch/Strict.lean` | Strict decoding for `validate --encoding`: the data's encoding, and that of the CBOR its byte strings hold under `.cbor` and `.cborseq` |
-| `Cwtch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules |
+| `Cwtch/Ast.lean` | The core CDDL fragment: types, groups, occurrence indicators, rules; the rules on a cycle of references, found once per schema |
 | `Cwtch/Semantics.lean` | `Matches S t v b`: matching `v` against `t` gives `b`, with greedy repetition, ordered choice, map picks and cuts (ADR 0004); `Valid`, which also requires distinct keys in every map (ADR 0011) |
-| `Cwtch/Validator.lean` | An executable validator, with fuel; faster versions of its array and map helpers and of the checker (lengths carried with lists, rules in a hash map) are swapped in by `@[csimp]`, proved equal (ADR 0003) |
+| `Cwtch/Validator/Basic.lean` | An executable checker, with fuel, and a faster one proved equal (lengths carried with lists, rules in a hash map); faster array and map helpers are swapped in by `@[csimp]` (ADR 0003) |
+| `Cwtch/Validator/Monotone.lean` | More fuel never changes an outcome the checker reached (`checkTy_le`) |
+| `Cwtch/Validator/Memo.lean` | A checker that remembers, per data item, checks of types that reach a recursive rule; proved equal to the reference and swapped in by `@[csimp]` (ADR 0012) |
+| `Cwtch/Validator.lean` | `validate` and `checkRoot`, the entry points, compiled to run the remembering checker |
 | `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
 | `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism; so what the validator refuses is not valid (`not_valid_of_refused`) |
 | `Cwtch/Derivation.lean` | Reading derivations: the alternatives a choice tried, what a repetition or a map pick took; paths into a value; the sites of a valid value, each part with what it matched |
@@ -419,9 +422,15 @@ Matching follows RFC 8610, which defines it as a parsing expression grammar
 There is no search over counts or choices. But an ordered choice whose
 alternatives begin with the same recursive part, such as `t = [t, 0] / [t, 1] /
 int`, checks that part once per alternative, so the work can double with each
-level of nesting in the data. ADR 0012 records how this is bounded. The
-validator decides the semantics: data is valid if and only if `validate`
-accepts it with enough fuel (`valid_iff_validate`).
+level of nesting in the data. To prevent this, the validator remembers,
+within one validation, the outcome of each check of a type that reaches a
+recursive rule against a data item, and reuses it rather than checking again
+(ADR 0012). Items are numbered once decoded; the CBOR a byte string holds under
+`.cbor` is numbered as it is decoded, apart from the rest. Schemas without
+recursion don't remember anything. The validator that remembers is proved to
+give the same outcomes as the one that doesn't, so the validator decides the
+semantics: data is valid if and only if `validate` accepts it with enough fuel
+(`valid_iff_validate`).
 
 ## Not yet
 

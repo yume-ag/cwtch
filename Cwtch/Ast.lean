@@ -1,5 +1,7 @@
 import Cwtch.Regex
 import Cwtch.CBOR.Float
+import Std.Data.HashSet
+import Std.Data.HashMap
 
 /-!
 # The core CDDL fragment
@@ -211,6 +213,75 @@ inductive Rule where
   | group (arity : Nat) (g : Group)
   deriving Repr
 
+/-! ## Recursive rules
+
+The remembering checker (`Cwtch.Validator.Memo`, ADR 0012) remembers checks
+of the types that lead to a cycle of references; a schema works them out once,
+when it is made. -/
+
+mutual
+/-- The names of the rules `t` refers to, without unfolding them, on the front
+of `acc`. -/
+def Ty.refs : Ty → List String → List String
+  | .ref n args, acc => Ty.refsList args (n :: acc)
+  | .rangeOf a b _, acc | .alt a b, acc | .tagIn a b, acc | .and a b, acc =>
+    Ty.refs b (Ty.refs a acc)
+  | .cborOf a _, acc | .bitsOf a, acc => Ty.refs a acc
+  | .array g, acc | .map g, acc => Group.refs g acc
+  | _, acc => acc
+
+def Ty.refsList : List Ty → List String → List String
+  | [], acc => acc
+  | t :: ts, acc => Ty.refsList ts (Ty.refs t acc)
+
+def Group.refs : Group → List String → List String
+  | .entry _ t, acc => Ty.refs t acc
+  | .kv _ k v _, acc => Ty.refs v (Ty.refs k acc)
+  | .seq a b, acc | .alt a b, acc => Group.refs b (Group.refs a acc)
+  | .ref n args, acc => Ty.refsList args (n :: acc)
+  | .rep _ g, acc => Group.refs g acc
+  | .empty, acc => acc
+end
+
+def Rule.refs : Rule → List String
+  | .type _ t => t.refs []
+  | .group _ g => g.refs []
+
+/-- The rules that lead to a cycle of references (type and group rules alike):
+those on a cycle, and those that refer to one of them. The others are peeled
+off from the leaves: a rule is safe once every rule it refers to is. Of two
+rules with the same name, the first counts, as in `Schema.lookup`. -/
+def recNames (rules : List (String × Rule)) : Std.HashSet String := Id.run do
+  let index : Std.HashMap String Rule := rules.foldr (fun p m => m.insert p.1 p.2) ∅
+  let mut count : Std.HashMap String Nat := {}
+  let mut users : Std.HashMap String (List String) := {}
+  for (n, r) in index.toList do
+    let used := r.refs.filter index.contains
+    count := count.insert n used.length
+    for m in used do
+      users := users.insert m (n :: users.getD m [])
+  let mut queue : List String := index.toList.filterMap fun (n, _) =>
+    if count.getD n 0 == 0 then some n else none
+  let mut safe : Std.HashSet String := {}
+  -- Each rule joins the queue once, when the last rule it refers to is safe.
+  for _ in [0:index.size] do
+    match queue with
+    | [] => break
+    | m :: rest =>
+      queue := rest
+      safe := safe.insert m
+      for n in users.getD m [] do
+        let k := count.getD n 0 - 1
+        count := count.insert n k
+        if k == 0 then queue := n :: queue
+  let mut r : Std.HashSet String := {}
+  for (n, _) in index.toList do
+    if !safe.contains n then r := r.insert n
+  return r
+
+/-- Whether `t` refers to a rule in `R`, directly or in arguments. -/
+def Ty.reaches (R : Std.HashSet String) (t : Ty) : Bool := (t.refs []).any R.contains
+
 /-- A rule with its CDDL name. The `cddl` command makes one Lean constant of
 this type per rule, so rules can be shared through Lean's imports and
 namespaces. -/
@@ -225,6 +296,9 @@ structure Schema where
   rules : List (String × Rule)
   /-- The rule that top-level data must match: by convention the first. -/
   root : String
+  /-- The rules that lead to a cycle of references (`recNames`), worked out
+  once, when the schema is made. Only the speed of validation depends on it. -/
+  recursive : Std.HashSet String := recNames rules
   deriving Repr
 
 namespace Schema
