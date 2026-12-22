@@ -67,6 +67,7 @@ example : Valid tx (.array [.bytes (List.replicate 32 0), 0]) :=
 | `Cwtch/Syntax/File.lean` | The `cddl_file` command, which reads a `.cddl` file while Lean compiles |
 | `Cwtch/Syntax/Env.lean` | The record of rules defined so far, which lets blocks refer to each other |
 | `Cwtch/Cli.lean`, `Main.lean` | The `cwtch` command: options, reading files, printing |
+| `bench/` | Inputs that once made cwtch slow or crash, with the times before and after; `lake exe bench-gen` writes the large ones (`bench/README.md`) |
 | `CwtchTest/Crypto.lean` | Crypto rules and generic helpers (`set<a>`, ...), as a module of their own |
 | `CwtchTest/Conway.lean` | A slice of the Conway ledger CDDL that imports them, with positive and negative examples |
 | `CwtchTest/Errors.lean` | Schema mistakes that are reported as compile errors |

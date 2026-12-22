@@ -1,0 +1,72 @@
+# Benchmark inputs
+
+Inputs that once made cwtch slow, hang or crash, kept so that a change can be
+checked against them. Running them in CI is still to do (Bismuth task 2cc4af3e,
+under the CI task). Until then, run them by hand.
+
+* `schemas/` holds the small fixed schemas.
+* `lake exe bench-gen KIND N OUT` writes the inputs that grow with a size N:
+  CBOR data and long CDDL texts. It doesn't use cwtch. Run it with no
+  arguments for the list of kinds.
+
+For example:
+
+```sh
+lake build cwtch bench-gen
+.lake/build/bin/bench-gen pegnest 40 /tmp/peg.cbor
+time .lake/build/bin/cwtch validate --cbor /tmp/peg.cbor bench/schemas/peg-group.cddl
+```
+
+Use `timeout` and, for the large inputs, `ulimit -v` in a subshell.
+
+## Cases
+
+Times are from 2026-12-21 and 22, single runs on a shared 8-core machine: a
+guide to the size of a change, not exact figures. "Before" is the release built
+from 1ba6252, before the performance work, unless it says otherwise.
+
+### Validation
+
+| Data | Schema | Guards against | Before | After |
+|---|---|---|---|---|
+| `arr 10000000` | `any.cddl`, `int-array.cddl` | stack overflow in the decoder and in repetition | crash | 1.4 s, 1.8 s |
+| `iarr 10000000` | `any.cddl` | the same, for indefinite lengths | crash | 1.25 s |
+| `bstr 20000000` | `any.cddl` | memory per byte of strings | 808 MB | 505 MB |
+| `map 300000`, `map 2000000` | `any.cddl` | quadratic duplicate-key check | > 120 s | 0.2 s, 1.8 s |
+| `map 300000` with `--encoding deterministic` | `any.cddl` | the same, checked twice | > 120 s | 0.5 s |
+| `mapkeys 30000` | `any.cddl` | quadratic comparison of map keys | 18 s | 0.06 s |
+| `arr 32000` | `group-array.cddl` | quadratic group repetition | 2.55 s | 0.011 s |
+| `map 32000` | `group-map.cddl` | the same in maps | 14.2 s | 5.3 s |
+| `strs 100000` | `regex-array.cddl` | compiling a regex for every string | 50.8 s | 0.25 s |
+| `cbornest 1000` with `--encoding deterministic` | `cbor-nest.cddl` | re-decoding every level for each `.cbor` | 24.4 s | 4.8 s |
+| `pegnest 40` | `peg-group.cddl`, `peg-type.cddl` | ordered choices repeating checks (ADR 0012) | > 30 s | 0.007 s |
+| `peginline 40` | `peg-inline.cddl` | the same, through an inline array | > 30 s (d352c09b) | 0.006 s |
+| `pegembed 40` | `peg-embedded.cddl` | the same, through embedded CBOR | > 30 s (d352c09b) | 0.005 s |
+| `pegembedalts 18`, `20` | `peg-embedded-alts.cddl` | **known limit** of ADR 0012: still doubles per level | 0.4 s, 1.6 s (d352c09b) | 0.7 s, 2.8 s |
+| `pegflat 20`, `24` | `bench-gen pegchain 20`, `24` | chains of group rules: exponential in the schema, by design | 0.43 s, 7.0 s | 0.40 s, 6.5 s |
+| `arr 10000000` | `recursive-array.cddl` | the cost of ADR 0012's table on a recursive schema | 1.6 s (d352c09b) | 3.4 s |
+| `arr 1000000` | `bench-gen lookup 3000` | linear rule lookup | 17.3 s | 1.4 s |
+
+### Schemas: `check`, `rules`, `format`
+
+| Schema | Guards against | Before | After |
+|---|---|---|---|
+| `bench-gen long 8000` (one line) | quadratic positions on long lines | 11.0 s | 0.04 s |
+| `bench-gen parens 100000` | the same, for nesting on one line | timeout | 0.36 s |
+| `bench-gen parens 3000` with `format` | `format` building every line in full | 1.35 s | 0.02 s |
+| `bench-gen generic-args 18` | exponential resolution of generic arguments | 2.2 s | 0.007 s |
+| `bench-gen chain 3000` | cubic kinds on alias chains | 31.9 s | 0.03 s |
+| `regex-huge.cddl` | a regex that expands to a billion states | timeout | refused at `check` |
+
+### Generation
+
+| Command | Guards against | Before | After |
+|---|---|---|---|
+| `generate size-huge.cddl` | building a string of a billion bytes | out of memory | capped at 64 KiB |
+| `generate --rule transaction --invalid --count 300` on Conway | building every near miss up front | 19.9 s | 5.7 s |
+| `generate --rule block --variants --count 100` on Conway | re-checking whole trees per variant | 14.7 s | 0.89 s |
+
+The Conway schema isn't in this repository: it comes from
+[cuddle](https://github.com/input-output-hk/cuddle)'s
+`example/cddl-files/conway.cddl`. The everyday workload is validating 2,000
+generated `transaction`s: 0.23 s before ADR 0012, 0.29 s after.

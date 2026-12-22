@@ -22,3 +22,9 @@ needs = ["testCddl"]
 [[lean_exe]]
 name = "cwtch"
 root = "Main"
+
+# Writes inputs for the benchmarks in bench/README.md.
+[[lean_exe]]
+name = "bench-gen"
+root = "BenchGen"
+srcDir = "bench"

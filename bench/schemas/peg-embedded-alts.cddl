@@ -1,0 +1,1 @@
+t = bytes .cbor [t, 0] / bytes .cbor [t, 1] / int
