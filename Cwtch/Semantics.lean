@@ -38,8 +38,10 @@ What a byte string under `.cbor` or `.cborseq` holds is defined by the decoder
 (`CBOR.decodeContent`). `Cwtch.CBOR.RoundTrip` proves the decoder reads back
 what the encoder writes.
 
-A map whose keys aren't distinct as data items (RFC 8949 §5.6) matches no map
-type.
+Matching doesn't look at whether a map's keys are distinct as data items
+(RFC 8949 §5.6): that is a condition on the whole data item, which `Valid`
+requires, and the `cbor` rule requires of what a byte string holds
+(ADR 0011).
 
 The judgements are data (in `Type`), not propositions: a derivation records
 why matching gave its outcome, and failures have derivations as much as

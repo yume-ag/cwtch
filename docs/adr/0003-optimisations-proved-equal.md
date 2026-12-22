@@ -40,3 +40,12 @@ runs, and nothing else.
 * Kernel proofs still evaluate the reference definitions, so they don't get
   faster; they are run on small data.
 * Each optimisation costs an equality proof.
+
+## Note, 2026-12-22
+
+"Soundness is the only property proved" no longer holds: matching became
+deterministic (ADR 0004), and completeness is proved too
+(`valid_iff_validate`). Completeness would catch an optimisation that rejected
+valid data, but only if it were proved again about the optimised definition.
+Proving each optimisation equal to the reference keeps both theorems about
+one small, readable definition, so the decision stands.

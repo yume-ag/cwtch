@@ -157,9 +157,10 @@ Options for generate:
       --encoding P  Write each value in the profile P (as for validate):
                     definite lengths and shortest arguments, floats narrowed
                     and map keys sorted if P asks. A value is kept only if,
-                    as written, it keeps the rules of P (its keys may repeat)
-                    and gets the same verdict: sorting a map's entries can
-                    change which members a map type picks.
+                    as written, it keeps the rules of P and gets the same
+                    verdict: sorting a map's entries can change which
+                    members a map type picks, and a near miss that repeats
+                    a key breaks P if P wants distinct keys.
       --out DIR     Also write each value to DIR/NNNNN.cbor (refused ones to
                     DIR/refused/NNNNN.cbor).
   -r and --fuel are as for validate. A summary goes to standard error. Exit
@@ -440,7 +441,8 @@ def columns (rows : List (List String)) : List String :=
 /-- `v` as the profile `P?` writes it (or as `encode` does, with none), and the
 item as written, if that keeps the rules of the profile and, for `some b`, the
 validator's verdict `b`: sorting a map's entries can change which members a
-map type picks (ADR 0004), and a key may repeat. -/
+map type picks (ADR 0004), and a near miss that repeats a key breaks a profile
+that wants distinct keys. -/
 def writeIn (P? : Option CBOR.Profile) (schema : Schema) (fuel : Nat) (want : Option Bool) (v : CBOR) :
     Option (List UInt8 × CBOR) :=
   match P? with

@@ -7,8 +7,9 @@ The abstract data model of CBOR (RFC 8949 §2), without the binary encoding.
 Validation works on this tree, so the encoding is a separate concern.
 
 Floats are kept as their IEEE 754 bit pattern and the width they were encoded
-with (`float16`, `float32` and `float64` are different types in CDDL), so
-equality is exact; `Cwtch.CBOR.Float` gives their values. The simple values
+with, so equality is exact and data can be written as it was read (ADR 0005);
+`Cwtch.CBOR.Float` gives their values. In CDDL, `float16`, `float32` and
+`float64` are sets of values, not widths. The simple values
 `false`, `true`, `null` and `undefined` have constructors of their own;
 `simple n` is any other.
 -/

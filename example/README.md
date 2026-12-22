@@ -93,13 +93,13 @@ it checks against doesn't use it:
 
 ```
 $ $CWTCH check sensor.cddl
-sensor.cddl:16:29: not supported yet: .regexp with \p{…} (Unicode categories)
+sensor.cddl:16:22: not supported yet: the control operator .abnf
 4 rules: 0 error(s), 1 not supported yet
 $ $CWTCH rules sensor.cddl
 report        type   ok
 reading       type   ok
 quality       type   ok
-station-name  type   not supported yet: .regexp with \p{…} (Unicode categories)
+station-name  type   not supported yet: the control operator .abnf
 ```
 
 `format` prints a spec in a standard layout:

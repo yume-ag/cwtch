@@ -243,4 +243,11 @@ namespace CliTest
      .array (.definite .imm) [str .imm], .array (.definite .imm) [str .w1], .float .double 0, k 1]
   [CBOR.Profile.deterministic, .preferred, .canonical7049, .wellFormed, { shortestArgs := true }].all fun P =>
     es.all fun e => (Variants.brokenRule P e).map (fun (n, v) => (n, toString v)) == old P e
+
+/-! The version `cwtch --version` prints is the one in `lakefile.toml`, which the
+flake reads too. -/
+#eval show IO Unit from do
+  let lake ← IO.FS.readFile "lakefile.toml"
+  unless (lake.splitOn "\n").contains s!"version = \"{Cli.version}\"" do
+    throw (IO.userError s!"Cli.version is {Cli.version}, but lakefile.toml says otherwise")
 end CliTest

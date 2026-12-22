@@ -40,7 +40,8 @@
         default = cwtch;
         cwtch = pkgs.stdenv.mkDerivation {
           pname = "cwtch";
-          version = "0.1.0";
+          # The version is lakefile.toml's, as `cwtch --version` prints it.
+          version = (builtins.fromTOML (builtins.readFile ./lakefile.toml)).version;
           src = nixpkgs.lib.fileset.toSource {
             root = ./.;
             fileset = nixpkgs.lib.fileset.unions [

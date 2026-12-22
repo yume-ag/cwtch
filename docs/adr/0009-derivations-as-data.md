@@ -4,7 +4,7 @@ Date: 2026-12-20
 
 ## Status
 
-Accepted. Implemented.
+Accepted. Implemented. Amended by ADR 0011 (`Valid`) and by the note below.
 
 ## Context
 
@@ -86,3 +86,14 @@ apart to build data, so a derivation can't be rendered.
   Explain shows. Where they would pay off is on the core `Ty`, to carry
   source positions so that an explanation can point at a line of the schema.
   That is a separate change.
+
+## Note, 2026-12-22
+
+* `Valid` is no longer only a derivation: ADR 0011 made it
+  `v.distinct = true ∧ Nonempty (Matches S (.ref S.root []) v true)`.
+* "They are built only when data is rejected" no longer holds. Generation
+  keeps a derivation with each value it prints, near misses are aimed by the
+  derivation of a valid value, and `validate --encoding` walks the derivation
+  of valid data to find the CBOR its byte strings hold, when the schema can
+  embed any. Derivations are built by `sound` from the validator's result, at
+  a cost of about the data's size times its nesting depth.

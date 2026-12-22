@@ -10,7 +10,7 @@ reading = [celsius: -40 .. 125, quality: quality]
 
 quality = "good" / "suspect" / "bad"
 
-; Not used by `report`, and not supported yet (Unicode categories in a
-; `.regexp`): `cwtch check` reports it, but data can still be validated
+; Not used by `report`, and not supported yet (the `.abnf` control of
+; RFC 9165): `cwtch check` reports it, but data can still be validated
 ; against `report`.
-station-name = tstr .regexp "\\p{Lu}\\p{Ll}+"
+station-name = tstr .abnf "name = 1*%x41-5A"

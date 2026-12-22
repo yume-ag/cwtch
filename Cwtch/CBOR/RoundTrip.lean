@@ -9,7 +9,7 @@ Two theorems about `Decode.item` and `Encoded.serialize` (ADR 0010):
 
 * `item_serialize`: the decoder reads every well-formed `Encoded` back from
   its bytes, whatever follows them;
-* `serialize_item`: what the decoder reads is well-formed, and is written
+* `item_inv`: what the decoder reads is well-formed, and is written
   back as exactly the bytes it was read from.
 
 So the well-formed encodings of a data item are exactly the `Encoded` values
