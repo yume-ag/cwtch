@@ -63,7 +63,7 @@ against a data item, for types that can lead back to themselves.
     references. A cycle need not pass through a type rule:
     `g = ([g], 0 // [g], 1)` recurses through the inline array type `[g]`.
   * Whether a type mentions such a rule is worked out once per type, not per
-    check. Schemas without recursion, like most of Conway, pay nothing.
+    check. Schemas without recursion pay nothing.
 * **The key** is the type, with generic arguments substituted, and the item's
   number.
   * Items are numbered once, in one pass after decoding.
@@ -95,7 +95,18 @@ against a data item, for types that can lead back to themselves.
 * Group-rule chains, the second kind, stay exponential in the length of the
   chain. That is a property of the schema: an author can write
   `(g0, 0 / 1)` instead. A warning from `cwtch check` may come later.
-* Validation of recursive schemas does some extra work: a table lookup per
-  check of a recursive type.
+* Validation of recursive schemas does extra work: the table is passed along
+  at every item a recursive type is checked against. Conway's `transaction`
+  rule is recursive, so almost every item of a transaction pays: validating
+  2,000 generated transactions went from 0.23 s to 0.29 s, about 25% slower.
+  A flat schema whose one rule is recursive, `x = [* x] / int`, is up to twice
+  as slow on 10M items. This was accepted; running the plain checker first
+  with a step budget, and the remembering one only when it runs out, would
+  win it back if needed.
 * Derivations (`sound`) and explanations call `checkTy`, so they gain too, but
   each call keeps its own table.
+* **Known limit:** alternatives that decode the same byte string as different
+  embedded types, as in `t = bytes .cbor [t, 0] / bytes .cbor [t, 1] / int`,
+  stay exponential. Each decode is numbered in a scope of its own, so the
+  alternatives share nothing. Remembering decodes per byte string would fix
+  it.
