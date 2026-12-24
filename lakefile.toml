@@ -15,9 +15,18 @@ path = "CwtchTest/cddl"
 text = true
 filter = {extension = ["cddl"]}
 
+# CwtchTest/Cli.lean and Examples.lean read the files in example/ in #eval, as
+# they compile, so those files are inputs of the tests too. Read as bytes:
+# some are CBOR.
+[[input_dir]]
+name = "exampleFiles"
+path = "example"
+text = false
+filter = {extension = ["cddl", "cbor", "hex"]}
+
 [[lean_lib]]
 name = "CwtchTest"
-needs = ["testCddl"]
+needs = ["testCddl", "exampleFiles"]
 
 [[lean_exe]]
 name = "cwtch"

@@ -38,6 +38,27 @@ expect 0 generate --variants --encoding deterministic --count 5 person.cddl
 expect 2 check /dev/null/missing.cddl
 expect 1 check ../CwtchTest/cddl/broken.cddl
 
+# --rule picks a rule other than the first; --all-violations lists every rule
+# of the profile the data breaks.
+expect 0 validate --rule phone --hex --cbor - person.cddl <<< '8264686f6d656131'
+expect 1 validate --rule phone --cbor person-valid.cbor person.cddl
+expect 1 validate --encoding deterministic --all-violations --cbor envelope-unsorted.cbor envelope.cddl
+
+# --cbor-list reads the inputs from a file; the status is the worst of theirs.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf 'person-valid.cbor\n' > "$work/valid.list"
+printf 'person-valid.cbor\nperson-bad-age.cbor\n' > "$work/mixed.list"
+expect 0 validate --cbor-list "$work/valid.list" --cbor person-valid.cbor person.cddl
+expect 1 validate --cbor-list "$work/mixed.list" person.cddl
+
+# --out writes one file per value, and each is valid.
+expect 0 generate --count 3 --seed 1 --out "$work/out" person.cddl
+written=$(ls "$work/out" 2>/dev/null | wc -l)
+if [ "$written" -eq 3 ]; then echo "ok    generate --out wrote 3 files"
+else echo "FAIL  generate --out wrote $written files, expected 3"; failed=1; fi
+for f in "$work"/out/*; do expect 0 validate --cbor "$f" person.cddl; done
+
 # Output cut short by the reader (`| head`) ends quietly, with the status a
 # SIGPIPE would give.
 status=$("$CWTCH" generate --count 20000 person.cddl 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")
