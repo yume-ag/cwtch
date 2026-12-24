@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798154460056,
+  "lastUpdate": 1798154461705,
   "repoUrl": "https://github.com/yume-ag/cwtch",
   "entries": {
     "Time": [
@@ -1490,6 +1490,121 @@ window.BENCHMARK_DATA = {
             "range": "± 0",
             "unit": "MB",
             "extra": "min 16.2, max 16.3, 10 runs"
+          },
+          {
+            "name": "parse a 30k-entry line",
+            "value": 30.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 30.1, max 30.3, 10 runs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "committer": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "distinct": true,
+          "id": "2b6177bc37fb3ae381626f8a798332fe362428a1",
+          "message": "Tests: rebuild when example/ changes; smoke-test --rule, --cbor-list, --out, --all-violations\n\nCwtchTest/Cli.lean and Examples.lean read example/ in #eval, but Lake didn't\nknow, so with a cached .lake (as in CI) a changed example could pass without\nthose tests running again. example/'s .cddl, .cbor and .hex files are now an\ninput_dir the tests need.\n\nsmoke.sh covers the options nothing exercised: --rule (and that it changes\nthe verdict), --hex from standard input, --all-violations, --cbor-list alone\nand with --cbor (the status is the worst), and generate --out (three files,\neach valid).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T23:18:05Z",
+          "tree_id": "a553390a4bd6a3eb13cae4c12b589180e46e72c8",
+          "url": "https://github.com/yume-ag/cwtch/commit/2b6177bc37fb3ae381626f8a798332fe362428a1"
+        },
+        "date": 1798154461379,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "conway: validate 2000 transactions",
+            "value": 20.4,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 20.3, max 20.6, 10 runs"
+          },
+          {
+            "name": "conway: validate 200 transactions, --encoding preferred",
+            "value": 18.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 18.2, max 18.5, 10 runs"
+          },
+          {
+            "name": "conway: check",
+            "value": 15.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 15.2, max 15.4, 10 runs"
+          },
+          {
+            "name": "conway: format",
+            "value": 17.4,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 17.2, max 17.6, 10 runs"
+          },
+          {
+            "name": "conway: generate 200 transactions",
+            "value": 37.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 37.2, max 37.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 100 near misses",
+            "value": 58.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.2, max 58.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 50 block variants",
+            "value": 58.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.2, max 58.4, 10 runs"
+          },
+          {
+            "name": "decode 10M items, any",
+            "value": 976.9,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 976.6, max 977, 10 runs"
+          },
+          {
+            "name": "map of 1M keys, any",
+            "value": 306.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 306.1, max 306.4, 10 runs"
+          },
+          {
+            "name": "regex over 300k strings",
+            "value": 73,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 72.8, max 73.1, 10 runs"
+          },
+          {
+            "name": "recursive schema, 3M items (ADR 0012)",
+            "value": 423.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 423, max 423.4, 10 runs"
+          },
+          {
+            "name": "embedded alternatives, 18 deep (known limit)",
+            "value": 16.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 16.1, max 16.3, 10 runs"
           },
           {
             "name": "parse a 30k-entry line",
