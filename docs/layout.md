@@ -34,7 +34,7 @@ reasoning behind the larger decisions is in [`adr/`](adr/).
 | `Cwtch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |
 | `Cwtch/Generate.lean` | Generating data for a rule from a seed; kept values come with a derivation |
 | `Cwtch/NearMiss.lean` | Near misses: valid data with one change, aimed by its derivation; kept values are proved not valid |
-| `Cwtch/Variants.lean` | Encoding variants of valid values, labelled with the profiles they meet, and encoding near misses that break one rule of a profile |
+| `Cwtch/Variants.lean` | Encoding variants of valid values (generated, or data given), labelled with the profiles they meet, and encoding near misses that break one rule of a profile |
 | `Cwtch/Json.lean` | JSON output for other programs, without the `Lean` package |
 | `Cwtch/Load.lean` | From text to a schema and from bytes to data: parse and resolve a CDDL file, take a rule as the root, read CBOR as bytes or hex |
 | `Cwtch/Check.lean` | Checking the bytes of one input as `cwtch validate` does (`checkBytes`): decode, validate, check the encoding, explain; the outcome as text or JSON |

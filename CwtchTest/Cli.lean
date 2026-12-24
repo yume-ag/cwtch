@@ -47,7 +47,7 @@ def command (cmd : String) (args : List String) : String :=
   | .error e => e
 
 #guard command "validate" ["--count", "3", "--invalid", "s.cddl"] == "validate doesn't take --count"
-#guard command "generate" ["--hex", "--annotate", "s.cddl"] == "generate doesn't take --hex"
+#guard command "generate" ["--annotate", "s.cddl"] == "generate doesn't take --annotate"
 #guard command "check" ["-r", "a", "s.cddl"] == "check doesn't take --rule"
 #guard command "rules" ["--fuel", "9", "s.cddl"] == "rules doesn't take --fuel"
 #guard command "format" ["a.cddl", "--", "--hex"] == "#[a.cddl, --hex]"
@@ -56,7 +56,7 @@ def command (cmd : String) (args : List String) : String :=
   "--encoding", "preferred", "--all-violations", "--fuel", "9", "s.cddl"] == "#[s.cddl]"
 #guard command "generate" ["-r", "a", "--count", "1", "--seed", "2", "--depth", "3", "--refused",
   "--invalid", "--coverage", "--variants", "--encoding", "preferred", "--format", "json", "--out", "d",
-  "--fuel", "9", "s.cddl"] == "#[s.cddl]"
+  "--fuel", "9", "--cbor", "d", "--cbor-list", "l", "--hex", "--max-input", "9", "s.cddl"] == "#[s.cddl]"
 -- --help after a command shows the help, whatever other options are given.
 #guard command "validate" ["--help"] == "help"
 #guard command "generate" ["--hex", "-h"] == "help"
@@ -217,6 +217,34 @@ namespace CliTest
     unless (CBOR.Profile.rulesOf .deterministic).any (fun (_, Q) => Q.firstViolation c.1.variant.encoded |>.isSome) do
       throw (IO.userError s!"{v}")
 
+-- Variants of data given: each base is the data as written, if valid and,
+-- with a profile, written in it; every variant is one change away from it.
+#eval show IO Unit from do
+  let .ok S := schemaOfText "m = { 1*1 tstr => any, \"x\" => uint }"
+    | throw (IO.userError "no schema")
+  let enc (hexText : String) : IO CBOR.Encoded := do
+    let .ok b := cborBytes hexText.toUTF8 true | throw (IO.userError "hex")
+    let .ok e := CBOR.decodeEncoded b | throw (IO.userError "decode")
+    pure e
+  let yx ← enc "a2617902617801"           -- {"y": 2, "x": 1}: valid, keys not sorted
+  let xy ← enc "a2617801617902"           -- {"x": 1, "y": 2}: invalid (ADR 0004)
+  let y ← enc "a1617902"                  -- {"y": 2}: invalid, "x" is missing
+  let given (P? : Option CBOR.Profile) (e : CBOR.Encoded) : String :=
+    match Variants.given (S := S) (fuel := defaultFuel) P? e 0 with
+    | .ok _ => "ok" | .error .invalid => "invalid" | .error .unwritten => "unwritten"
+    | .error .unknown => "unknown"
+  unless [given none yx, given none xy, given none y, given (some .deterministic) yx] ==
+      ["ok", "invalid", "invalid", "unwritten"] do
+    throw (IO.userError "given")
+  let .ok b := Variants.given (S := S) (fuel := defaultFuel) none yx 0 | throw (IO.userError "base")
+  let .ok b2 := Variants.given (S := S) (fuel := defaultFuel) none yx 1 | throw (IO.userError "base")
+  let r := Variants.ofBases none 20000 0 6 #[b, b2] { tally.values := 2 }
+  unless r.cases.size == 6 do throw (IO.userError s!"{r.cases.size} variants")
+  -- The bases take turns, and each variant is one change to the bytes given.
+  unless r.cases.any (·.1.source == 0) && r.cases.any (·.1.source == 1) do
+    throw (IO.userError "bases didn't take turns")
+  for c in r.cases do
+    unless yx.variants.any (·.encoded.serialize == c.1.variant.encoded.serialize) do throw (IO.userError "not a variant of the data given")
 
 -- The rule a variant breaks, from one pass, is the one rule whose profile
 -- it doesn't meet, even where a part's first violation hides another: keys

@@ -59,6 +59,14 @@ if [ "$written" -eq 3 ]; then echo "ok    generate --out wrote 3 files"
 else echo "FAIL  generate --out wrote $written files, expected 3"; failed=1; fi
 for f in "$work"/out/*; do expect 0 validate --cbor "$f" person.cddl; done
 
+# --variants of data given: bases that aren't valid, or aren't written in the
+# profile, are skipped; one that can't be read leaves no verdict.
+expect 0 generate --variants --count 3 --cbor person-valid.cbor --cbor person-bad-age.cbor person.cddl
+expect 0 generate --variants --encoding deterministic --count 3 --cbor envelope-valid.cbor envelope.cddl
+expect 1 generate --variants --encoding deterministic --count 3 --cbor envelope-unsorted.cbor envelope.cddl
+expect 2 generate --variants --count 3 --cbor no-such-file.cbor --cbor person-valid.cbor person.cddl
+expect 2 generate --cbor person-valid.cbor person.cddl
+
 # Output cut short by the reader (`| head`) ends quietly, with the status a
 # SIGPIPE would give.
 status=$("$CWTCH" generate --count 20000 person.cddl 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")

@@ -52,13 +52,16 @@ Usage:
                               that failed. Each input is checked in turn
                               against the same schema.
   cwtch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                  [--invalid [--coverage]] [--variants] [--encoding PROFILE]
+                  [--invalid [--coverage]] [--encoding PROFILE]
+                  [--variants [(--cbor DATA)... [--cbor-list FILE] [--hex]
+                    [--max-input BYTES]]]
                   [--format text|json] [--out DIR] SCHEMA...
                               Generate data that matches a rule, at random
                               from a seed: the same seed gives the same data.
                               With --invalid, data that doesn't: valid data
                               with one thing changed. With --variants, valid
-                              data written another way.
+                              data written another way: generated, or the
+                              data given with --cbor and --cbor-list.
   cwtch help | --help        Show this message, as --help after a command does.
   cwtch --version            Show the version.
 
@@ -68,10 +71,12 @@ Each command takes only the options shown for it.
 Options:
   -r, --rule NAME   The rule to check data against.
   -c, --cbor FILE   CBOR data to check, or - for standard input. May be given
-                    more than once.
+                    more than once. With generate --variants, data to make
+                    variants of instead of generated values.
       --cbor-list FILE
-                    A file naming CBOR data to check, one path per line, or -
-                    for standard input.
+                    A file naming CBOR data to check (or, with generate
+                    --variants, to make variants of), one path per line, or
+                    - for standard input.
       --hex         The data is written in hex (whitespace is ignored).
   -a, --annotate    Show the whole data, each part with the rule and type it
                     matched (✓), failed (✗) or wasn't checked against (·).
@@ -262,7 +267,8 @@ def commands : List (String × List String) :=
    ("validate", ["--rule", "--cbor", "--cbor-list", "--hex", "--annotate", "--format", "--encoding",
      "--all-violations", "--fuel", "--max-input"]),
    ("generate", ["--rule", "--count", "--seed", "--depth", "--steps", "--refused", "--invalid",
-     "--coverage", "--variants", "--encoding", "--format", "--out", "--fuel"])]
+     "--coverage", "--variants", "--encoding", "--format", "--out", "--fuel",
+     "--cbor", "--cbor-list", "--hex", "--max-input"])]
 
 /-- The options of the command `cmd`, given `args`: an option the command
 doesn't take is an error. -/
@@ -344,10 +350,9 @@ partial def readUpTo (s : IO.FS.Stream) (limit : Nat) (acc : ByteArray := .empty
   let acc := acc ++ chunk
   if acc.size > limit then return none else readUpTo s limit acc
 
-/-- Check the data in `path` (or standard input, for `-`) against `schema`,
-if it is at most `maxInput` bytes. -/
-def checkInput (schema : Schema) (path : String) (o : CheckOpts := {})
-    (maxInput : Nat := defaultMaxInput) : IO Outcome := do
+/-- The bytes in `path` (or standard input, for `-`), if there are at most
+`maxInput`; otherwise why not. -/
+def readInput (path : String) (maxInput : Nat := defaultMaxInput) : IO (Except String ByteArray) := do
   -- `none` if the input is too large: checking it could run out of memory,
   -- which can't be caught.
   let read : IO (Option ByteArray) :=
@@ -356,10 +361,18 @@ def checkInput (schema : Schema) (path : String) (o : CheckOpts := {})
       if (← System.FilePath.metadata path).byteSize.toNat > maxInput then return none
       return some (← IO.FS.readBinFile path)
   match ← read.toBaseIO with
-  | .ok (some raw) => return checkBytes schema raw o
+  | .ok (some raw) => return .ok raw
   | .ok none => return .error s!"it is larger than {maxInput} bytes (--max-input), so it wasn't checked"
   -- The first line: the rest repeats the path.
   | .error e => return .error s!"can't read it: {((toString e).splitOn "\n").head!}"
+
+/-- Check the data in `path` (or standard input, for `-`) against `schema`,
+if it is at most `maxInput` bytes. -/
+def checkInput (schema : Schema) (path : String) (o : CheckOpts := {})
+    (maxInput : Nat := defaultMaxInput) : IO Outcome := do
+  match ← readInput path maxInput with
+  | .ok raw => return checkBytes schema raw o
+  | .error e => return .error e
 
 /-- The inputs named by `--cbor` and `--cbor-list`, in that order. -/
 def inputs (o : Opts) : CliM (Array String) := do
@@ -501,9 +514,46 @@ def generateInvalid (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Conf
       IO.eprintln l
   if i == 0 then throw { msg := "", code := 1 }
 
-/-- `cwtch generate --variants`. -/
+/-- The data given to `cwtch generate --variants` that can be a base: valid
+and, with `--encoding`, written in the profile. Each other input is reported
+on standard error. Also the bases' paths, how many inputs were skipped, and
+whether any had no verdict (unreadable, not CBOR, or out of fuel). -/
+def givenBases (o : Opts) (root : String) (schema : Schema) (fuel : Nat) :
+    CliM (Array (Variants.Base schema fuel) × Array String × Nat × Bool) := do
+  let mut bases : Array (Variants.Base schema fuel) := #[]
+  let mut paths : Array String := #[]
+  let mut skipped := 0
+  let mut noVerdict := false
+  for path in ← inputs o do
+    let enc := (← readInput path o.maxInput) >>= (cborBytes · o.hex) >>= fun b =>
+      (CBOR.decodeEncoded b).mapError (s!"it is not CBOR the validator can read: {·}")
+    -- Why the input is skipped, and whether that leaves it with no verdict.
+    let (msg, none?) ← match enc with
+      | .error e => pure (e, true)
+      | .ok e =>
+        match Variants.given (S := schema) (fuel := fuel) o.encoding e bases.size with
+        | .ok b =>
+          bases := bases.push b
+          paths := paths.push path
+          continue
+        | .error .invalid => pure (s!"it doesn't match {root}", false)
+        | .error .unwritten =>
+          pure (s!"it isn't written as {o.encoding.map (·.describe) |>.getD ""} requires", false)
+        | .error .unknown =>
+          pure ("the validator ran out of fuel, so there is no verdict (more --fuel may give one)", true)
+    IO.eprintln s!"cwtch: {path} skipped: {msg}"
+    skipped := skipped + 1
+    noVerdict := noVerdict || none?
+  return (bases, paths, skipped, noVerdict)
+
+/-- `cwtch generate --variants`: of generated values, or of the data given. -/
 def generateVariants (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Config) : CliM Unit := do
-  let r := Variants.variants schema cfg o.encoding o.seed o.count
+  let given := !o.cbor.isEmpty || o.cborList.isSome
+  let (r, paths, skipped, noVerdict) ← if given then do
+      let (bases, paths, skipped, noVerdict) ← givenBases o root schema cfg.fuel
+      pure (Variants.ofBases o.encoding cfg.steps o.seed o.count bases { tally.values := bases.size },
+        paths, skipped, noVerdict)
+    else pure (Variants.variants schema cfg o.encoding o.seed o.count, #[], 0, false)
   if let some dir := o.out then makeDir dir
   for (c, i) in r.cases.toList.zipIdx 1 do
     let c := c.1
@@ -515,10 +565,12 @@ def generateVariants (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Con
       let why := match c.broken with
         | some (_, v) => s!"breaks {v}"
         | none => s!"meets {", ".intercalate c.meets}"
-      IO.println s!"{e.toDiag}  ({c.variant.change.name} at {place}; {why})"
+      let src := if given then s!" in {paths[c.source]!}" else ""
+      IO.println s!"{e.toDiag}  ({c.variant.change.name} at {place}{src}; {why})"
     | .json =>
       IO.println (Json.line ("index", .num i) root "valid"
-        [("hex", some (.str (hex bytes))), ("diag", some (.str e.toDiag)),
+        [("file", if given then some (.str paths[c.source]!) else none),
+         ("hex", some (.str (hex bytes))), ("diag", some (.str e.toDiag)),
          ("change", some (.obj [("kind", .str c.variant.change.name), ("path", .str place),
            ("keeps", .bool c.keeps)])),
          ("profiles", some (.arr (c.meets.map .str))),
@@ -536,13 +588,21 @@ def generateVariants (o : Opts) (root : String) (schema : Schema) (cfg : Gen.Con
   let rules := match o.encoding with
     | some P => s!", {t.rules} breaking no rule of {P.describe} or more than one"
     | none => ""
-  IO.eprintln (s!"cwtch: {what}{more}, from {plural t.values "valid value"}{unwritable}; " ++
+  let from_ := if given then
+      plural t.values "input" ++ (if skipped == 0 then "" else s!" ({skipped} more skipped)")
+    else plural t.values "valid value"
+  IO.eprintln (s!"cwtch: {what}{more}, from {from_}{unwritable}; " ++
     s!"{plural t.tried "variant"} tried, {t.verdict} no longer valid{rules}")
+  if noVerdict then throw { msg := "", code := 2 }
   if r.cases.isEmpty then throw { msg := "", code := 1 }
 
 def generate (o : Opts) : CliM Unit := do
   let (root, schema) ← ruleSchema o
   let cfg : Gen.Config := { depth := o.depth, steps := o.steps, fuel := o.fuel }
+  let given := !o.cbor.isEmpty || o.cborList.isSome
+  if given && !o.variants then failWith "cwtch: --cbor and --cbor-list go with --variants"
+  if !given && (o.hex || o.given.contains "--max-input") then
+    failWith "cwtch: --hex and --max-input go with --cbor or --cbor-list"
   if o.variants then
     if o.refused || o.invalid then failWith "cwtch: --variants goes with neither --refused nor --invalid"
     if o.coverage then failWith "cwtch: --coverage goes with --invalid"

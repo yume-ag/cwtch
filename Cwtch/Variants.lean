@@ -1,5 +1,6 @@
 import Cwtch.Generate
 import Cwtch.CBOR.Variant
+import Cwtch.Strict
 
 /-!
 # Encoding variants
@@ -30,8 +31,10 @@ def meetsNamed (e : Encoded) : List String :=
 
 /-- A valid value written another way. -/
 structure Case where
-  /-- The value as generated. -/
+  /-- The value: as generated, or as decoded from data given. -/
   value : CBOR
+  /-- Which base it was made from, counting from 0 in the order of the bases. -/
+  source : Nat
   variant : Variant
   /-- The named profiles it meets. -/
   meets : List String
@@ -44,7 +47,7 @@ structure Case where
 
 /-- What happened to the variants tried. -/
 structure Tally where
-  /-- Valid values the variants were made from. -/
+  /-- Valid values (bases) the variants were made from. -/
   values : Nat := 0
   /-- Values that, written in the profile, don't keep its rules (a key twice)
   or the verdict (sorted keys). -/
@@ -69,6 +72,8 @@ structure Base (S : Schema) (fuel : Nat) where
   value : CBOR
   encoded : Encoded
   valid : checkRoot S fuel encoded.forget = some true
+  /-- Its place among the bases, counting from 0. -/
+  source : Nat := 0
 
 /-- The profile with only the rule `r`. -/
 def ruleOnly : CBOR.Rule → Profile
@@ -110,7 +115,7 @@ def Variants.try {S : Schema} {fuel : Nat} (P? : Option Profile) (r : Variants S
   | some none => ({ r with tally.rules := r.tally.rules + 1 }, false)
   | _ =>
     let keep (h : checkRoot S fuel v.1.encoded.forget = some true) :=
-      let c : Case := { value := b.value, variant := v.1, meets := meetsNamed v.1.encoded, broken := broken.join,
+      let c : Case := { value := b.value, source := b.source, variant := v.1, meets := meetsNamed v.1.encoded, broken := broken.join,
                         keeps := v.1.change.keeps }
       ({ r with cases := r.cases.push ⟨c, h⟩ }, true)
     if hk : v.1.change.keeps = true then
@@ -123,35 +128,66 @@ def Variants.try {S : Schema} {fuel : Nat} (P? : Option Profile) (r : Variants S
 and its verdict, or as preferred serialization. -/
 def base {S : Schema} {fuel : Nat} (P? : Option Profile) (v : Kept S fuel) : Option (Base S fuel) :=
   match P? with
-  | none => some ⟨v.1, preferred v.1, by rw [forget_preferred]; exact v.2.1⟩
+  | none => some { value := v.1, encoded := preferred v.1, valid := by rw [forget_preferred]; exact v.2.1 }
   | some P =>
     let e := P.write v.1
     if hm : meets P e = true then
       match h : checkRoot S fuel e.forget with
-      | some true => some ⟨v.1, e, h⟩
+      | some true => some { value := v.1, encoded := e, valid := h }
       | _ => none
     else none
 
+/-- `count` encoding variants of `bases` (with a profile, encoding near
+misses), from a seed. The bases take turns (`takeTurns`): on each turn, a
+base tries its variants, of the kinds kept least often so far first, until
+one is kept. `r` holds the tally so far. -/
+def ofBases {S : Schema} {fuel : Nat} (P? : Option Profile) (steps seed count : Nat)
+    (bases : Array (Base S fuel)) (r : Variants S fuel := {}) : Variants S fuel := Id.run do
+  let mut rng : SplitMix := ⟨seed.toUInt64 + 2⟩
+  let mut queues : Array (List (Variants.Item S fuel)) := #[]
+  for b in bases do
+    let (vs, st) := (shuffle b.encoded.variants.attach).run.run { rng, steps }
+    rng := st.rng
+    queues := queues.push ((vs.getD []).map (⟨b, ·⟩))
+  return takeTurns queues (·.2.1.change.name) (·.2.1.encoded.serialize) (count ≤ ·.cases.size)
+    (fun r => { r with tally.repeated := r.tally.repeated + 1 }) (Variants.try P?) r
+
 /-- `count` encoding variants of valid values of `S`, from a seed (with a
 profile, encoding near misses). They are made from `count` valid values (or
-as many as there are), taking turns (`takeTurns`): on each turn, a value
-tries its variants, of the kinds kept least often so far first, until one is
-kept. -/
+as many as there are), written as `base` writes them. -/
 def variants (S : Schema) (cfg : Config) (P? : Option Profile) (seed count : Nat) :
     Variants S cfg.fuel := Id.run do
   let valid := (Gen.generate S cfg seed count).valid
-  let mut rng : SplitMix := ⟨seed.toUInt64 + 2⟩
-  let mut r : Variants S cfg.fuel := { tally.values := valid.size }
-  let mut queues : Array (List (Variants.Item S cfg.fuel)) := #[]
+  let mut bases : Array (Base S cfg.fuel) := #[]
+  let mut unwritable := 0
   for v in valid do
     match base P? v with
-    | none => r := { r with tally.unwritable := r.tally.unwritable + 1 }
-    | some b =>
-      let (vs, st) := (shuffle b.encoded.variants.attach).run.run { rng, steps := cfg.steps }
-      rng := st.rng
-      queues := queues.push ((vs.getD []).map (⟨b, ·⟩))
-  return takeTurns queues (·.2.1.change.name) (·.2.1.encoded.serialize) (count ≤ ·.cases.size)
-    (fun r => { r with tally.repeated := r.tally.repeated + 1 }) (Variants.try P?) r
+    | none => unwritable := unwritable + 1
+    | some b => bases := bases.push { b with source := bases.size }
+  return ofBases P? cfg.steps seed count bases { tally.values := valid.size, tally.unwritable := unwritable }
+
+/-- Why data given can't be a base. -/
+inductive Unusable where
+  /-- The validator rejects it. -/
+  | invalid
+  /-- It isn't written as the profile requires. -/
+  | unwritten
+  /-- The validator ran out of fuel: there is no verdict. -/
+  | unknown
+
+/-- Data given, as written, as the start for variants: if the validator
+accepts it and, with a profile, it keeps the profile's rules, in the CBOR its
+byte strings hold too (as `validate --encoding` checks), so that its variants
+are one change away from the bytes given. -/
+def given {S : Schema} {fuel : Nat} (P? : Option Profile) (e : Encoded) (source : Nat) :
+    Except Unusable (Base S fuel) :=
+  match h : checkRoot S fuel e.forget with
+  | some true =>
+    if P?.all fun P => (Strict.failuresOf P S e false fun _ => ⟨some true, h⟩).isEmpty then
+      .ok { value := e.forget, encoded := e, valid := h, source }
+    else .error .unwritten
+  | some false => .error .invalid
+  | none => .error .unknown
 
 /-- Every variant decodes to a value the validator accepts. -/
 theorem Variants.valid {S : Schema} {fuel : Nat} (r : Variants S fuel) (i : Fin r.cases.size) :

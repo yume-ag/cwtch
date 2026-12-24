@@ -11,7 +11,9 @@ cwtch validate [--rule NAME] [--hex] [--annotate] [--format text|json]
                 [--encoding PROFILE [--all-violations]] (--cbor DATA)...
                 [--cbor-list FILE] [--max-input BYTES] SCHEMA...
 cwtch generate [--rule NAME] [--count N] [--seed N] [--depth N] [--refused]
-                [--invalid [--coverage]] [--variants] [--encoding PROFILE]
+                [--invalid [--coverage]] [--encoding PROFILE]
+                [--variants [(--cbor DATA)... [--cbor-list FILE] [--hex]
+                  [--max-input BYTES]]]
                 [--format text|json] [--out DIR] SCHEMA...
 ```
 
@@ -231,6 +233,26 @@ $ cwtch generate --variants --encoding deterministic --count 2 --seed 3 example/
 
 A key written another way has other bytes, so in a profile with a key order
 it may also sort elsewhere; such a variant breaks two rules and is dropped.
+
+With `--cbor` or `--cbor-list` (and `--hex` and `--max-input`, as for
+`validate`), the variants are made from the data given instead of generated
+values, each from the bytes as written: so each variant is one change away
+from data known to be accepted, such as samples from a dataset. An input is
+skipped, with a line on standard error, if it doesn't match the rule or, with
+`--encoding P`, isn't written as `P` requires (in the CBOR its byte strings
+hold too, as `validate --encoding` checks): then the variants would say
+nothing about one change. Each variant says which input it came from (in
+JSON, `file`). An input that can't be read, isn't CBOR or runs out of fuel has
+no verdict, and makes the exit status 2.
+
+```
+$ cwtch generate --variants --count 3 --seed 1 --cbor person-valid.cbor --cbor person-bad-age.cbor person.cddl
+cwtch: person-bad-age.cbor skipped: it doesn't match person
+cwtch: 3 encoding variants, from 1 input (1 more skipped); 3 variants tried, 0 no longer valid
+{"name": "Ada", "age": 36, "phones": [["work", "555-0100"]], "nickname": (_ "", "Countess")}  (split into chunks at $["nickname"] in person-valid.cbor; meets well-formed)
+{"name": "Ada", "age"_0: 36, "phones": [["work", "555-0100"]], "nickname": "Countess"}  (longer argument at $<key "age"> in person-valid.cbor; meets well-formed)
+{"name": (_ "Ada"), "age": 36, "phones": [["work", "555-0100"]], "nickname": "Countess"}  (indefinite length at $["name"] in person-valid.cbor; meets well-formed)
+```
 
 ## `format`
 
