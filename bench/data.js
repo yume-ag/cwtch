@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798146498838,
+  "lastUpdate": 1798146500861,
   "repoUrl": "https://github.com/yume-ag/cwtch",
   "entries": {
     "Time": [
@@ -575,6 +575,121 @@ window.BENCHMARK_DATA = {
             "name": "parse a 30k-entry line",
             "value": 30.2,
             "range": "± 0",
+            "unit": "MB",
+            "extra": "min 30.1, max 30.3, 10 runs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "committer": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "distinct": true,
+          "id": "754e3c50cdcdb8eb246397a2dbbfd35bfe46acbe",
+          "message": "Tests: fail when a schema doesn't load, pin seeded output, guard against sorry, and halve the time\n\nTests that couldn't fail:\n- schema \"src\" \"rule\" (CwtchTest/Util.lean) now loads the schema while the\n  test compiles and is an error if it doesn't; before, an empty schema took\n  its place, so a guard could pass without checking anything. It replaces\n  the copies in Generate and NearMiss, and the fallback in Cli.\n- \"The same seed gives the same values\" compared a pure function with\n  itself. Generate and NearMiss now pin what seeds 3 and 4 give.\n- #check_axioms (Util) fails unless a theorem uses only propext,\n  Classical.choice and Quot.sound; CwtchTest/Axioms.lean runs it on\n  validate_sound, valid_iff_validate, matches_deterministic,\n  explain_eq_none, derive_outcome, meets_write and the decoder's round\n  trip and agreement theorems. It replaces two #print axioms checks.\n\nSpeed (all test modules one at a time: about 49 s before, 25 s now):\n- Explain: firstFailure takes fuel, and the loop test passes 64 instead of\n  running 2^20 down (5.4 s to 1.1 s).\n- CBOR: the float narrowing check covers every positive half with an\n  extreme exponent and every 37th half, not all 65,536 (4.6 s to 0.5 s).\n- NearMiss: the recursive schema's near misses are generated at most 6\n  deep, keeping all 40 cases; at full depth even 10 took 3.6 s (the\n  module now takes 3.2 s).\n- Generate: the out-of-steps test uses 2^9 integers and 2000 steps\n  rather than 2^12 and 200000 (4.7 s to 2.0 s).\n\nShared helpers: bytesOf, hexOf (Cli.hex), expect and bytesN replace the\nper-module copies; the escaped JSON in Cli.lean is in raw strings; CBOR.lean\nopens its namespace once.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T21:04:50Z",
+          "tree_id": "b6a0f82b36e9462fbfb857fbc6b14e0707d263ba",
+          "url": "https://github.com/yume-ag/cwtch/commit/754e3c50cdcdb8eb246397a2dbbfd35bfe46acbe"
+        },
+        "date": 1798146500631,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "conway: validate 2000 transactions",
+            "value": 20.5,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 20.2, max 20.5, 10 runs"
+          },
+          {
+            "name": "conway: validate 200 transactions, --encoding preferred",
+            "value": 18.4,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 18.1, max 18.5, 10 runs"
+          },
+          {
+            "name": "conway: check",
+            "value": 15.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 15.2, max 15.4, 10 runs"
+          },
+          {
+            "name": "conway: format",
+            "value": 17.4,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 17.2, max 17.5, 10 runs"
+          },
+          {
+            "name": "conway: generate 200 transactions",
+            "value": 37.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 37.1, max 37.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 100 near misses",
+            "value": 58.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.2, max 58.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 50 block variants",
+            "value": 58.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.2, max 58.4, 10 runs"
+          },
+          {
+            "name": "decode 10M items, any",
+            "value": 976.9,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 976.8, max 977.1, 10 runs"
+          },
+          {
+            "name": "map of 1M keys, any",
+            "value": 306.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 306.1, max 306.4, 10 runs"
+          },
+          {
+            "name": "regex over 300k strings",
+            "value": 73,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 72.8, max 73.1, 10 runs"
+          },
+          {
+            "name": "recursive schema, 3M items (ADR 0012)",
+            "value": 423.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 423.1, max 423.3, 10 runs"
+          },
+          {
+            "name": "embedded alternatives, 18 deep (known limit)",
+            "value": 16.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 16.2, max 16.4, 10 runs"
+          },
+          {
+            "name": "parse a 30k-entry line",
+            "value": 30.2,
+            "range": "± 0.1",
             "unit": "MB",
             "extra": "min 30.1, max 30.3, 10 runs"
           }
