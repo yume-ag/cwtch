@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lean:
+    name: Build, test and guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs the toolchain in lean-toolchain with elan, then runs
+      # `lake build` and `lake test`, keeping .lake in the Actions cache.
+      - uses: leanprover/lean-action@v1
+        with:
+          build: true
+          test: true
+
+      - name: Build the command and the benchmark generator
+        run: lake build cwtch bench-gen
+
+      - name: Smoke test the command on example/
+        run: scripts/smoke.sh
+
+      # Fails if a case grows faster than it should (bench/guards.sh), or
+      # takes too long. Memory is capped so a blow-up fails rather than
+      # stalling the runner.
+      - name: Complexity guards
+        run: |
+          ulimit -v 8000000
+          bench/guards.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cwtch-bin
+          path: |
+            .lake/build/bin/cwtch
+            .lake/build/bin/bench-gen
+          retention-days: 7
+
+  nix:
+    name: Nix build and flake check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      # The package, with nixpkgs' Lean.
+      - run: nix build -L
+      # checks.default: `lake test` in the Nix sandbox.
+      - run: nix flake check -L
+
+  # Benchmarks to watch over time (bench/trend.sh). A slower result never
+  # fails the build; on main the results are kept on the gh-pages branch and
+  # drawn as charts there, and a big change gets a comment on the commit.
+  bench:
+    name: Benchmarks
+    needs: lean
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One run at a time writes to gh-pages.
+    concurrency:
+      group: bench-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: cwtch-bin
+          path: .lake/build/bin
+      - run: chmod +x .lake/build/bin/*
+      - uses: cachix/install-nix-action@v32
+
+      # hyperfine counts CPU instructions only if the kernel lets it; where
+      # the runner has no counters, only time and memory are recorded.
+      - name: Allow counting instructions
+        run: sudo sysctl -w kernel.perf_event_paranoid=1 || true
+
+      # hyperfine 2 and jq from the flake's pinned nixpkgs.
+      - name: Run the benchmarks
+        run: nix shell --inputs-from . nixpkgs#hyperfine nixpkgs#jq -c bench/trend.sh bench-results
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-results
+          path: bench-results
+
+      # Only pushes to main add to the history; a pull request is compared
+      # with it, and nothing is written.
+      - name: Record time
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Time
+          tool: customSmallerIsBetter
+          output-file-path: bench-results/time.json
+          benchmark-data-dir-path: bench
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: ${{ github.event_name == 'push' }}
+          save-data-file: ${{ github.event_name == 'push' }}
+          # Time on a shared runner is noisy: only a large change is news.
+          alert-threshold: "150%"
+          comment-on-alert: ${{ github.event_name == 'push' }}
+          fail-on-alert: false
+          summary-always: true
+
+      - name: Record instructions
+        if: hashFiles('bench-results/instructions.json') != ''
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Instructions
+          tool: customSmallerIsBetter
+          output-file-path: bench-results/instructions.json
+          benchmark-data-dir-path: bench
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: ${{ github.event_name == 'push' }}
+          save-data-file: ${{ github.event_name == 'push' }}
+          # Instruction counts barely vary from run to run.
+          alert-threshold: "110%"
+          comment-on-alert: ${{ github.event_name == 'push' }}
+          fail-on-alert: false
+          summary-always: true
+
+      - name: Record memory
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Peak memory
+          tool: customSmallerIsBetter
+          output-file-path: bench-results/memory.json
+          benchmark-data-dir-path: bench
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: ${{ github.event_name == 'push' }}
+          save-data-file: ${{ github.event_name == 'push' }}
+          alert-threshold: "125%"
+          comment-on-alert: ${{ github.event_name == 'push' }}
+          fail-on-alert: false
+          summary-always: true

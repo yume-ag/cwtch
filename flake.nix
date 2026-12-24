@@ -31,6 +31,15 @@
       # on other systems the shell just leaves them out.
       optionalPkg = flake: name: system:
         nixpkgs.lib.optional ((flake.packages or { }) ? ${system}) flake.packages.${system}.${name};
+      # What building cwtch reads.
+      cwtchFiles = nixpkgs.lib.fileset.unions [
+        ./lakefile.toml
+        ./lake-manifest.json
+        ./lean-toolchain
+        ./Main.lean
+        ./Cwtch.lean
+        ./Cwtch
+      ];
     in {
       # The cwtch command-line tool: `nix build`, `nix run . -- <args>`.
       # It builds with nixpkgs' Lean rather than elan, so nixpkgs' lean4 must
@@ -44,14 +53,7 @@
           version = (builtins.fromTOML (builtins.readFile ./lakefile.toml)).version;
           src = nixpkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = nixpkgs.lib.fileset.unions [
-              ./lakefile.toml
-              ./lake-manifest.json
-              ./lean-toolchain
-              ./Main.lean
-              ./Cwtch.lean
-              ./Cwtch
-            ];
+            fileset = cwtchFiles;
           };
           nativeBuildInputs = [ pkgs.lean4 ];
           buildPhase = ''
@@ -77,12 +79,32 @@
         };
       });
 
+      # `nix flake check`: the package, built with the tests and the examples
+      # they read, running `lake test`.
+      checks = forAllSystems (system: pkgs: {
+        default = self.packages.${system}.cwtch.overrideAttrs (old: {
+          pname = "cwtch-tests";
+          src = nixpkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = nixpkgs.lib.fileset.unions [
+              cwtchFiles
+              ./CwtchTest.lean
+              ./CwtchTest
+              ./example
+            ];
+          };
+          buildPhase = builtins.replaceStrings [ "lake build cwtch" ] [ "lake test" ] old.buildPhase;
+          installPhase = "touch $out";
+        });
+      });
+
       # elan reads ./lean-toolchain and fetches the pinned Lean release,
       # so Lake stays in charge of the toolchain.
       devShells = forAllSystems (system: pkgs: {
         default = pkgs.mkShell {
           # nodejs provides npx, which runs the Bismuth MCP server.
-          packages = [ pkgs.elan pkgs.nodejs ]
+          # hyperfine and jq run the benchmarks in bench/.
+          packages = [ pkgs.elan pkgs.nodejs pkgs.hyperfine pkgs.jq ]
             ++ optionalPkg lean-tui "lean-tui" system
             ++ optionalPkg lean-prism "lean-prism" system;
           # The Unicode Character Database, which scripts/GenUnicode.lean reads

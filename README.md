@@ -106,7 +106,11 @@ nix run . -- check example/sensor.cddl
 ```
 
 This uses nixpkgs' Lean, which must match `lean-toolchain`; the build stops
-with an error if they differ.
+with an error if they differ. `nix flake check` runs the tests the same way.
+
+CI (`.github/workflows/ci.yml`) does all of this on every push to `main` and
+every pull request, smoke-tests the binary, and runs the [benchmarks](bench/README.md):
+guards that fail on a case that grows too fast, and a history of timings.
 
 The Lean version is pinned in `lean-toolchain` (v4.35.0, the version
 lean-prism supports).

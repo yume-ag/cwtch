@@ -48,7 +48,9 @@ reasoning behind the larger decisions is in [`adr/`](adr/).
 | `Cwtch/Syntax/Env.lean` | The record of rules defined so far, which lets blocks refer to each other |
 | `Cwtch/Util.lean` | Small helpers with no imports, shared by the parser, the codec and the regular expressions |
 | `Cwtch/Cli.lean`, `Main.lean` | The `cwtch` command: options, reading files, printing |
-| `bench/` | Inputs that once made cwtch slow or crash, with the times before and after; `lake exe bench-gen` writes the large ones (`bench/README.md`) |
+| `bench/` | Inputs that once made cwtch slow or crash, with the times before and after; `lake exe bench-gen` writes the large ones; `guards.sh` fails on a case that grows too fast, `trend.sh` measures for the history (`bench/README.md`) |
+| `scripts/smoke.sh` | A smoke test of the `cwtch` binary on `example/` |
+| `.github/workflows/ci.yml` | CI: build and test with elan and with Nix, the smoke test, the guards, and the benchmarks |
 | `CwtchTest/Crypto.lean` | Crypto rules and generic helpers (`set<a>`, ...), as a module of their own |
 | `CwtchTest/Conway.lean` | A slice of the Conway ledger CDDL that imports them, with positive and negative examples |
 | `CwtchTest/Errors.lean` | Schema mistakes that are reported as compile errors |
