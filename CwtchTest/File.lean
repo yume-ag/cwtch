@@ -72,6 +72,29 @@ cddl_schema packetSchema := Example.packet
 theorem ping_valid : Valid Example (.map [("kind", "ping")]) :=
   validate_sound (fuel := 16) (by decide +kernel)
 
+/-! The kernel can also decode embedded CBOR, so a schema that reaches `.cbor`
+or `.cborseq` can be checked this way too. -/
+cddl Embedded where
+  envelope = { payload: bytes .cbor message, ? trailer: bytes .cborseq [* uint] }
+  message = [kind: uint, args: [* uint], opts: { * uint => bool }, note: tstr, at: #6.1(uint)]
+
+/-- `[1, [_ 2, 3], {4: true}, (_ "a", "b"), 1(1)]`: definite and indefinite
+lengths, a map, a text string in chunks and a tag. -/
+def payload : List UInt8 :=
+  [0x85, 0x01, 0x9f, 0x02, 0x03, 0xff, 0xa1, 0x04, 0xf5, 0x7f, 0x61, 0x61, 0x61, 0x62, 0xff, 0xc1, 0x01]
+
+theorem envelope_valid :
+    Valid Embedded (.map [("payload", .bytes payload), ("trailer", .bytes [0x01, 0x18, 0x64])]) :=
+  validate_sound (fuel := 16) (by decide +kernel)
+
+/-! A failed check is decided too: a sequence of two items, taken as an
+array, isn't one `uint`, and an array cut short doesn't decode. -/
+cddl Seq where
+  one = bytes .cborseq uint
+
+example : validate Seq (.bytes [0x01, 0x18, 0x64]) 16 = false := by decide +kernel
+example : CBOR.decodeContent false [0x83, 0x01] = none := by decide +kernel
+
 /-! ## What isn't supported yet is left out, with a warning -/
 
 /--

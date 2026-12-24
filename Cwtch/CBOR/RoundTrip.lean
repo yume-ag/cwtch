@@ -199,80 +199,88 @@ macro "indef_step" mt:num : tactic =>
     simp only [item, initial_mt $mt (by decide) 31 (by decide), initial_ai $mt (by decide) 31 (by decide)]
     simp [argument, bind, Except.bind]))
 
+theorem one_le_length_serialize (e : Encoded) (h : e.wellFormed = true) : 1 ≤ e.serialize.length := by
+  obtain ⟨b, t, he, _⟩ := serialize_cons e h
+  simp [he]
+
+/-! Each step of the decoder reads a byte, except the step that ends a list
+of items, which the item holding the list has already read a byte for. So
+an item whose encoding is `n` bytes long takes at most `2 * n` steps, and a
+list of items `2 * n + 1`, where `n` counts a break that ends the list. -/
+
 mutual
-theorem item_serialize (budget : Nat) : ∀ (e : Encoded) (d : Nat) (rest : List UInt8),
+theorem item_serialize (budget : Nat) : ∀ (fuel : Nat) (e : Encoded) (d : Nat) (rest : List UInt8),
     e.wellFormed = true → depth e.forget ≤ d → e.serialize.length ≤ budget →
-      item budget d (e.serialize ++ rest) = .ok (e, rest)
-  | e, 0, _, _, hd, _ => absurd hd (by have := one_le_depth e.forget; omega)
-  | .uint w n, _ + 1, rest, h, _, _ => by
+      2 * e.serialize.length ≤ fuel → item budget fuel d (e.serialize ++ rest) = .ok (e, rest)
+  | 0, e, _, _, h, _, _, hf => absurd hf (by have := one_le_length_serialize e h; omega)
+  | _ + 1, e, 0, _, _, hd, _, _ => absurd hd (by have := one_le_depth e.forget; omega)
+  | _ + 1, .uint w n, _ + 1, rest, h, _, _, _ => by
     simp only [wellFormed] at h
     simp only [serialize, argHead, List.cons_append]
     head_step 0 w, n, h
-  | .nint w n, _ + 1, rest, h, _, _ => by
+  | _ + 1, .nint w n, _ + 1, rest, h, _, _, _ => by
     simp only [wellFormed] at h
     simp only [serialize, argHead, List.cons_append]
     head_step 1 w, n, h
-  | .bytes s, _ + 1, rest, h, _, hl => by
+  | _ + 1, .bytes s, _ + 1, rest, h, _, hl, _ => by
     obtain ⟨ib, bs, arg, bs', he, hmt, ha, hs⟩ :=
       str_serialize id read_bytes_list 2 (by decide) budget s rest h hl
     simp only [serialize, he, item, hmt, ha]
     simp [hs, bind, Except.bind]
-  | .text s, _ + 1, rest, h, _, hl => by
+  | _ + 1, .text s, _ + 1, rest, h, _, hl, _ => by
     obtain ⟨ib, bs, arg, bs', he, hmt, ha, hs⟩ :=
       str_serialize utf8 read_bytes_text 3 (by decide) budget s rest h hl
     simp only [serialize, he, item, hmt, ha]
     simp [hs, bind, Except.bind]
-  | .array (.definite w) xs, d + 1, rest, h, hd, hl => by
+  | fuel + 1, .array (.definite w) xs, d + 1, rest, h, hd, hl, hf => by
     simp only [wellFormed, Length.fits, Bool.and_eq_true] at h
     simp only [forget, depth] at hd
     simp only [serialize, Length.head, Length.trailer, argHead, List.length_cons,
-      List.length_append] at hl
+      List.length_append] at hl hf
     simp only [serialize, Length.head, Length.trailer, argHead, List.append_nil, List.cons_append,
       List.append_assoc]
     head_step 4 w, _, h.1
-    simp [items_serialize budget xs d rest h.2 (by omega) (by omega)]
-  | .array .indefinite xs, d + 1, rest, h, hd, hl => by
+    simp [items_serialize budget fuel xs d rest h.2 (by omega) (by omega) (by omega)]
+  | fuel + 1, .array .indefinite xs, d + 1, rest, h, hd, hl, hf => by
     simp only [wellFormed, Length.fits, Bool.true_and] at h
     simp only [forget, depth] at hd
-    simp only [serialize, Length.head, Length.trailer, List.length_cons, List.length_append,] at hl
-    have := length_serializeList xs h
+    simp only [serialize, Length.head, Length.trailer, List.length_cons, List.length_append,] at hl hf
     simp only [serialize, Length.head, Length.trailer, List.cons_append, List.append_assoc,
       List.nil_append]
     indef_step 4
-    simp [itemsUntilBreak_serialize budget xs d budget rest h (by omega) (by omega) (by omega)]
-  | .map (.definite w) kvs, d + 1, rest, h, hd, hl => by
+    simp [itemsUntilBreak_serialize budget fuel xs d rest h (by omega) (by omega) (by omega)]
+  | fuel + 1, .map (.definite w) kvs, d + 1, rest, h, hd, hl, hf => by
     simp only [wellFormed, Length.fits, Bool.and_eq_true] at h
     simp only [forget, depth] at hd
     simp only [serialize, Length.head, Length.trailer, argHead, List.length_cons,
-      List.length_append] at hl
+      List.length_append] at hl hf
     simp only [serialize, Length.head, Length.trailer, argHead, List.append_nil, List.cons_append,
       List.append_assoc]
     head_step 5 w, _, h.1
-    simp [pairs_serialize budget kvs d rest h.2 (by omega) (by omega)]
-  | .map .indefinite kvs, d + 1, rest, h, hd, hl => by
+    simp [pairs_serialize budget fuel kvs d rest h.2 (by omega) (by omega) (by omega)]
+  | fuel + 1, .map .indefinite kvs, d + 1, rest, h, hd, hl, hf => by
     simp only [wellFormed, Length.fits, Bool.true_and] at h
     simp only [forget, depth] at hd
-    simp only [serialize, Length.head, Length.trailer, List.length_cons, List.length_append,] at hl
-    have := length_serializePairs kvs h
+    simp only [serialize, Length.head, Length.trailer, List.length_cons, List.length_append,] at hl hf
     simp only [serialize, Length.head, Length.trailer, List.cons_append, List.append_assoc,
       List.nil_append]
     indef_step 5
-    simp [pairsUntilBreak_serialize budget kvs d budget rest h (by omega) (by omega) (by omega)]
-  | .tag w t v, d + 1, rest, h, hd, hl => by
+    simp [pairsUntilBreak_serialize budget fuel kvs d rest h (by omega) (by omega) (by omega)]
+  | fuel + 1, .tag w t v, d + 1, rest, h, hd, hl, hf => by
     simp only [wellFormed, Bool.and_eq_true] at h
     simp only [forget, depth] at hd
-    simp only [serialize, argHead, List.length_cons, List.length_append] at hl
+    simp only [serialize, argHead, List.length_cons, List.length_append] at hl hf
     simp only [serialize, argHead, List.cons_append, List.append_assoc]
     head_step 6 w, t, h.1
-    simp [item_serialize budget v d rest h.2 (by omega) (by omega)]
-  | .float w bits, _ + 1, rest, h, _, _ => by
+    simp [item_serialize budget fuel v d rest h.2 (by omega) (by omega) (by omega)]
+  | _ + 1, .float w bits, _ + 1, rest, h, _, _, _ => by
     simp only [wellFormed, decide_eq_true_eq] at h
     cases w <;> simp_all [serialize, item, Decode.simple, Decode.float, initial, FloatWidth.ai,
       FloatWidth.bytes, readBE_beBytes, Nat.mod_eq_of_lt]
-  | .bool b, _ + 1, rest, _, _, _ => by cases b <;> simp [serialize, item, Decode.simple]
-  | .null, _ + 1, rest, _, _, _ | .undefined, _ + 1, rest, _, _, _ => by
+  | _ + 1, .bool b, _ + 1, rest, _, _, _, _ => by cases b <;> simp [serialize, item, Decode.simple]
+  | _ + 1, .null, _ + 1, rest, _, _, _, _ | _ + 1, .undefined, _ + 1, rest, _, _, _, _ => by
     simp [serialize, item, Decode.simple]
-  | .simple n, _ + 1, rest, h, _, _ => by
+  | _ + 1, .simple n, _ + 1, rest, h, _, _, _ => by
     simp only [wellFormed, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
     rcases h with h | ⟨h1, h2⟩
     · have : n < 24 := by omega
@@ -283,69 +291,80 @@ theorem item_serialize (budget : Nat) : ∀ (e : Encoded) (d : Nat) (rest : List
       have hb : n.toUInt8.toNat = n := by simp [Nat.mod_eq_of_lt h2]
       simp [serialize, this, item, Decode.simple, Decode.simple1, hb, show ¬ n < 32 from by omega]
 
-theorem items_serialize (budget : Nat) : ∀ (xs : List Encoded) (d : Nat) (rest : List UInt8),
+theorem items_serialize (budget : Nat) : ∀ (fuel : Nat) (xs : List Encoded) (d : Nat) (rest : List UInt8),
     wellFormedList xs = true → depthList (forgetList xs) ≤ d → (serializeList xs).length ≤ budget →
-      items budget d xs.length (serializeList xs ++ rest) = .ok (xs, rest)
-  | [], _, rest, _, _, _ => by simp [items, serializeList]
-  | x :: xs, d, rest, h, hd, hl => by
+      2 * (serializeList xs).length + 1 ≤ fuel →
+      items budget fuel d xs.length (serializeList xs ++ rest) = .ok (xs, rest)
+  | _, [], _, rest, _, _, _, _ => by simp [items, serializeList]
+  | 0, _ :: _, _, _, _, _, _, hf => absurd hf (by omega)
+  | fuel + 1, x :: xs, d, rest, h, hd, hl, hf => by
     simp only [wellFormedList, Bool.and_eq_true] at h
     simp only [forgetList, depthList] at hd
-    simp only [serializeList, List.length_append] at hl
+    simp only [serializeList, List.length_append] at hl hf
+    have := one_le_length_serialize x h.1
     simp only [serializeList, List.append_assoc, List.length_cons, items]
-    simp [item_serialize budget x d _ h.1 (by omega) (by omega),
-      items_serialize budget xs d rest h.2 (by omega) (by omega), bind, Except.bind]
+    simp [item_serialize budget fuel x d _ h.1 (by omega) (by omega) (by omega),
+      items_serialize budget fuel xs d rest h.2 (by omega) (by omega) (by omega), bind, Except.bind]
 
-theorem pairs_serialize (budget : Nat) : ∀ (kvs : List (Encoded × Encoded)) (d : Nat) (rest : List UInt8),
-    wellFormedPairs kvs = true → depthPairs (forgetPairs kvs) ≤ d →
-      (serializePairs kvs).length ≤ budget →
-      pairs budget d kvs.length (serializePairs kvs ++ rest) = .ok (kvs, rest)
-  | [], _, rest, _, _, _ => by simp [pairs, serializePairs]
-  | (k, v) :: kvs, d, rest, h, hd, hl => by
+theorem pairs_serialize (budget : Nat) :
+    ∀ (fuel : Nat) (kvs : List (Encoded × Encoded)) (d : Nat) (rest : List UInt8),
+      wellFormedPairs kvs = true → depthPairs (forgetPairs kvs) ≤ d →
+      (serializePairs kvs).length ≤ budget → 2 * (serializePairs kvs).length + 1 ≤ fuel →
+      pairs budget fuel d kvs.length (serializePairs kvs ++ rest) = .ok (kvs, rest)
+  | _, [], _, rest, _, _, _, _ => by simp [pairs, serializePairs]
+  | 0, _ :: _, _, _, _, _, _, hf => absurd hf (by omega)
+  | fuel + 1, (k, v) :: kvs, d, rest, h, hd, hl, hf => by
     simp only [wellFormedPairs, Bool.and_eq_true] at h
     simp only [forgetPairs, depthPairs] at hd
-    simp only [serializePairs, List.length_append] at hl
+    simp only [serializePairs, List.length_append] at hl hf
+    have := one_le_length_serialize k h.1.1
+    have := one_le_length_serialize v h.1.2
     simp only [serializePairs, List.append_assoc, List.length_cons, pairs]
-    simp [item_serialize budget k d _ h.1.1 (by omega) (by omega),
-      item_serialize budget v d _ h.1.2 (by omega) (by omega),
-      pairs_serialize budget kvs d rest h.2 (by omega) (by omega), bind, Except.bind]
+    simp [item_serialize budget fuel k d _ h.1.1 (by omega) (by omega) (by omega),
+      item_serialize budget fuel v d _ h.1.2 (by omega) (by omega) (by omega),
+      pairs_serialize budget fuel kvs d rest h.2 (by omega) (by omega) (by omega), bind, Except.bind]
 
 theorem itemsUntilBreak_serialize (budget : Nat) :
-    ∀ (xs : List Encoded) (d k : Nat) (rest : List UInt8),
+    ∀ (fuel : Nat) (xs : List Encoded) (d : Nat) (rest : List UInt8),
       wellFormedList xs = true → depthList (forgetList xs) ≤ d →
-      (serializeList xs).length ≤ budget → xs.length < k →
-      itemsUntilBreak budget d k (serializeList xs ++ 0xff :: rest) = .ok (xs, rest)
-  | _, _, 0, _, _, _, _, hk => absurd hk (Nat.not_lt_zero _)
-  | [], _, _ + 1, rest, _, _, _, _ => by simp [itemsUntilBreak, serializeList]
-  | x :: xs, d, k + 1, rest, h, hd, hl, hk => by
+      (serializeList xs).length ≤ budget → 2 * (serializeList xs).length + 1 ≤ fuel →
+      itemsUntilBreak budget fuel d (serializeList xs ++ 0xff :: rest) = .ok (xs, rest)
+  | 0, _, _, _, _, _, _, hf => absurd hf (by omega)
+  | _ + 1, [], _, rest, _, _, _, _ => by simp [itemsUntilBreak, serializeList]
+  | fuel + 1, x :: xs, d, rest, h, hd, hl, hf => by
     simp only [wellFormedList, Bool.and_eq_true] at h
     simp only [forgetList, depthList] at hd
-    simp only [serializeList, List.length_append] at hl
+    simp only [serializeList, List.length_append] at hl hf
+    have := one_le_length_serialize x h.1
     obtain ⟨b, t, he, hb⟩ := serialize_cons x h.1
-    have hx := item_serialize budget x d (serializeList xs ++ 0xff :: rest) h.1 (by omega) (by omega)
+    have hx := item_serialize budget fuel x d (serializeList xs ++ 0xff :: rest) h.1 (by omega)
+      (by omega) (by omega)
     rw [he, List.cons_append] at hx
     simp only [serializeList, List.append_assoc, he, List.cons_append, itemsUntilBreak, hb, ite_false]
-    simp [hx, itemsUntilBreak_serialize budget xs d k rest h.2 (by omega) (by omega)
-      (by simp at hk; omega), bind, Except.bind]
+    simp [hx, itemsUntilBreak_serialize budget fuel xs d rest h.2 (by omega) (by omega) (by omega),
+      bind, Except.bind]
 
 theorem pairsUntilBreak_serialize (budget : Nat) :
-    ∀ (kvs : List (Encoded × Encoded)) (d k : Nat) (rest : List UInt8),
+    ∀ (fuel : Nat) (kvs : List (Encoded × Encoded)) (d : Nat) (rest : List UInt8),
       wellFormedPairs kvs = true → depthPairs (forgetPairs kvs) ≤ d →
-      (serializePairs kvs).length ≤ budget → kvs.length < k →
-      pairsUntilBreak budget d k (serializePairs kvs ++ 0xff :: rest) = .ok (kvs, rest)
-  | _, _, 0, _, _, _, _, hk => absurd hk (Nat.not_lt_zero _)
-  | [], _, _ + 1, rest, _, _, _, _ => by simp [pairsUntilBreak, serializePairs]
-  | (k, v) :: kvs, d, n + 1, rest, h, hd, hl, hk => by
+      (serializePairs kvs).length ≤ budget → 2 * (serializePairs kvs).length + 1 ≤ fuel →
+      pairsUntilBreak budget fuel d (serializePairs kvs ++ 0xff :: rest) = .ok (kvs, rest)
+  | 0, _, _, _, _, _, _, hf => absurd hf (by omega)
+  | _ + 1, [], _, rest, _, _, _, _ => by simp [pairsUntilBreak, serializePairs]
+  | fuel + 1, (k, v) :: kvs, d, rest, h, hd, hl, hf => by
     simp only [wellFormedPairs, Bool.and_eq_true] at h
     simp only [forgetPairs, depthPairs] at hd
-    simp only [serializePairs, List.length_append] at hl
+    simp only [serializePairs, List.length_append] at hl hf
+    have := one_le_length_serialize k h.1.1
+    have := one_le_length_serialize v h.1.2
     obtain ⟨b, t, he, hb⟩ := serialize_cons k h.1.1
-    have hk' := item_serialize budget k d (serialize v ++ (serializePairs kvs ++ 0xff :: rest)) h.1.1
-      (by omega) (by omega)
+    have hk' := item_serialize budget fuel k d (serialize v ++ (serializePairs kvs ++ 0xff :: rest))
+      h.1.1 (by omega) (by omega) (by omega)
     rw [he, List.cons_append] at hk'
     simp only [serializePairs, List.append_assoc, he, List.cons_append, pairsUntilBreak, hb, ite_false]
-    simp [hk', item_serialize budget v d _ h.1.2 (by omega) (by omega),
-      pairsUntilBreak_serialize budget kvs d n rest h.2 (by omega) (by omega)
-        (by simp at hk; omega), bind, Except.bind]
+    simp [hk', item_serialize budget fuel v d _ h.1.2 (by omega) (by omega) (by omega),
+      pairsUntilBreak_serialize budget fuel kvs d rest h.2 (by omega) (by omega) (by omega),
+      bind, Except.bind]
 end
 
 /-! ## What the decoder reads is written back as it was -/
@@ -587,11 +606,13 @@ theorem simple_inv {start : List UInt8} {ai : Nat} {bs : List UInt8} {e : Encode
     · simp [fail] at h
 
 mutual
-theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) (rest : List UInt8),
-    item budget d bs = .ok (e, rest) → e.wellFormed = true ∧ bs = e.serialize ++ rest
-  | 0, bs, e, rest, h => by simp [item, fail] at h
-  | d + 1, [], e, rest, h => by simp [item, fail] at h
-  | d + 1, ib :: bs, e, rest, h => by
+theorem item_inv (budget : Nat) :
+    ∀ (fuel d : Nat) (bs : List UInt8) (e : Encoded) (rest : List UInt8),
+    item budget fuel d bs = .ok (e, rest) → e.wellFormed = true ∧ bs = e.serialize ++ rest
+  | 0, _, bs, e, rest, h => by simp [item, fail] at h
+  | _ + 1, 0, bs, e, rest, h => by simp [item, fail] at h
+  | _ + 1, _ + 1, [], e, rest, h => by simp [item, fail] at h
+  | fuel + 1, d + 1, ib :: bs, e, rest, h => by
     simp only [item] at h
     split at h
     · rename_i h7
@@ -627,7 +648,7 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨xs, rest'⟩, hc, h⟩ := h
       cases h
-      obtain ⟨hwf, rfl, rfl⟩ := items_inv budget d _ _ _ _ hc
+      obtain ⟨hwf, rfl, rfl⟩ := items_inv budget fuel d _ _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
         by simp [serialize, Length.head, Length.trailer, hhead, hmt]⟩
     · rename_i _ _ hmt
@@ -635,7 +656,7 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨xs, rest'⟩, hc, h⟩ := h
       cases h
-      obtain ⟨hwf, rfl⟩ := itemsUntilBreak_inv budget d _ _ _ _ hc
+      obtain ⟨hwf, rfl⟩ := itemsUntilBreak_inv budget fuel d _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hwf],
         by rw [← initial_split ib, hmt, h31]; simp [serialize, Length.head, Length.trailer]⟩
     -- Maps
@@ -644,7 +665,7 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨kvs, rest'⟩, hc, h⟩ := h
       cases h
-      obtain ⟨hwf, rfl, rfl⟩ := pairs_inv budget d _ _ _ _ hc
+      obtain ⟨hwf, rfl, rfl⟩ := pairs_inv budget fuel d _ _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hf, hwf],
         by simp [serialize, Length.head, Length.trailer, hhead, hmt]⟩
     · rename_i _ _ hmt
@@ -652,7 +673,7 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨kvs, rest'⟩, hc, h⟩ := h
       cases h
-      obtain ⟨hwf, rfl⟩ := pairsUntilBreak_inv budget d _ _ _ _ hc
+      obtain ⟨hwf, rfl⟩ := pairsUntilBreak_inv budget fuel d _ _ _ hc
       exact ⟨by simp [wellFormed, Length.fits, hwf],
         by rw [← initial_split ib, hmt, h31]; simp [serialize, Length.head, Length.trailer]⟩
     -- Tags
@@ -661,38 +682,38 @@ theorem item_inv (budget : Nat) : ∀ (d : Nat) (bs : List UInt8) (e : Encoded) 
       rw [Except.bind_eq_ok] at h
       obtain ⟨⟨v, rest'⟩, hc, h⟩ := h
       cases h
-      obtain ⟨hwf, rfl⟩ := item_inv budget d _ _ _ hc
+      obtain ⟨hwf, rfl⟩ := item_inv budget fuel d _ _ _ hc
       exact ⟨by simp [wellFormed, hf, hwf], by simp [serialize, hhead, hmt]⟩
     -- No indefinite length, and no other major type
     all_goals simp [fail] at h
 
-  termination_by d => (d, 0)
-
-theorem items_inv (budget d : Nat) : ∀ (n : Nat) (bs : List UInt8) (xs : List Encoded) (rest : List UInt8),
-    items budget d n bs = .ok (xs, rest) →
+theorem items_inv (budget : Nat) :
+    ∀ (fuel d n : Nat) (bs : List UInt8) (xs : List Encoded) (rest : List UInt8),
+    items budget fuel d n bs = .ok (xs, rest) →
       wellFormedList xs = true ∧ xs.length = n ∧ bs = serializeList xs ++ rest
-  | 0, bs, xs, rest, h => by
+  | _, _, 0, bs, xs, rest, h => by
     rw [items] at h; cases h
     simp [wellFormedList, serializeList]
-  | n + 1, bs, xs, rest, h => by
+  | 0, _, _ + 1, bs, xs, rest, h => by simp [items, fail] at h
+  | fuel + 1, d, n + 1, bs, xs, rest, h => by
     rw [items, Except.bind_eq_ok] at h
     obtain ⟨⟨x, bs'⟩, hx, h⟩ := h
     rw [Except.bind_eq_ok] at h
     obtain ⟨⟨xs', rest'⟩, hxs, h⟩ := h
     cases h
-    obtain ⟨hw, rfl⟩ := item_inv budget d _ _ _ hx
-    obtain ⟨hws, rfl, rfl⟩ := items_inv budget d _ _ _ _ hxs
+    obtain ⟨hw, rfl⟩ := item_inv budget fuel d _ _ _ hx
+    obtain ⟨hws, rfl, rfl⟩ := items_inv budget fuel d _ _ _ _ hxs
     simp [wellFormedList, serializeList, hw, hws]
-  termination_by n => (d, n + 1)
 
-theorem pairs_inv (budget d : Nat) :
-    ∀ (n : Nat) (bs : List UInt8) (kvs : List (Encoded × Encoded)) (rest : List UInt8),
-      pairs budget d n bs = .ok (kvs, rest) →
+theorem pairs_inv (budget : Nat) :
+    ∀ (fuel d n : Nat) (bs : List UInt8) (kvs : List (Encoded × Encoded)) (rest : List UInt8),
+      pairs budget fuel d n bs = .ok (kvs, rest) →
       wellFormedPairs kvs = true ∧ kvs.length = n ∧ bs = serializePairs kvs ++ rest
-  | 0, bs, kvs, rest, h => by
+  | _, _, 0, bs, kvs, rest, h => by
     rw [pairs] at h; cases h
     simp [wellFormedPairs, serializePairs]
-  | n + 1, bs, kvs, rest, h => by
+  | 0, _, _ + 1, bs, kvs, rest, h => by simp [pairs, fail] at h
+  | fuel + 1, d, n + 1, bs, kvs, rest, h => by
     rw [pairs, Except.bind_eq_ok] at h
     obtain ⟨⟨k, bs'⟩, hk, h⟩ := h
     rw [Except.bind_eq_ok] at h
@@ -700,19 +721,18 @@ theorem pairs_inv (budget d : Nat) :
     rw [Except.bind_eq_ok] at h
     obtain ⟨⟨kvs', rest'⟩, hkvs, h⟩ := h
     cases h
-    obtain ⟨hwk, rfl⟩ := item_inv budget d _ _ _ hk
-    obtain ⟨hwv, rfl⟩ := item_inv budget d _ _ _ hv
-    obtain ⟨hws, rfl, rfl⟩ := pairs_inv budget d _ _ _ _ hkvs
+    obtain ⟨hwk, rfl⟩ := item_inv budget fuel d _ _ _ hk
+    obtain ⟨hwv, rfl⟩ := item_inv budget fuel d _ _ _ hv
+    obtain ⟨hws, rfl, rfl⟩ := pairs_inv budget fuel d _ _ _ _ hkvs
     simp [wellFormedPairs, serializePairs, hwk, hwv, hws]
-  termination_by n => (d, n + 1)
 
-theorem itemsUntilBreak_inv (budget d : Nat) :
-    ∀ (k : Nat) (bs : List UInt8) (xs : List Encoded) (rest : List UInt8),
-      itemsUntilBreak budget d k bs = .ok (xs, rest) →
+theorem itemsUntilBreak_inv (budget : Nat) :
+    ∀ (fuel d : Nat) (bs : List UInt8) (xs : List Encoded) (rest : List UInt8),
+      itemsUntilBreak budget fuel d bs = .ok (xs, rest) →
       wellFormedList xs = true ∧ bs = serializeList xs ++ 0xff :: rest
-  | 0, bs, xs, rest, h => by simp [itemsUntilBreak, fail] at h
-  | k + 1, [], xs, rest, h => by simp [itemsUntilBreak, fail] at h
-  | k + 1, b :: bs, xs, rest, h => by
+  | 0, _, bs, xs, rest, h => by simp [itemsUntilBreak, fail] at h
+  | _ + 1, _, [], xs, rest, h => by simp [itemsUntilBreak, fail] at h
+  | fuel + 1, d, b :: bs, xs, rest, h => by
     unfold itemsUntilBreak at h
     split at h
     · cases h
@@ -722,18 +742,17 @@ theorem itemsUntilBreak_inv (budget d : Nat) :
     rw [Except.bind_eq_ok] at h
     obtain ⟨⟨xs', rest'⟩, hxs, h⟩ := h
     cases h
-    obtain ⟨hw, hb⟩ := item_inv budget d _ _ _ hx
-    obtain ⟨hws, rfl⟩ := itemsUntilBreak_inv budget d _ _ _ _ hxs
+    obtain ⟨hw, hb⟩ := item_inv budget fuel d _ _ _ hx
+    obtain ⟨hws, rfl⟩ := itemsUntilBreak_inv budget fuel d _ _ _ hxs
     simp [wellFormedList, serializeList, hw, hws, hb]
-  termination_by k => (d, k + 1)
 
-theorem pairsUntilBreak_inv (budget d : Nat) :
-    ∀ (k : Nat) (bs : List UInt8) (kvs : List (Encoded × Encoded)) (rest : List UInt8),
-      pairsUntilBreak budget d k bs = .ok (kvs, rest) →
+theorem pairsUntilBreak_inv (budget : Nat) :
+    ∀ (fuel d : Nat) (bs : List UInt8) (kvs : List (Encoded × Encoded)) (rest : List UInt8),
+      pairsUntilBreak budget fuel d bs = .ok (kvs, rest) →
       wellFormedPairs kvs = true ∧ bs = serializePairs kvs ++ 0xff :: rest
-  | 0, bs, kvs, rest, h => by simp [pairsUntilBreak, fail] at h
-  | k + 1, [], kvs, rest, h => by simp [pairsUntilBreak, fail] at h
-  | k + 1, b :: bs, kvs, rest, h => by
+  | 0, _, bs, kvs, rest, h => by simp [pairsUntilBreak, fail] at h
+  | _ + 1, _, [], kvs, rest, h => by simp [pairsUntilBreak, fail] at h
+  | fuel + 1, d, b :: bs, kvs, rest, h => by
     unfold pairsUntilBreak at h
     split at h
     · cases h
@@ -745,11 +764,10 @@ theorem pairsUntilBreak_inv (budget d : Nat) :
     rw [Except.bind_eq_ok] at h
     obtain ⟨⟨kvs', rest'⟩, hkvs, h⟩ := h
     cases h
-    obtain ⟨hwk, hb⟩ := item_inv budget d _ _ _ hk
-    obtain ⟨hwv, rfl⟩ := item_inv budget d _ _ _ hv
-    obtain ⟨hws, rfl⟩ := pairsUntilBreak_inv budget d _ _ _ _ hkvs
+    obtain ⟨hwk, hb⟩ := item_inv budget fuel d _ _ _ hk
+    obtain ⟨hwv, rfl⟩ := item_inv budget fuel d _ _ _ hv
+    obtain ⟨hws, rfl⟩ := pairsUntilBreak_inv budget fuel d _ _ _ hkvs
     simp [wellFormedPairs, serializePairs, hwk, hwv, hws, hb]
-  termination_by k => (d, k + 1)
 end
 
 /-! ## The round trips -/
@@ -757,7 +775,8 @@ end
 /-- Every well-formed encoding is read back as itself. -/
 theorem decodeEncodedList_serialize (e : Encoded) (hw : e.wellFormed = true)
     (hd : depth e.forget ≤ maxDepth) : decodeEncodedList e.serialize = .ok e := by
-  have h := item_serialize e.serialize.length e maxDepth [] hw hd (Nat.le_refl _)
+  have h := item_serialize e.serialize.length (decodeFuel e.serialize.length) e maxDepth [] hw hd
+    (Nat.le_refl _) (by simp [decodeFuel])
   simp only [List.append_nil] at h
   simp [decodeEncodedList, h]
 
@@ -770,7 +789,7 @@ theorem serialize_decodeEncodedList {bs : List UInt8} {e : Encoded}
   · rename_i v hi
     simp only [Except.ok.injEq] at h
     subst h
-    obtain ⟨hw, hbs⟩ := item_inv _ _ _ _ _ hi
+    obtain ⟨hw, hbs⟩ := item_inv _ _ _ _ _ _ hi
     simp_all
   all_goals simp at h
 

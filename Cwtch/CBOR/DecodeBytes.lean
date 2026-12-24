@@ -155,9 +155,10 @@ def simple (start ai p : Nat) : Except Failure (Encoded × Nat) :=
 
 mutual
 /-- As `Decode.item`. -/
-def item (budget : Nat) : Nat → Nat → Except Failure (Encoded × Nat)
-  | 0, p => fail p "items are nested too deeply"
-  | depth + 1, p => match b[p]? with
+def item (budget : Nat) : Nat → Nat → Nat → Except Failure (Encoded × Nat)
+  | 0, _, p => fail p Decode.outOfFuel
+  | _ + 1, 0, p => fail p "items are nested too deeply"
+  | fuel + 1, depth + 1, p => match b[p]? with
     | none => fail b.size "the input ends in the middle of an item"
     | some ib =>
       let mt := (ib >>> 5).toNat
@@ -174,71 +175,68 @@ def item (budget : Nat) : Nat → Nat → Except Failure (Encoded × Nat)
           | 3, arg => match str (α := String) b 3 budget p arg q with
             | .error e => .error e
             | .ok (s, q) => .ok (.text s, q)
-          | 4, some (w, n) => match items budget depth n q #[] with
+          | 4, some (w, n) => match items budget fuel depth n q #[] with
             | .error e => .error e
             | .ok (xs, q) => .ok (.array (.definite w) xs, q)
-          | 4, none => match itemsUntilBreak budget depth budget q #[] with
+          | 4, none => match itemsUntilBreak budget fuel depth q #[] with
             | .error e => .error e
             | .ok (xs, q) => .ok (.array .indefinite xs, q)
-          | 5, some (w, n) => match pairs budget depth n q #[] with
+          | 5, some (w, n) => match pairs budget fuel depth n q #[] with
             | .error e => .error e
             | .ok (kvs, q) => .ok (.map (.definite w) kvs, q)
-          | 5, none => match pairsUntilBreak budget depth budget q #[] with
+          | 5, none => match pairsUntilBreak budget fuel depth q #[] with
             | .error e => .error e
             | .ok (kvs, q) => .ok (.map .indefinite kvs, q)
-          | 6, some (w, n) => match item budget depth q with
+          | 6, some (w, n) => match item budget fuel depth q with
             | .error e => .error e
             | .ok (v, q) => .ok (.tag w n v, q)
           | _, none => fail p s!"major type {mt} can't have an indefinite length"
           | _, some _ => fail p s!"major type {mt} doesn't exist"
-  termination_by depth => (depth, 0)
 
 /-- As `Decode.items`, after the items `acc`. -/
-def items (budget depth : Nat) : Nat → Nat → Array Encoded → Except Failure (List Encoded × Nat)
-  | 0, p, acc => .ok (acc.toList, p)
-  | n + 1, p, acc => match item budget depth p with
+def items (budget : Nat) : Nat → Nat → Nat → Nat → Array Encoded → Except Failure (List Encoded × Nat)
+  | _, _, 0, p, acc => .ok (acc.toList, p)
+  | 0, _, _ + 1, p, _ => fail p Decode.outOfFuel
+  | fuel + 1, depth, n + 1, p, acc => match item budget fuel depth p with
     | .error e => .error e
-    | .ok (x, q) => items budget depth n q (acc.push x)
-  termination_by n => (depth, n + 1)
+    | .ok (x, q) => items budget fuel depth n q (acc.push x)
 
 /-- As `Decode.pairs`, after the pairs `acc`. -/
-def pairs (budget depth : Nat) :
-    Nat → Nat → Array (Encoded × Encoded) → Except Failure (List (Encoded × Encoded) × Nat)
-  | 0, p, acc => .ok (acc.toList, p)
-  | n + 1, p, acc => match item budget depth p with
+def pairs (budget : Nat) :
+    Nat → Nat → Nat → Nat → Array (Encoded × Encoded) → Except Failure (List (Encoded × Encoded) × Nat)
+  | _, _, 0, p, acc => .ok (acc.toList, p)
+  | 0, _, _ + 1, p, _ => fail p Decode.outOfFuel
+  | fuel + 1, depth, n + 1, p, acc => match item budget fuel depth p with
     | .error e => .error e
-    | .ok (k, q) => match item budget depth q with
+    | .ok (k, q) => match item budget fuel depth q with
       | .error e => .error e
-      | .ok (v, q) => pairs budget depth n q (acc.push (k, v))
-  termination_by n => (depth, n + 1)
+      | .ok (v, q) => pairs budget fuel depth n q (acc.push (k, v))
 
 /-- As `Decode.itemsUntilBreak`, after the items `acc`. -/
-def itemsUntilBreak (budget depth : Nat) :
-    Nat → Nat → Array Encoded → Except Failure (List Encoded × Nat)
-  | 0, p, _ => fail p "an indefinite-length array has no break"
-  | k + 1, p, acc => match b[p]? with
+def itemsUntilBreak (budget : Nat) :
+    Nat → Nat → Nat → Array Encoded → Except Failure (List Encoded × Nat)
+  | 0, _, p, _ => fail p Decode.outOfFuel
+  | fuel + 1, depth, p, acc => match b[p]? with
     | none => fail b.size "an indefinite-length array has no break"
     | some x =>
       if x = 0xff then .ok (acc.toList, p + 1)
-      else match item budget depth p with
+      else match item budget fuel depth p with
         | .error e => .error e
-        | .ok (v, q) => itemsUntilBreak budget depth k q (acc.push v)
-  termination_by k => (depth, k + 1)
+        | .ok (v, q) => itemsUntilBreak budget fuel depth q (acc.push v)
 
 /-- As `Decode.pairsUntilBreak`, after the pairs `acc`. -/
-def pairsUntilBreak (budget depth : Nat) :
-    Nat → Nat → Array (Encoded × Encoded) → Except Failure (List (Encoded × Encoded) × Nat)
-  | 0, p, _ => fail p "an indefinite-length map has no break"
-  | k + 1, p, acc => match b[p]? with
+def pairsUntilBreak (budget : Nat) :
+    Nat → Nat → Nat → Array (Encoded × Encoded) → Except Failure (List (Encoded × Encoded) × Nat)
+  | 0, _, p, _ => fail p Decode.outOfFuel
+  | fuel + 1, depth, p, acc => match b[p]? with
     | none => fail b.size "an indefinite-length map has no break"
     | some x =>
       if x = 0xff then .ok (acc.toList, p + 1)
-      else match item budget depth p with
+      else match item budget fuel depth p with
         | .error e => .error e
-        | .ok (key, q) => match item budget depth q with
+        | .ok (key, q) => match item budget fuel depth q with
           | .error e => .error e
-          | .ok (v, q) => pairsUntilBreak budget depth k q (acc.push (key, v))
-  termination_by k => (depth, k + 1)
+          | .ok (v, q) => pairsUntilBreak budget fuel depth q (acc.push (key, v))
 end
 
 end
@@ -248,7 +246,7 @@ end DecodeBytes
 /-- Decode exactly one data item from `b`, with how it was written: as
 `decodeEncodedList` on its bytes (`decodeEncodedBytes_eq`). -/
 def decodeEncodedBytes (b : ByteArray) : Except DecodeError Encoded :=
-  match DecodeBytes.item b b.size maxDepth 0 with
+  match DecodeBytes.item b b.size (decodeFuel b.size) maxDepth 0 with
   | .ok (v, p) =>
     if b.size ≤ p then .ok v else .error { pos := p, msg := "there are bytes after the data item" }
   | .error f => .error { pos := min f.pos b.size, msg := f.msg }
@@ -404,92 +402,12 @@ theorem simple_eq {s : Nat} {start : List UInt8} (hs : rest b s = start) (ai p :
           split <;> rfl)
     | (simp only [Decode.simple0, simple0]; split <;> rfl)
 
-section
-variable {budget d : Nat}
-  (ih : ∀ p, Decode.item budget d (rest b p) = lift b (item b budget d p))
-include ih
-
-theorem items_eq : ∀ n p (acc : Array Encoded),
-    pre acc (Decode.items budget d n (rest b p)) = lift b (items b budget d n p acc)
-  | 0, p, acc => by simp [Decode.items, items]
-  | n + 1, p, acc => by
-    rw [Decode.items, items]
-    simp only [bind, Except.bind]
-    rw [ih]
-    rcases item b budget d p with _ | ⟨x, q⟩
-    · rfl
-    simp only [lift_ok]
-    rw [← items_eq n q (acc.push x)]
-    rcases Decode.items budget d n (rest b q) with _ | ⟨_, _⟩ <;> simp
-
-theorem pairs_eq : ∀ n p (acc : Array (Encoded × Encoded)),
-    pre acc (Decode.pairs budget d n (rest b p)) = lift b (pairs b budget d n p acc)
-  | 0, p, acc => by simp [Decode.pairs, pairs]
-  | n + 1, p, acc => by
-    rw [Decode.pairs, pairs]
-    simp only [bind, Except.bind]
-    rw [ih]
-    rcases item b budget d p with _ | ⟨k, q⟩
-    · rfl
-    simp only [lift_ok]
-    rw [ih]
-    rcases item b budget d q with _ | ⟨v, q⟩
-    · rfl
-    simp only [lift_ok]
-    rw [← pairs_eq n q (acc.push (k, v))]
-    rcases Decode.pairs budget d n (rest b q) with _ | ⟨_, _⟩ <;> simp
-
-theorem itemsUntilBreak_eq : ∀ k p (acc : Array Encoded),
-    pre acc (Decode.itemsUntilBreak budget d k (rest b p)) = lift b (itemsUntilBreak b budget d k p acc)
-  | 0, p, acc => by simp [Decode.itemsUntilBreak, itemsUntilBreak, Decode.fail, fail]
-  | k + 1, p, acc => by
-    cases h : b[p]? with
-    | none =>
-      simp [Decode.itemsUntilBreak, itemsUntilBreak, h, rest_of_none h, Decode.fail, fail]
-    | some x =>
-      rw [rest_of_some h, Decode.itemsUntilBreak, itemsUntilBreak]
-      simp only [h]
-      by_cases hx : x = 0xff
-      · simp [hx]
-      simp only [hx, ↓reduceIte, bind, Except.bind, ← rest_of_some h]
-      rw [ih]
-      rcases item b budget d p with _ | ⟨v, q⟩
-      · rfl
-      simp only [lift_ok]
-      rw [← itemsUntilBreak_eq k q (acc.push v)]
-      rcases Decode.itemsUntilBreak budget d k (rest b q) with _ | ⟨_, _⟩ <;> simp
-
-theorem pairsUntilBreak_eq : ∀ k p (acc : Array (Encoded × Encoded)),
-    pre acc (Decode.pairsUntilBreak budget d k (rest b p)) = lift b (pairsUntilBreak b budget d k p acc)
-  | 0, p, acc => by simp [Decode.pairsUntilBreak, pairsUntilBreak, Decode.fail, fail]
-  | k + 1, p, acc => by
-    cases h : b[p]? with
-    | none =>
-      simp [Decode.pairsUntilBreak, pairsUntilBreak, h, rest_of_none h, Decode.fail, fail]
-    | some x =>
-      rw [rest_of_some h, Decode.pairsUntilBreak, pairsUntilBreak]
-      simp only [h]
-      by_cases hx : x = 0xff
-      · simp [hx]
-      simp only [hx, ↓reduceIte, bind, Except.bind, ← rest_of_some h]
-      rw [ih]
-      rcases item b budget d p with _ | ⟨key, q⟩
-      · rfl
-      simp only [lift_ok]
-      rw [ih]
-      rcases item b budget d q with _ | ⟨v, q⟩
-      · rfl
-      simp only [lift_ok]
-      rw [← pairsUntilBreak_eq k q (acc.push (key, v))]
-      rcases Decode.pairsUntilBreak budget d k (rest b q) with _ | ⟨_, _⟩ <;> simp
-
-end
-
+mutual
 theorem item_eq (budget : Nat) :
-    ∀ d p, Decode.item budget d (rest b p) = lift b (item b budget d p)
-  | 0, p => by simp [Decode.item, item, Decode.fail, fail]
-  | d + 1, p => by
-    have ih := item_eq budget d
+    ∀ fuel d p, Decode.item budget fuel d (rest b p) = lift b (item b budget fuel d p)
+  | 0, d, p => by simp [Decode.item, item, Decode.fail, fail]
+  | _ + 1, 0, p => by simp [Decode.item, item, Decode.fail, fail]
+  | fuel + 1, d + 1, p => by
     cases h : b[p]? with
     | none => simp [Decode.item, item, h, rest_of_none h, Decode.fail, fail]
     | some ib =>
@@ -506,6 +424,11 @@ theorem item_eq (budget : Nat) :
       generalize (ib >>> 5).toNat = mt at h7 ⊢
       have hmt : mt = 0 ∨ mt = 1 ∨ mt = 2 ∨ mt = 3 ∨ mt = 4 ∨ mt = 5 ∨ mt = 6 ∨ ∃ k, mt = k + 8 := by
         rcases mt with _ | _ | _ | _ | _ | _ | _ | _ | k <;> simp_all
+      have ih := item_eq budget fuel d
+      have hi := items_eq budget fuel d
+      have hp := pairs_eq budget fuel d
+      have hib := itemsUntilBreak_eq budget fuel d
+      have hpb := pairsUntilBreak_eq budget fuel d
       rcases arg with _ | ⟨w, n⟩ <;>
         rcases hmt with rfl | rfl | rfl | rfl | rfl | rfl | rfl | ⟨k, rfl⟩
       all_goals split <;> (try omega) <;> (try contradiction) <;> symm <;> split <;> (try omega) <;> (try contradiction) <;> symm
@@ -514,23 +437,102 @@ theorem item_eq (budget : Nat) :
         | rfl
         | (exfalso; solve_by_elim)
         | (rw [str_eq _ _ rfl] <;> symm <;> split <;> simp_all)
-        | (rw [← pre_empty (Decode.items _ _ _ _), items_eq ih] <;> symm <;> split <;> simp_all)
-        | (rw [← pre_empty (Decode.pairs _ _ _ _), pairs_eq ih] <;> symm <;> split <;> simp_all)
-        | (rw [← pre_empty (Decode.itemsUntilBreak _ _ _ _), itemsUntilBreak_eq ih] <;> symm <;> split <;> simp_all)
-        | (rw [← pre_empty (Decode.pairsUntilBreak _ _ _ _), pairsUntilBreak_eq ih] <;> symm <;> split <;> simp_all)
+        | (rw [← pre_empty (Decode.items _ _ _ _ _), hi] <;> symm <;> split <;> simp_all)
+        | (rw [← pre_empty (Decode.pairs _ _ _ _ _), hp] <;> symm <;> split <;> simp_all)
+        | (rw [← pre_empty (Decode.itemsUntilBreak _ _ _ _), hib] <;> symm <;> split <;> simp_all)
+        | (rw [← pre_empty (Decode.pairsUntilBreak _ _ _ _), hpb] <;> symm <;> split <;> simp_all)
         | (rw [ih] <;> symm <;> split <;> simp_all)
+
+theorem items_eq (budget : Nat) : ∀ fuel d n p (acc : Array Encoded),
+    pre acc (Decode.items budget fuel d n (rest b p)) = lift b (items b budget fuel d n p acc)
+  | _, _, 0, p, acc => by simp [Decode.items, items]
+  | 0, _, _ + 1, p, acc => by simp [Decode.items, items, Decode.fail, fail]
+  | fuel + 1, d, n + 1, p, acc => by
+    rw [Decode.items, items]
+    simp only [bind, Except.bind]
+    rw [item_eq budget fuel d p]
+    rcases item b budget fuel d p with _ | ⟨x, q⟩
+    · rfl
+    simp only [lift_ok]
+    rw [← items_eq budget fuel d n q (acc.push x)]
+    rcases Decode.items budget fuel d n (rest b q) with _ | ⟨_, _⟩ <;> simp
+
+theorem pairs_eq (budget : Nat) : ∀ fuel d n p (acc : Array (Encoded × Encoded)),
+    pre acc (Decode.pairs budget fuel d n (rest b p)) = lift b (pairs b budget fuel d n p acc)
+  | _, _, 0, p, acc => by simp [Decode.pairs, pairs]
+  | 0, _, _ + 1, p, acc => by simp [Decode.pairs, pairs, Decode.fail, fail]
+  | fuel + 1, d, n + 1, p, acc => by
+    rw [Decode.pairs, pairs]
+    simp only [bind, Except.bind]
+    rw [item_eq budget fuel d p]
+    rcases item b budget fuel d p with _ | ⟨k, q⟩
+    · rfl
+    simp only [lift_ok]
+    rw [item_eq budget fuel d q]
+    rcases item b budget fuel d q with _ | ⟨v, q⟩
+    · rfl
+    simp only [lift_ok]
+    rw [← pairs_eq budget fuel d n q (acc.push (k, v))]
+    rcases Decode.pairs budget fuel d n (rest b q) with _ | ⟨_, _⟩ <;> simp
+
+theorem itemsUntilBreak_eq (budget : Nat) : ∀ fuel d p (acc : Array Encoded),
+    pre acc (Decode.itemsUntilBreak budget fuel d (rest b p)) =
+      lift b (itemsUntilBreak b budget fuel d p acc)
+  | 0, _, p, acc => by simp [Decode.itemsUntilBreak, itemsUntilBreak, Decode.fail, fail]
+  | fuel + 1, d, p, acc => by
+    cases h : b[p]? with
+    | none =>
+      simp [Decode.itemsUntilBreak, itemsUntilBreak, h, rest_of_none h, Decode.fail, fail]
+    | some x =>
+      rw [rest_of_some h, Decode.itemsUntilBreak, itemsUntilBreak]
+      simp only [h]
+      by_cases hx : x = 0xff
+      · simp [hx]
+      simp only [hx, ↓reduceIte, bind, Except.bind, ← rest_of_some h]
+      rw [item_eq budget fuel d p]
+      rcases item b budget fuel d p with _ | ⟨v, q⟩
+      · rfl
+      simp only [lift_ok]
+      rw [← itemsUntilBreak_eq budget fuel d q (acc.push v)]
+      rcases Decode.itemsUntilBreak budget fuel d (rest b q) with _ | ⟨_, _⟩ <;> simp
+
+theorem pairsUntilBreak_eq (budget : Nat) : ∀ fuel d p (acc : Array (Encoded × Encoded)),
+    pre acc (Decode.pairsUntilBreak budget fuel d (rest b p)) =
+      lift b (pairsUntilBreak b budget fuel d p acc)
+  | 0, _, p, acc => by simp [Decode.pairsUntilBreak, pairsUntilBreak, Decode.fail, fail]
+  | fuel + 1, d, p, acc => by
+    cases h : b[p]? with
+    | none =>
+      simp [Decode.pairsUntilBreak, pairsUntilBreak, h, rest_of_none h, Decode.fail, fail]
+    | some x =>
+      rw [rest_of_some h, Decode.pairsUntilBreak, pairsUntilBreak]
+      simp only [h]
+      by_cases hx : x = 0xff
+      · simp [hx]
+      simp only [hx, ↓reduceIte, bind, Except.bind, ← rest_of_some h]
+      rw [item_eq budget fuel d p]
+      rcases item b budget fuel d p with _ | ⟨key, q⟩
+      · rfl
+      simp only [lift_ok]
+      rw [item_eq budget fuel d q]
+      rcases item b budget fuel d q with _ | ⟨v, q⟩
+      · rfl
+      simp only [lift_ok]
+      rw [← pairsUntilBreak_eq budget fuel d q (acc.push (key, v))]
+      rcases Decode.pairsUntilBreak budget fuel d (rest b q) with _ | ⟨_, _⟩ <;> simp
+end
 
 end
 end DecodeBytes
 
 theorem decodeEncodedBytes_eq (b : ByteArray) :
     decodeEncodedBytes b = decodeEncodedList b.data.toList := by
-  have h := DecodeBytes.item_eq (b := b) b.size maxDepth 0
+  have h := DecodeBytes.item_eq (b := b) b.size (decodeFuel b.size) maxDepth 0
   simp only [DecodeBytes.rest, List.drop_zero] at h
   have hl : b.data.toList.length = b.size := by simp
   unfold decodeEncodedBytes decodeEncodedList
   rw [hl, h]
-  rcases DecodeBytes.item b b.size maxDepth 0 with ⟨q, m⟩ | ⟨v, q⟩
+  rcases DecodeBytes.item b b.size (decodeFuel b.size) maxDepth 0 with ⟨q, m⟩ | ⟨v, q⟩
   · simp [DecodeBytes.lift]; omega
   · by_cases hq : b.size ≤ q
     · simp [DecodeBytes.lift, hq, List.drop_eq_nil_of_le (show b.data.toList.length ≤ q by simpa using hq)]

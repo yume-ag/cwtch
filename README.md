@@ -76,9 +76,6 @@ that should be refused, each value with what was changed and where it fails.
 
 * `~` and `&` on rules from other `cddl` blocks or modules, and group
   arguments to them.
-* Proofs by `decide +kernel` over schemas that reach `.cbor`: the kernel
-  can't unfold the decoder, which uses well-founded recursion. Validation
-  at run time, and `validate_sound`, are unaffected.
 * Renaming on import: a schema can't hold two rules with the same CDDL name.
 
 ## Possible next steps

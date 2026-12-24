@@ -19,9 +19,14 @@ rest of the input, or a failure with the rest of the input where it happened
 Compiled code runs `decodeEncodedBytes` (Cwtch.CBOR.DecodeBytes) instead,
 proved equal to `decodeEncodedList` (ADR 0003).
 
-Recursion is bounded by `depth`, the nesting allowed, and the loops over
-indefinite-length items by `budget`, which `decode` sets to the input's
-length: each item takes at least one byte.
+The functions over items recurse structurally on `fuel`, which every call
+lowers by one, so the kernel can unfold them, and `decide +kernel` can run a
+validation that decodes embedded CBOR (`.cbor`). `decodeEncodedList` gives
+twice the input's length and one more (`decodeFuel`): every well-formed
+encoding is read within that (`Cwtch.CBOR.RoundTrip`), so running out can
+only change the message for input that isn't well-formed. Nesting is limited
+by `depth`, and the loop over the chunks of an indefinite-length string by
+`budget`, the input's length: each chunk takes at least one byte.
 -/
 
 namespace Cwtch.CBOR
@@ -155,12 +160,17 @@ def simple (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (E
   | 31 => fail start "a break with no indefinite-length item to end"
   | _ => simple0 start ai bs
 
+/-- Why decoding stopped when the fuel ran out. `decodeEncodedList` gives
+enough fuel for every well-formed encoding. -/
+def outOfFuel : String := "the input is too large to decode"
+
 mutual
-/-- One data item, nested at most `depth` deep. -/
-def item (budget : Nat) : Nat → List UInt8 → Except Failure (Encoded × List UInt8)
-  | 0, bs => fail bs "items are nested too deeply"
-  | _ + 1, [] => fail [] "the input ends in the middle of an item"
-  | depth + 1, ib :: bs =>
+/-- One data item, nested at most `depth` deep, in at most `fuel` steps. -/
+def item (budget : Nat) : Nat → Nat → List UInt8 → Except Failure (Encoded × List UInt8)
+  | 0, _, bs => fail bs outOfFuel
+  | _ + 1, 0, bs => fail bs "items are nested too deeply"
+  | _ + 1, _ + 1, [] => fail [] "the input ends in the middle of an item"
+  | fuel + 1, depth + 1, ib :: bs =>
     let mt := (ib >>> 5).toNat
     let ai := (ib &&& 31).toNat
     if mt = 7 then simple (ib :: bs) ai bs
@@ -176,68 +186,65 @@ def item (budget : Nat) : Nat → List UInt8 → Except Failure (Encoded × List
         let (s, bs') ← str 3 budget (ib :: bs) arg bs'
         .ok (.text s, bs')
       | 4, some (w, n) => do
-        let (xs, bs') ← items budget depth n bs'
+        let (xs, bs') ← items budget fuel depth n bs'
         .ok (.array (.definite w) xs, bs')
       | 4, none => do
-        let (xs, bs') ← itemsUntilBreak budget depth budget bs'
+        let (xs, bs') ← itemsUntilBreak budget fuel depth bs'
         .ok (.array .indefinite xs, bs')
       | 5, some (w, n) => do
-        let (kvs, bs') ← pairs budget depth n bs'
+        let (kvs, bs') ← pairs budget fuel depth n bs'
         .ok (.map (.definite w) kvs, bs')
       | 5, none => do
-        let (kvs, bs') ← pairsUntilBreak budget depth budget bs'
+        let (kvs, bs') ← pairsUntilBreak budget fuel depth bs'
         .ok (.map .indefinite kvs, bs')
       | 6, some (w, n) => do
-        let (v, bs') ← item budget depth bs'
+        let (v, bs') ← item budget fuel depth bs'
         .ok (.tag w n v, bs')
       | _, none => fail (ib :: bs) s!"major type {mt} can't have an indefinite length"
       -- Major type 7 was handled above, and there is no other.
       | _, some _ => fail (ib :: bs) s!"major type {mt} doesn't exist"
-  termination_by depth => (depth, 0)
 
 /-- `n` data items. -/
-def items (budget depth : Nat) : Nat → List UInt8 → Except Failure (List Encoded × List UInt8)
-  | 0, bs => .ok ([], bs)
-  | n + 1, bs => do
-    let (x, bs) ← item budget depth bs
-    let (xs, bs) ← items budget depth n bs
+def items (budget : Nat) : Nat → Nat → Nat → List UInt8 → Except Failure (List Encoded × List UInt8)
+  | _, _, 0, bs => .ok ([], bs)
+  | 0, _, _ + 1, bs => fail bs outOfFuel
+  | fuel + 1, depth, n + 1, bs => do
+    let (x, bs) ← item budget fuel depth bs
+    let (xs, bs) ← items budget fuel depth n bs
     .ok (x :: xs, bs)
-  termination_by n => (depth, n + 1)
 
 /-- `n` pairs of data items. -/
-def pairs (budget depth : Nat) : Nat → List UInt8 → Except Failure (List (Encoded × Encoded) × List UInt8)
-  | 0, bs => .ok ([], bs)
-  | n + 1, bs => do
-    let (k, bs) ← item budget depth bs
-    let (v, bs) ← item budget depth bs
-    let (kvs, bs) ← pairs budget depth n bs
+def pairs (budget : Nat) : Nat → Nat → Nat → List UInt8 → Except Failure (List (Encoded × Encoded) × List UInt8)
+  | _, _, 0, bs => .ok ([], bs)
+  | 0, _, _ + 1, bs => fail bs outOfFuel
+  | fuel + 1, depth, n + 1, bs => do
+    let (k, bs) ← item budget fuel depth bs
+    let (v, bs) ← item budget fuel depth bs
+    let (kvs, bs) ← pairs budget fuel depth n bs
     .ok ((k, v) :: kvs, bs)
-  termination_by n => (depth, n + 1)
 
 /-- Data items up to a break. -/
-def itemsUntilBreak (budget depth : Nat) : Nat → List UInt8 → Except Failure (List Encoded × List UInt8)
-  | 0, bs => fail bs "an indefinite-length array has no break"
-  | _ + 1, [] => fail [] "an indefinite-length array has no break"
-  | k + 1, b :: bs =>
+def itemsUntilBreak (budget : Nat) : Nat → Nat → List UInt8 → Except Failure (List Encoded × List UInt8)
+  | 0, _, bs => fail bs outOfFuel
+  | _ + 1, _, [] => fail [] "an indefinite-length array has no break"
+  | fuel + 1, depth, b :: bs =>
     if b = 0xff then .ok ([], bs)
     else do
-      let (x, bs) ← item budget depth (b :: bs)
-      let (xs, bs) ← itemsUntilBreak budget depth k bs
+      let (x, bs) ← item budget fuel depth (b :: bs)
+      let (xs, bs) ← itemsUntilBreak budget fuel depth bs
       .ok (x :: xs, bs)
-  termination_by k => (depth, k + 1)
 
 /-- Pairs of data items up to a break. -/
-def pairsUntilBreak (budget depth : Nat) : Nat → List UInt8 → Except Failure (List (Encoded × Encoded) × List UInt8)
-  | 0, bs => fail bs "an indefinite-length map has no break"
-  | _ + 1, [] => fail [] "an indefinite-length map has no break"
-  | k + 1, b :: bs =>
+def pairsUntilBreak (budget : Nat) : Nat → Nat → List UInt8 → Except Failure (List (Encoded × Encoded) × List UInt8)
+  | 0, _, bs => fail bs outOfFuel
+  | _ + 1, _, [] => fail [] "an indefinite-length map has no break"
+  | fuel + 1, depth, b :: bs =>
     if b = 0xff then .ok ([], bs)
     else do
-      let (key, bs) ← item budget depth (b :: bs)
-      let (v, bs) ← item budget depth bs
-      let (kvs, bs) ← pairsUntilBreak budget depth k bs
+      let (key, bs) ← item budget fuel depth (b :: bs)
+      let (v, bs) ← item budget fuel depth bs
+      let (kvs, bs) ← pairsUntilBreak budget fuel depth bs
       .ok ((key, v) :: kvs, bs)
-  termination_by k => (depth, k + 1)
 end
 
 end Decode
@@ -245,9 +252,15 @@ end Decode
 /-- How deeply items may nest. -/
 def maxDepth : Nat := 1000
 
+/-- The fuel for an input of `n` bytes. Each step of the decoder reads at
+least one byte, except the step that ends a list of items, so twice the
+bytes and one more is enough. `Cwtch.CBOR.RoundTrip` uses this bound to show
+that every well-formed encoding is read back. -/
+def decodeFuel (n : Nat) : Nat := 2 * n + 1
+
 /-- Decode exactly one data item from `bs`, with how it was written. -/
 def decodeEncodedList (bs : List UInt8) : Except DecodeError Encoded :=
-  match Decode.item bs.length maxDepth bs with
+  match Decode.item bs.length (decodeFuel bs.length) maxDepth bs with
   | .ok (v, []) => .ok v
   | .ok (_, rest) => .error { pos := bs.length - rest.length, msg := "there are bytes after the data item" }
   | .error f => .error { pos := bs.length - f.rest.length, msg := f.msg }
