@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798149436385,
+  "lastUpdate": 1798149437915,
   "repoUrl": "https://github.com/yume-ag/cwtch",
   "entries": {
     "Time": [
@@ -1037,6 +1037,121 @@ window.BENCHMARK_DATA = {
             "range": "± 0.1",
             "unit": "MB",
             "extra": "min 30, max 30.3, 10 runs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "committer": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "distinct": true,
+          "id": "96ea9367decb873f21d8362e1ad8d3128390f5cc",
+          "message": "Build derivations in one pass: deriveTy, the validator returning derivations\n\nsound built a derivation from checkTy's outcome by running checkTy again on\neach part, so a derivation cost the data's size times its depth. deriveTy\n(with deriveArrG, deriveMapG and derivation-returning versions of the\nrepetition helpers, in Cwtch/Derive.lean) mirrors checkTy step for step and\nbuilds each node from the derivations its steps returned. deriveTy_fst\nproves it gives checkTy's outcome and runs out of fuel exactly when checkTy\ndoes. derive, deriveRoot and the new Matches.of (the derivation of an\naccepted value, for generation, near misses and --encoding) use it; sound\nstays as the soundness proof.\n\nMeasured:\n- validate --encoding preferred, 200 Conway transactions: 1.53 s -> 0.10 s\n- .cbor nested 1000 deep, --encoding deterministic: 4.5 s -> 0.11 s\n- --annotate on arrays nested 800 deep: 0.50 s -> 0.03 s\n- --annotate, 200 Conway transactions: 1.98 s -> 0.37 s\n\nThe strict nested .cbor guard is now ratio x24 at 250 (was x120 at 100):\nwhat is left grows as n^2, as plain validation does, from copying each\nlevel's bytes. Annotating PEG backtracking (pegnest) is still exponential:\nthe derivation holds every rejected alternative (ADR 0009 note).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T21:53:59Z",
+          "tree_id": "3a66a87162269e7b2c6a7b9b6a490573746be433",
+          "url": "https://github.com/yume-ag/cwtch/commit/96ea9367decb873f21d8362e1ad8d3128390f5cc"
+        },
+        "date": 1798149437654,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "conway: validate 2000 transactions",
+            "value": 20.4,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 20.3, max 20.6, 10 runs"
+          },
+          {
+            "name": "conway: validate 200 transactions, --encoding preferred",
+            "value": 18.4,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 18.1, max 18.5, 10 runs"
+          },
+          {
+            "name": "conway: check",
+            "value": 15.4,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 15.1, max 15.6, 10 runs"
+          },
+          {
+            "name": "conway: format",
+            "value": 17.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 17.1, max 17.5, 10 runs"
+          },
+          {
+            "name": "conway: generate 200 transactions",
+            "value": 37.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 37.1, max 37.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 100 near misses",
+            "value": 58.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.2, max 58.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 50 block variants",
+            "value": 58.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.2, max 58.4, 10 runs"
+          },
+          {
+            "name": "decode 10M items, any",
+            "value": 976.9,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 976.8, max 977, 10 runs"
+          },
+          {
+            "name": "map of 1M keys, any",
+            "value": 306.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 306.2, max 306.4, 10 runs"
+          },
+          {
+            "name": "regex over 300k strings",
+            "value": 72.9,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 72.8, max 73.1, 10 runs"
+          },
+          {
+            "name": "recursive schema, 3M items (ADR 0012)",
+            "value": 423.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 423, max 423.3, 10 runs"
+          },
+          {
+            "name": "embedded alternatives, 18 deep (known limit)",
+            "value": 16.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 16.1, max 16.4, 10 runs"
+          },
+          {
+            "name": "parse a 30k-entry line",
+            "value": 30.1,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 29.9, max 30.3, 10 runs"
           }
         ]
       }
