@@ -97,3 +97,24 @@ apart to build data, so a derivation can't be rendered.
   of valid data to find the CBOR its byte strings hold, when the schema can
   embed any. Derivations are built by `sound` from the validator's result, at
   a cost of about the data's size times its nesting depth.
+
+## Note, 2026-12-24
+
+* The validator that returns derivations now exists: `deriveTy` (with
+  `deriveArrG` and `deriveMapG`, in `Cwtch/Derive.lean`) mirrors `checkTy`
+  step for step and builds each node of the derivation from the derivations
+  its steps returned. `deriveTy_fst` proves it gives `checkTy`'s outcome and
+  runs out of fuel exactly when `checkTy` does. `derive`, `deriveRoot` and
+  `Matches.of` (the derivation of an accepted value) use it; `sound` stays as
+  the proof that derivations exist.
+* Building a derivation now costs its size, not the data's size times its
+  depth: on 200 Conway transactions `validate --encoding preferred` went from
+  1.5 s to 0.1 s, `.cbor` nested 1,000 deep with `--encoding deterministic`
+  from 4.5 s to 0.11 s, and `--annotate` on arrays nested 800 deep from
+  0.5 s to 0.03 s.
+* A derivation holds the derivations of the alternatives an ordered choice
+  tried and rejected, so where PEG backtracking repeats checks (ADR 0012)
+  the derivation itself is exponential in size, and so is building it: the
+  validator remembers outcomes, `deriveTy` does not. Annotating `pegnest`
+  data still doubles per level, as it did before (now 0.35 s at 18 levels;
+  20 took over 20 s).

@@ -124,7 +124,7 @@ ratio "resolve, alias chain"           6   0 check @chain:4000
 ratio "resolve, many rules"            6   0 check @many:1000
 # Known: checking the encoding of nested .cbor grows faster than n² (×25
 # to ×40 here). The limit only keeps it from getting worse.
-ratio "strict decoding, nested .cbor"  120 0 validate --encoding deterministic --cbor @cbornest:100 "$s/cbor-nest.cddl"
+ratio "strict decoding, nested .cbor"   24 0 validate --encoding deterministic --cbor @cbornest:250 "$s/cbor-nest.cddl"
 
 # Time guards, for exponential growth. Before ADR 0012 the PEG cases took
 # over 30 s nested 40 deep; here they are nested 200 deep.

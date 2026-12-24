@@ -1,4 +1,4 @@
-import Cwtch.Soundness
+import Cwtch.Derive
 import Cwtch.CBOR.Decode
 import Cwtch.CBOR.Diag
 
@@ -295,7 +295,7 @@ end
 /-- The derivation of a value the validator accepts. -/
 def ofAccepted {S : Schema} {fuel : Nat} {v : CBOR} (h : checkRoot S fuel v = some true) :
     Matches S (.ref S.root []) v true :=
-  (sound S fuel).1 _ _ _ (checkRoot_eq_true.1 h).2
+  Matches.of (checkRoot_eq_true.1 h).2
 
 /-- The sites of a value of `S`, read from its derivation that it is valid. -/
 def sites {S : Schema} {v : CBOR} (d : Matches S (.ref S.root []) v true) : List Site :=

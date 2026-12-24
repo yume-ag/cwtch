@@ -1,6 +1,6 @@
 import Std.Data.HashSet
 import Std.Data.HashMap
-import Cwtch.Soundness
+import Cwtch.Derive
 import Cwtch.CBOR.Encode
 import Cwtch.CBOR.RoundTrip
 
@@ -478,7 +478,7 @@ structure Generated (S : Schema) (fuel : Nat) where
 
 /-- A value kept, with its derivation. -/
 def Generated.derivation {S : Schema} {fuel : Nat} (v : Kept S fuel) : Matches S (.ref S.root []) v.1 true :=
-  (sound S fuel).1 _ _ _ (checkRoot_eq_true.1 v.2.1).2
+  Matches.of (checkRoot_eq_true.1 v.2.1).2
 
 /-- Every value kept is valid. -/
 theorem Generated.valid_of_kept {S : Schema} {fuel : Nat} (v : Kept S fuel) : Valid S v.1 :=

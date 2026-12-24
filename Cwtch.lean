@@ -17,6 +17,7 @@ import Cwtch.Validator.Monotone
 import Cwtch.Validator.Memo
 import Cwtch.Validator
 import Cwtch.Soundness
+import Cwtch.Derive
 import Cwtch.Completeness
 import Cwtch.Derivation
 import Cwtch.Explain

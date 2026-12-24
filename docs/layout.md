@@ -27,7 +27,8 @@ reasoning behind the larger decisions is in [`adr/`](adr/).
 | `Cwtch/Validator/Monotone.lean` | More fuel never changes an outcome the checker reached (`checkTy_le`) |
 | `Cwtch/Validator/Memo.lean` | A checker that remembers, per data item, checks of types that reach a recursive rule; proved equal to the reference and swapped in by `@[csimp]` (ADR 0012) |
 | `Cwtch/Validator.lean` | `validate` and `checkRoot`, the entry points, compiled to run the remembering checker |
-| `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry`; `derive` and `deriveRoot` build the derivation for an outcome |
+| `Cwtch/Soundness.lean` | `validate_sound : validate S v fuel = true → Valid S v`, with no `sorry` |
+| `Cwtch/Derive.lean` | `deriveTy`: the validator returning the derivation of its outcome, in one pass, proved to give the same outcomes (`deriveTy_fst`); `derive`, `deriveRoot` and `Matches.of` use it |
 | `Cwtch/Completeness.lean` | `valid_iff_validate : Valid S v ↔ ∃ fuel, validate S v fuel = true`, and determinism; so what the validator refuses is not valid (`not_valid_of_refused`) |
 | `Cwtch/Derivation.lean` | Reading derivations: the alternatives a choice tried, what a repetition or a map pick took; paths into a value; the sites of a valid value, each part with what it matched |
 | `Cwtch/Explain.lean` | Data annotated with the rules it matched, and why parts fail (`annotate`, `explain`) |

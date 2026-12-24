@@ -79,7 +79,7 @@ Some cases got faster still with later changes (`map 32000` on
 | `arr 32000` | `group-array.cddl` | quadratic group repetition | 2.55 s | 0.011 s |
 | `map 32000` | `group-map.cddl` | the same in maps | 14.2 s | 5.3 s |
 | `strs 100000` | `regex-array.cddl` | compiling a regex for every string | 50.8 s | 0.25 s |
-| `cbornest 1000` with `--encoding deterministic` | `cbor-nest.cddl` | re-decoding every level for each `.cbor`; **still grows faster than n²** | 24.4 s | 4.8 s |
+| `cbornest 1000` with `--encoding deterministic` | `cbor-nest.cddl` | re-decoding every level for each `.cbor`, and building its derivation by checking each part again; grows as n², as plain validation does (each level's bytes are copied) | 24.4 s | 0.11 s |
 | `pegnest 40` | `peg-group.cddl`, `peg-type.cddl` | ordered choices repeating checks (ADR 0012) | > 30 s | 0.007 s |
 | `peginline 40` | `peg-inline.cddl` | the same, through an inline array | > 30 s (d352c09b) | 0.006 s |
 | `pegembed 40` | `peg-embedded.cddl` | the same, through embedded CBOR | > 30 s (d352c09b) | 0.005 s |

@@ -9,8 +9,9 @@ Every outcome the validator computes is the one the semantics gives:
 `validate S v fuel = true → Valid S v`, for any fuel.
 
 These are programs: each recurses structurally (on a list, a budget or the
-fuel), so the compiler can run them, and `derive` uses them to explain what
-the validator did.
+fuel), so the compiler can run them. They find each part's outcome by running
+the validator on it again, so at run time derivations come from `deriveTy`
+(Cwtch.Derive), which builds them in one pass.
 -/
 
 namespace Cwtch
@@ -383,28 +384,5 @@ theorem validate_sound {S : Schema} {v : CBOR} {fuel : Nat} (h : validate S v fu
     Valid S v := by
   simp only [validate, beq_iff_eq] at h
   exact valid_of_checkRoot h
-
-
-/-! ## Derivations of what the validator did -/
-
-/-- The validator's outcome for `v` against `t`, with its derivation: why
-matching gave that outcome, as the semantics says. `none` when out of fuel.
-Building the derivation costs time in proportion to the data, whatever the
-fuel. -/
-def derive (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) : Option (Σ b, Matches S t v b) :=
-  match h : checkTy S fuel t v with
-  | some b => some ⟨b, (sound S fuel).1 t v b h⟩
-  | none => none
-
-/-- `derive` gives the validator's outcome. -/
-theorem derive_outcome (S : Schema) (fuel : Nat) (t : Ty) (v : CBOR) :
-    (derive S fuel t v).map (·.1) = checkTy S fuel t v := by
-  unfold derive
-  split <;> simp_all
-
-/-- The derivation for the root of `S`: of the validator's outcome for the root
-rule. -/
-def deriveRoot (S : Schema) (v : CBOR) (fuel := defaultFuel) : Option (Σ b, Matches S (.ref S.root []) v b) :=
-  derive S fuel (.ref S.root []) v
 
 end Cwtch
