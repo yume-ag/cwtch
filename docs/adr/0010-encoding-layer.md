@@ -166,6 +166,7 @@ unproved.
   (`{ 1*1 tstr => any, "x" => uint }` takes `"x"` for the wildcard if it comes
   first). Writers check the verdict again. RFC 8949 says a map's entries
   have no order, so this is a place where the PEG reading of maps and the
-  data model disagree.
+  data model disagree. RFC 8610 §3.5.3 leaves the pick open for such
+  schemas (see ADR 0004, note of 2026-12-24).
 * Narrowing a float converts its bit pattern. The conversion is tested for
   every half and for sampled singles, not proved; `meets` checks the result.
