@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798152619365,
+  "lastUpdate": 1798152621241,
   "repoUrl": "https://github.com/yume-ag/cwtch",
   "entries": {
     "Time": [
@@ -1267,6 +1267,121 @@ window.BENCHMARK_DATA = {
             "range": "± 0.1",
             "unit": "MB",
             "extra": "min 29.9, max 30.3, 10 runs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "committer": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "distinct": true,
+          "id": "02f8ee6e0078688b5ca11f011686a74b87d0b02b",
+          "message": "Build the rule index once per schema, not once per item\n\nSchema gains an index field (ruleIndex rules) with index_eq, which holds by\nrfl wherever a schema is made with the default. checkTyFast and checkTyMemo\nread the stored index; Schema.index_get goes through index_eq. recNames uses\nruleIndex too.\n\nAbout 3% fewer instructions per item on Conway transactions (3.38 M to 3.28 M).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T22:47:25Z",
+          "tree_id": "b97d5c0ecb856246b8a9eb37830deffc8898d83d",
+          "url": "https://github.com/yume-ag/cwtch/commit/02f8ee6e0078688b5ca11f011686a74b87d0b02b"
+        },
+        "date": 1798152620770,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "conway: validate 2000 transactions",
+            "value": 20.5,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 20.4, max 20.5, 10 runs"
+          },
+          {
+            "name": "conway: validate 200 transactions, --encoding preferred",
+            "value": 18.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 18.3, max 18.5, 10 runs"
+          },
+          {
+            "name": "conway: check",
+            "value": 15.4,
+            "range": "± 0.2",
+            "unit": "MB",
+            "extra": "min 15, max 15.5, 10 runs"
+          },
+          {
+            "name": "conway: format",
+            "value": 17.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 17.2, max 17.5, 10 runs"
+          },
+          {
+            "name": "conway: generate 200 transactions",
+            "value": 37.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 37.2, max 37.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 100 near misses",
+            "value": 58.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.1, max 58.4, 10 runs"
+          },
+          {
+            "name": "conway: generate 50 block variants",
+            "value": 58.3,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 58.1, max 58.4, 10 runs"
+          },
+          {
+            "name": "decode 10M items, any",
+            "value": 976.8,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 976.7, max 977, 10 runs"
+          },
+          {
+            "name": "map of 1M keys, any",
+            "value": 306.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 306.1, max 306.3, 10 runs"
+          },
+          {
+            "name": "regex over 300k strings",
+            "value": 72.9,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 72.8, max 73, 10 runs"
+          },
+          {
+            "name": "recursive schema, 3M items (ADR 0012)",
+            "value": 423.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 423, max 423.3, 10 runs"
+          },
+          {
+            "name": "embedded alternatives, 18 deep (known limit)",
+            "value": 16.2,
+            "range": "± 0",
+            "unit": "MB",
+            "extra": "min 16.2, max 16.3, 10 runs"
+          },
+          {
+            "name": "parse a 30k-entry line",
+            "value": 30.2,
+            "range": "± 0.1",
+            "unit": "MB",
+            "extra": "min 30.1, max 30.3, 10 runs"
           }
         ]
       }
