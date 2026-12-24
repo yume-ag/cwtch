@@ -38,10 +38,11 @@ be read is reported and the others are still checked.
 
 ### Large inputs
 
-An input larger than `--max-input` bytes (64 MiB by default) isn't checked,
+An input larger than `--max-input` bytes (16 MiB by default) isn't checked,
 and has no verdict (exit status 2). Checking takes memory: about 100 bytes
-for each byte of input when the data is many small items (several times
-that to explain why a long array doesn't match), about 25 for long strings.
+for each byte of input when the data is many small items, about 260 to explain
+why a long array doesn't match, and about 25 for long strings. At the default
+limit that is at most about 1.6 GB to check and 4 GB to explain.
 Running out of memory can't be caught, and ends `cwtch` with exit status 1,
 the status for invalid data, so keep the limit within the memory available.
 

@@ -105,7 +105,7 @@ Options:
                     1048576, 2^20). Deeply nested data may need more; a run that
                     gives up has no verdict (result unknown, exit status 2),
                     and more fuel never changes a verdict.
-      --max-input N An input larger than N bytes (default 67108864, 64 MiB)
+      --max-input N An input larger than N bytes (default 16777216, 16 MiB)
                     isn't checked: it has no verdict (result error, exit
                     status 2). Checking takes about 100 bytes of memory
                     for each byte of input; running out of memory ends cwtch
@@ -180,8 +180,10 @@ inductive OutFormat where
   | json
   deriving BEq
 
-/-- The largest input `validate` checks by default: 64 MiB. -/
-def defaultMaxInput : Nat := 64 * 1024 * 1024
+/-- The largest input `validate` checks by default: 16 MiB. At about 100 bytes
+of memory per input byte for many small items, and about 260 to explain a
+failure, that is at most about 1.6 GB to check and 4 GB to explain. -/
+def defaultMaxInput : Nat := 16 * 1024 * 1024
 
 structure Opts where
   rule : Option String := none
