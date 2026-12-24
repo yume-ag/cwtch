@@ -9,11 +9,6 @@ open Cwtch
 
 namespace GenerateTest
 
-def schema (src : String) (rule : String) : Schema :=
-  match schemaOfText src (root := some rule) with
-  | .ok S => S
-  | .error _ => { rules := [], root := rule }
-
 /-- The encodings of what generating gives: kept, refused, unknown, failed. -/
 def run (S : Schema) (seed count : Nat) : List (List UInt8) × Nat × Nat × Nat :=
   let g := Gen.generate S {} seed count
@@ -52,8 +47,11 @@ def allValid (S : Schema) (count : Nat) (seed := 7) : Bool :=
 #guard allValid (schema "a = uint .bits flags\nflags = &(r: 0, w: 1, x: 2)" "a") 8
 #guard allValid (schema "a = bstr .bits (0..15)" "a") 10
 
--- The same seed gives the same values; another seed, others.
-#guard run (schema "a = [* (uint, tstr)]" "a") 3 10 == run (schema "a = [* (uint, tstr)]" "a") 3 10
+-- What a seed gives is pinned, so a change to the generator shows here;
+-- another seed gives other values.
+#guard (Gen.generate (schema "a = [* (uint, tstr)]" "a") {} 3 2).valid.toList.map (·.1.toDiag) ==
+  [r#"[630, "n2hta3.1uBo O2Q4😀nuBt7H0", 9526257829005983278, "ZjR", 4294967296, "YY"]"#,
+    r#"[4294967295, "imgpek"]"#]
 #guard run (schema "a = [* (uint, tstr)]" "a") 3 10 != run (schema "a = [* (uint, tstr)]" "a") 4 10
 
 -- Built the generative way, every non-empty candidate leaves the last `uint`
@@ -88,10 +86,11 @@ def allValid (S : Schema) (count : Nat) (seed := 7) : Bool :=
 -- A string longer than `maxLen` builds nothing.
 #guard (Gen.generate (schema "a = tstr .size 1000000" "a") {} 1 3).valid.isEmpty
 
--- Out of steps, not depth: 2^12 integers take more than 20000 steps.
-#guard let S := schema "r = g<g<g<g<g<g<g<g<g<g<g<g<uint>>>>>>>>>>>>\ng<a> = [a, a]" "r"
-  let g := Gen.generate S { depth := 1000 } 1 1
+-- Out of steps, not depth: 2^9 integers take more than 2000 steps, and fewer
+-- than 20000.
+#guard let S := schema "r = g<g<g<g<g<g<g<g<g<uint>>>>>>>>>\ng<a> = [a, a]" "r"
+  let g := Gen.generate S { depth := 1000, steps := 2000 } 1 1
   g.valid.isEmpty && g.outOfSteps == g.failed && 0 < g.failed &&
-    (Gen.generate S { depth := 1000, steps := 200000 } 1 1).valid.size == 1
+    (Gen.generate S { depth := 1000, steps := 20000 } 1 1).valid.size == 1
 
 end GenerateTest

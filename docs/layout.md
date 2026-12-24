@@ -62,7 +62,8 @@ reasoning behind the larger decisions is in [`adr/`](adr/).
 | `CwtchTest/Explain.lean` | Annotations and explanations for each kind of failure |
 | `CwtchTest/Generate.lean`, `CwtchTest/NearMiss.lean` | Generated values and near misses |
 | `CwtchTest/Cli.lean` | The command line: options, JSON output, checking many inputs |
-| `CwtchTest/Util.lean` | Helpers shared by the test modules |
+| `CwtchTest/Util.lean` | Helpers shared by the test modules: `schema`, which checks when a test compiles that its schema loads, and `#check_axioms` |
+| `CwtchTest/Axioms.lean` | That the main theorems use no axioms beyond the standard ones (no `sorry`) |
 | `CwtchTest/Examples.lean` | The verdicts on the files in `example/` |
 | `example/` | Example CDDL specs and CBOR files for trying the `cwtch` command |
 | `docs/` | These documents, and the decision records in `docs/adr/` |

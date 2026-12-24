@@ -22,11 +22,11 @@ cddl Tx where
   loop = loop
   pairs = [+ (uint, tstr)]
 
-def h (n : Nat) : CBOR := .bytes (List.replicate n 0)
-def input (n : Nat := 32) (i : Nat := 0) : CBOR := .array [h n, .uint i]
+def input (n : Nat := 32) (i : Nat := 0) : CBOR := .array [bytesN n, .uint i]
 
 /-- The first failure for `v` against rule `rule`, as `path: reason`. -/
-def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := rule } v
+def first (rule : String) (v : CBOR) (fuel := defaultFuel) : String :=
+  firstFailure { Tx with root := rule } v fuel
 
 -- Valid data has no explanation (and `explain_eq_none` says so in general).
 #guard first "tx" (.array [.array [input], 5]) == "valid"
@@ -56,7 +56,7 @@ def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := 
 #guard first "meta" (.map [("kind", "a"), (1, 2)]) ==
   "$[1]: not allowed: no entry of the map's group picks it"
 -- Tags, and bytes holding CBOR.
-#guard first "sealed" (.tag 25 (h 1)) == "$: expected tag 24, found tag 25"
+#guard first "sealed" (.tag 25 (bytesN 1)) == "$: expected tag 24, found tag 25"
 #guard first "sealed" (.tag 24 (.bytes [0xff])) ==
   "$#6.24: the bytes don't hold a CBOR item: byte 0: a break with no indefinite-length item to end"
 #guard first "sealed" (.tag 24 (.bytes (CBOR.encode (input 31)))) ==
@@ -101,7 +101,7 @@ def first (rule : String) (v : CBOR) : String := firstFailure { Tx with root := 
   "$[2]: left over: a repetition of (uint, tstr) stopped here, as this should be uint"
 
 -- A rule that refers to itself without end.
-#guard (first "loop" 1).startsWith "$: out of fuel"
+#guard (first "loop" 1 (fuel := 64)).startsWith "$: out of fuel"
 
 /-! ## A whole tree
 

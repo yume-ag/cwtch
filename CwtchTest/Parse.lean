@@ -67,22 +67,20 @@ What each check means for data is in `Rfc/`; here, the diagnostics. -/
 
 /-! ## CBOR -/
 
-def hex (s : String) : ByteArray := ByteArray.mk ((Parse.decodeHex s).getD []).toArray
-
 def decodeErr (s : String) : String :=
-  match CBOR.decode (hex s) with
+  match CBOR.decode (bytesOf s) with
   | .error e => toString e
   | .ok _ => "decoded"
 
-#guard (CBOR.decode (hex "8301820203a1616101")).toOption.map CBOR.toDiag ==
+#guard (CBOR.decode (bytesOf "8301820203a1616101")).toOption.map CBOR.toDiag ==
   some "[1, [2, 3], {\"a\": 1}]"
 -- Indefinite lengths.
-#guard (CBOR.decode (hex "9f01ff7f61616162ff")).isOk == false  -- two items
-#guard (CBOR.decode (hex "9f019f02ffff")).toOption.map CBOR.toDiag == some "[1, [2]]"
-#guard (CBOR.decode (hex "7f61616162ff")).toOption.map CBOR.toDiag == some "\"ab\""
-#guard (CBOR.decode (hex "c24101")).toOption.map CBOR.toDiag == some "2(h'01')"
-#guard (CBOR.decode (hex "3903e7")).toOption.map CBOR.toDiag == some "-1000"
-#guard (CBOR.decode (hex "f97e00")).toOption.map CBOR.toDiag == some "NaN_1"
+#guard (CBOR.decode (bytesOf "9f01ff7f61616162ff")).isOk == false  -- two items
+#guard (CBOR.decode (bytesOf "9f019f02ffff")).toOption.map CBOR.toDiag == some "[1, [2]]"
+#guard (CBOR.decode (bytesOf "7f61616162ff")).toOption.map CBOR.toDiag == some "\"ab\""
+#guard (CBOR.decode (bytesOf "c24101")).toOption.map CBOR.toDiag == some "2(h'01')"
+#guard (CBOR.decode (bytesOf "3903e7")).toOption.map CBOR.toDiag == some "-1000"
+#guard (CBOR.decode (bytesOf "f97e00")).toOption.map CBOR.toDiag == some "NaN_1"
 #guard decodeErr "5a00000010" ==
   "byte 5: a string of 16 bytes runs past the end of the input"
 

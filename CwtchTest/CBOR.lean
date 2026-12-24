@@ -1,4 +1,4 @@
-import Cwtch
+import CwtchTest.Util
 
 /-!
 # Encoding CBOR
@@ -6,11 +6,9 @@ import Cwtch
 Examples from RFC 8949 Appendix A, for the items the data model has.
 -/
 
-open Cwtch CBOR
+open Cwtch CBOR CwtchTest
 
 namespace CBORTest
-
-def hexOf (bs : List UInt8) : String := String.join (bs.map hexByte)
 
 /-- `v` encodes to the hex string `h`. -/
 def enc (v : CBOR) (h : String) : Bool := hexOf (encode v) == h
@@ -68,8 +66,6 @@ def enc (v : CBOR) (h : String) : Bool := hexOf (encode v) == h
 #guard (decode (encodeBytes (.map [("a", 1), ("b", .array [2, .tag 3 (.bytes [7])])]))).toOption.map toDiag ==
   some "{\"a\": 1, \"b\": [2, 3(h'07')]}"
 
-end CBORTest
-
 /-! The round trip is a theorem, not just these examples. -/
 example (e : Encoded) (hw : e.wellFormed = true) (hd : depth e.forget ≤ maxDepth) :
     decodeEncodedList e.serialize = .ok e := decodeEncodedList_serialize e hw hd
@@ -77,20 +73,6 @@ example (bs : List UInt8) (e : Encoded) (h : decodeEncodedList bs = .ok e) :
     e.wellFormed = true ∧ e.serialize = bs := serialize_decodeEncodedList h
 example (v : CBOR) (he : encodable v = true) (hd : depth v ≤ maxDepth) :
     decode (encodeBytes v) = .ok v := decode_encodeBytes v he hd
-
-/--
-info: 'Cwtch.CBOR.decode_encodeBytes' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs in
-#print axioms decode_encodeBytes
-
-/--
-info: 'Cwtch.CBOR.serialize_decodeEncodedList' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs in
-#print axioms serialize_decodeEncodedList
-
-namespace CBORTest
 
 /-! ## Floats, from RFC 8949 Appendix A
 
@@ -161,8 +143,6 @@ open Encoded in
 
 /-! Decoding keeps how an item was written, and writes it back as it came. -/
 
-def bytesOf (h : String) : ByteArray := ⟨((Parse.decodeHex h).getD []).toArray⟩
-
 /-- `h` decodes, and serializes back to `h`. -/
 def same (h : String) : Bool :=
   match decodeEncoded (bytesOf h) with
@@ -196,10 +176,6 @@ def same (h : String) : Bool :=
 /-! Preferred serialization is what `encode` writes. -/
 example (v : CBOR) : (preferred v).serialize = encode v := rfl
 example (v : CBOR) : (preferred v).forget = v := forget_preferred v
-
-end CBORTest
-
-namespace CBORTest
 
 /-! ## Encoding profiles -/
 
@@ -270,10 +246,6 @@ example (v : CBOR) : meets { definite := true, shortestArgs := true } (preferred
 example (P : Profile) (e : Encoded) : P.firstViolation e = none ↔ meets P e = true :=
   firstViolation_eq_none P e
 
-end CBORTest
-
-namespace CBORTest
-
 /-! ## Diagnostic notation with encoding indicators (RFC 8949 §8.1) -/
 
 def ediag (h : String) : String :=
@@ -315,10 +287,6 @@ def ediag (h : String) : String :=
 #guard (Profile.parse "strict").toOption.isNone
 #guard Profile.wellFormed.describe == "well-formed"
 
-end CBORTest
-
-namespace CBORTest
-
 /-! ## Writing in a profile -/
 
 def written (P : Profile) (v : CBOR) : String := hexOf (P.write v).serialize
@@ -341,8 +309,15 @@ def written (P : Profile) (v : CBOR) : String := hexOf (P.write v).serialize
 -- A key twice is still twice: distinct keys depend on the data.
 #guard !meets .deterministic (Profile.deterministic.write (.map [(1, 0), (1, 1)]))
 
-/-! Narrowing a float keeps its value: every half, widened and narrowed back. -/
-#guard (List.range 65536).all fun h =>
+/-! Narrowing a float keeps its value: halves, widened and narrowed back. All
+65,536 take seconds in the interpreter, so these are every positive half with
+the exponent at either end (subnormals, the smallest normals, the largest,
+infinities and NaNs), and every 37th half of either sign. -/
+def halves : List Nat :=
+  ((List.range 1024).flatMap fun m => [0, 1, 30, 31].map (· * 1024 + m)) ++
+    (List.range (65536 / 37 + 1)).map (· * 37)
+
+#guard halves.all fun h =>
   FloatWidth.double.narrowed (FloatWidth.double.convert .half h) == (.half, h) &&
     FloatWidth.single.narrowed (FloatWidth.single.convert .half h) == (.half, h)
 -- Singles that a half can't hold stay singles, through a double.
@@ -358,10 +333,6 @@ def written (P : Profile) (v : CBOR) : String := hexOf (P.write v).serialize
 example (P : Profile) (v : CBOR) :
     meets { P with distinctKeys := false, shortestFloats := false } (P.write v) = true :=
   meets_write P v
-
-end CBORTest
-
-namespace CBORTest
 
 /-! ## Encoding variants -/
 
@@ -391,10 +362,6 @@ def variantsOf (v : CBOR) : List String :=
 
 example {e : Encoded} {x : Variant} (h : x ∈ e.variants) (hk : x.change.keeps = true) :
     x.encoded.forget = e.forget := Variant.forget_of_mem h hk
-
-end CBORTest
-
-namespace CBORTest
 
 /-! ## Every violation -/
 

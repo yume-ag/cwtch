@@ -7,7 +7,7 @@ Lake runs this from the repository's root, so the files under `example/` can
 be read.
 -/
 
-open Cwtch Cwtch.Cli
+open Cwtch Cwtch.Cli CwtchTest
 
 namespace CliTest
 
@@ -81,30 +81,28 @@ def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO St
 #eval show IO Unit from do
   let .ok S := schemaOfText (← IO.FS.readFile "example/person.cddl")
     | throw (IO.userError "person.cddl doesn't give a schema")
-  let expect (got want : String) : IO Unit :=
-    unless got == want do throw (IO.userError s!"got {got}\nwanted {want}")
   expect (← line S false "person-valid.cbor")
-    "{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"valid\"}"
+    r#"{"file":"person-valid.cbor","rule":"person","result":"valid"}"#
   expect (← line S true "person-valid.hex")
-    "{\"file\":\"person-valid.hex\",\"rule\":\"person\",\"result\":\"valid\"}"
+    r#"{"file":"person-valid.hex","rule":"person","result":"valid"}"#
   expect (← line S false "person-bad-age.cbor")
-    ("{\"file\":\"person-bad-age.cbor\",\"rule\":\"person\",\"result\":\"invalid\"," ++
-      "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
+    (r#"{"file":"person-bad-age.cbor","rule":"person","result":"invalid","# ++
+      r#""failure":{"path":"$[\"age\"]","reason":"expected 0..150"}}"#)
   -- No verdict: the input isn't hex, or isn't there.
   expect (← line S true "person.cddl")
-    "{\"file\":\"person.cddl\",\"rule\":\"person\",\"result\":\"error\",\"error\":\"it is not hex\"}"
+    r#"{"file":"person.cddl","rule":"person","result":"error","error":"it is not hex"}"#
   -- No verdict: the validator ran out of fuel, which is not a rejection.
   expect (← line S false "person-valid.cbor" (fuel := 1))
-    ("{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"unknown\"," ++
-      s!"\"error\":\"{outOfFuelMsg}\"" ++ "}")
+    (r#"{"file":"person-valid.cbor","rule":"person","result":"unknown","# ++
+      r#""error":""# ++ outOfFuelMsg ++ r#""}"#)
   let missing := ((← checkInput S "example/no-such-file.cbor").toJson "no-such-file.cbor" "person" false).render
-  unless (missing.splitOn "\"result\":\"error\",\"error\":\"can't read it: ").length == 2 do
+  unless (missing.splitOn r#""result":"error","error":"can't read it: "#).length == 2 do
     throw (IO.userError s!"unexpected: {missing}")
   -- No verdict: the input is larger than `--max-input`.
   let large ← checkInput S "example/person-valid.cbor" (maxInput := 4)
   expect (large.toJson "person-valid.cbor" "person" false).render
-    ("{\"file\":\"person-valid.cbor\",\"rule\":\"person\",\"result\":\"error\"," ++
-      "\"error\":\"it is larger than 4 bytes (--max-input), so it wasn't checked\"}")
+    (r#"{"file":"person-valid.cbor","rule":"person","result":"error","# ++
+      r#""error":"it is larger than 4 bytes (--max-input), so it wasn't checked"}"#)
   unless large.exitCode == 2 do throw (IO.userError "--max-input: exit status not 2")
 
 #guard (match parseOpts ["--max-input", "10"] {} with
@@ -130,41 +128,37 @@ def strictLine (spec rule file : String) (hex : Bool) (P : CBOR.Profile) : IO St
   return ((checkBytes S raw { hex, profile := some P }).toJson file rule false).render
 
 #eval show IO Unit from do
-  let expect (got want : String) : IO Unit :=
-    unless got == want do throw (IO.userError s!"got {got}\nwanted {want}")
   -- The map has an indefinite length, which preferred serialization doesn't allow.
   expect (← strictLine "person.cddl" "person" "person-indefinite.hex" true .preferred)
-    ("{\"file\":\"person-indefinite.hex\",\"rule\":\"person\",\"result\":\"encoding\"," ++
-      "\"profile\":\"preferred\",\"encoding\":{\"rule\":\"definite lengths\",\"path\":\"$\"," ++
-      "\"offset\":0,\"detail\":\"a map has an indefinite length\",\"part\":" ++
-      "\"{_ \\\"name\\\": \\\"Ada\\\", \\\"age\\\": 36, \\\"phones\\\": [[\\\"work\\\", " ++
-      "\\\"555-0100\\\"]], \\\"nickname\\\": \\\"Countess\\\"}\"},\"schema\":\"valid\"}")
+    (r#"{"file":"person-indefinite.hex","rule":"person","result":"encoding","# ++
+      r#""profile":"preferred","encoding":{"rule":"definite lengths","path":"$","# ++
+      r#""offset":0,"detail":"a map has an indefinite length","part":"# ++
+      r#""{_ \"name\": \"Ada\", \"age\": 36, \"phones\": [[\"work\", "# ++
+      r#"\"555-0100\"]], \"nickname\": \"Countess\"}"},"schema":"valid"}"#)
   expect (← strictLine "person.cddl" "person" "person-indefinite.hex" true .wellFormed)
-    "{\"file\":\"person-indefinite.hex\",\"rule\":\"person\",\"result\":\"valid\"}"
+    r#"{"file":"person-indefinite.hex","rule":"person","result":"valid"}"#
   -- The keys of the message inside the payload aren't sorted.
   expect (← strictLine "envelope.cddl" "envelope" "envelope-unsorted.cbor" false .preferred)
-    "{\"file\":\"envelope-unsorted.cbor\",\"rule\":\"envelope\",\"result\":\"valid\"}"
+    r#"{"file":"envelope-unsorted.cbor","rule":"envelope","result":"valid"}"#
   expect (← strictLine "envelope.cddl" "envelope" "envelope-unsorted.cbor" false .deterministic)
-    ("{\"file\":\"envelope-unsorted.cbor\",\"rule\":\"envelope\",\"result\":\"encoding\"," ++
-      "\"profile\":\"deterministic\",\"encoding\":{\"rule\":\"bytewise key order\"," ++
-      "\"path\":\"$[0]#6.24<cbor>\",\"embedded\":\"$[0]#6.24\",\"offset\":0," ++
-      "\"detail\":\"the key 1 (entry 1) comes after 2, but sorts before it\"," ++
-      "\"part\":\"{2: \\\"hello\\\", 1: 7}\"},\"schema\":\"valid\"}")
+    (r#"{"file":"envelope-unsorted.cbor","rule":"envelope","result":"encoding","# ++
+      r#""profile":"deterministic","encoding":{"rule":"bytewise key order","# ++
+      r#""path":"$[0]#6.24<cbor>","embedded":"$[0]#6.24","offset":0,"# ++
+      r#""detail":"the key 1 (entry 1) comes after 2, but sorts before it","# ++
+      r#""part":"{2: \"hello\", 1: 7}"},"schema":"valid"}"#)
   -- Not written as asked, and not valid either.
   expect (← strictLine "person.cddl" "person" "person-bad-age.cbor" false .deterministic)
-    ("{\"file\":\"person-bad-age.cbor\",\"rule\":\"person\",\"result\":\"encoding\"," ++
-      "\"profile\":\"deterministic\",\"encoding\":{\"rule\":\"bytewise key order\",\"path\":\"$\"," ++
-      "\"offset\":0,\"detail\":\"the key \\\"age\\\" (entry 1) comes after \\\"name\\\", but sorts " ++
-      "before it\",\"part\":\"{\\\"name\\\": \\\"Ada\\\", \\\"age\\\": 200}\"},\"schema\":\"invalid\"," ++
-      "\"failure\":{\"path\":\"$[\\\"age\\\"]\",\"reason\":\"expected 0..150\"}}")
+    (r#"{"file":"person-bad-age.cbor","rule":"person","result":"encoding","# ++
+      r#""profile":"deterministic","encoding":{"rule":"bytewise key order","path":"$","# ++
+      r#""offset":0,"detail":"the key \"age\" (entry 1) comes after \"name\", but sorts "# ++
+      r#"before it","part":"{\"name\": \"Ada\", \"age\": 200}"},"schema":"invalid","# ++
+      r#""failure":{"path":"$[\"age\"]","reason":"expected 0..150"}}"#)
 
 -- The path of a part in embedded CBOR is the byte string's, then the part's,
 -- with keys in full throughout: here the key is longer than a label shows.
 #guard
   let key : CBOR := .text "a-rather-long-key-that-shares-a-prefix-1"
-  let S := match schemaOfText "m = {* tstr => bstr .cbor {* int => int}}" with
-    | .ok S => S
-    | .error _ => { rules := [], root := "m" }
+  let S := schema "m = {* tstr => bstr .cbor {* int => int}}" "m"
   -- The embedded map's keys, 2 then 1, aren't in bytewise order.
   let v : CBOR := .map [(key, .bytes (CBOR.encode (.map [(2, 0), (1, 0)])))]
   match CBOR.decodeEncoded (CBOR.encodeBytes v) with

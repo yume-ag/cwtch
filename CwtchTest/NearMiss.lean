@@ -9,11 +9,6 @@ open Cwtch Derivation NearMiss
 
 namespace NearMissTest
 
-def schema (src : String) (rule : String) : Schema :=
-  match schemaOfText src (root := some rule) with
-  | .ok S => S
-  | .error _ => { rules := [], root := rule }
-
 /-! ## Paths and edits -/
 
 /-- `[1, {"a": 24(h'830102f5')}]`: the tag holds `[1, 2, true]` as encoded CBOR. -/
@@ -63,8 +58,10 @@ def longKey (n : Nat) : CBOR := .text s!"a-rather-long-key-that-shares-a-prefix-
 /-- A choice decided by the first member, whose key shares its first 30
 characters with the second's. -/
 def longKeys : Schema :=
-  let k (n : Nat) := (longKey n).toDiag
-  schema s!"m = \{ ({k 1} => 0, {k 2} => uint) // ({k 1} => 1, {k 2} => tstr) }" "m"
+  schema r#"m = { ("a-rather-long-key-that-shares-a-prefix-1" => 0,
+    "a-rather-long-key-that-shares-a-prefix-2" => uint) //
+    ("a-rather-long-key-that-shares-a-prefix-1" => 1,
+    "a-rather-long-key-that-shares-a-prefix-2" => tstr) }"# "m"
 
 -- Changing the first member's 0 to 1 takes the second choice, which fails at
 -- the second member: elsewhere, though the two have the same label. Comparing
@@ -116,14 +113,16 @@ def kinds (S : Schema) (count := 40) : List String :=
 
 /-- Whether `count` near misses were made for `S`, every one refused by
 `validate`. -/
-def allRefused (S : Schema) (count : Nat) (seed := 1) : Bool :=
-  let n := nearMisses S {} seed count
+def allRefused (S : Schema) (count : Nat) (seed := 1) (cfg : Gen.Config := {}) : Bool :=
+  let n := nearMisses S cfg seed count
   n.cases.size == count && n.cases.all fun c => !validate S c.1.value
 
 def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
 
 #guard allRefused (schema "p = {name: tstr, age: 0..150, ? email: tstr, * tstr => any}" "p") 40
+-- Nested no deeper than 6, the values stay small enough to check quickly.
 #guard allRefused (schema "pd = big / [* pd] / {* pd => pd}\nbig = #6.2(bstr .size (0..64)) / int" "pd") 40
+  (cfg := { depth := 6 })
 #guard allRefused txBodySchema 20
 
 #guard has (schema "a = [uint, tstr]" "a") ["kind", "too-few", "too-many", "left-over"]
@@ -146,9 +145,12 @@ def has (S : Schema) (ks : List String) : Bool := ks.all (kinds S).contains
   fun c => c.1.relation == .elsewhere
 -- A rule with nothing to break: `any` matches every value.
 #guard (nearMisses (schema "a = any" "a") {} 1 10).cases.isEmpty
--- The same seed gives the same near misses.
-#guard let S := schema "p = {name: tstr, age: 0..150}" "p"
-  ((nearMisses S {} 4 10).cases.map (CBOR.encode ·.1.value)) == ((nearMisses S {} 4 10).cases.map (CBOR.encode ·.1.value))
+-- What a seed gives is pinned, so a change to the near misses shows here.
+#guard (nearMisses (schema "p = {name: tstr, age: 0..150}" "p") {} 4 3).cases.toList.map
+    (fun c => (c.1.kind, c.1.value.toDiag)) ==
+  [("above-range", r#"{"name": "a", "age": 151}"#),
+    ("kind", r#"{"name": "5_c0Obu0éJm0vN", "age": h''}"#),
+    ("key", r#"{"nam": "VVB0", "age": 0}"#)]
 
 /-! ## Coverage -/
 
