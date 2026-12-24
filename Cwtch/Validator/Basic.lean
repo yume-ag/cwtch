@@ -393,13 +393,9 @@ def groupIn (look : String → Option Rule) (n : String) (args : List Ty) : Opti
 theorem typeIn_lookup (S : Schema) : typeIn S.lookup = S.type? := rfl
 theorem groupIn_lookup (S : Schema) : groupIn S.lookup = S.group? := rfl
 
-/-- The rules of `S` by name; the first of two with the same name wins, as in
-`Schema.lookup`. -/
-def Schema.index (S : Schema) : Std.HashMap String Rule :=
-  S.rules.foldr (fun p m => m.insert p.1 p.2) ∅
-
 theorem Schema.index_get (S : Schema) (n : String) : S.index[n]? = S.lookup n := by
-  unfold Schema.index Schema.lookup
+  rw [S.index_eq]
+  unfold ruleIndex Schema.lookup
   induction S.rules with
   | nil => simp
   | cons p rules ih =>

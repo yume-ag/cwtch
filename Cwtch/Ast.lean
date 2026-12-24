@@ -247,12 +247,17 @@ def Rule.refs : Rule → List String
   | .type _ t => t.refs []
   | .group _ g => g.refs []
 
+/-- The rules by name; the first of two with the same name wins, as in
+`Schema.lookup`. -/
+def ruleIndex (rules : List (String × Rule)) : Std.HashMap String Rule :=
+  rules.foldr (fun p m => m.insert p.1 p.2) ∅
+
 /-- The rules that lead to a cycle of references (type and group rules alike):
 those on a cycle, and those that refer to one of them. The others are peeled
 off from the leaves: a rule is safe once every rule it refers to is. Of two
 rules with the same name, the first counts, as in `Schema.lookup`. -/
 def recNames (rules : List (String × Rule)) : Std.HashSet String := Id.run do
-  let index : Std.HashMap String Rule := rules.foldr (fun p m => m.insert p.1 p.2) ∅
+  let index := ruleIndex rules
   let mut count : Std.HashMap String Nat := {}
   let mut users : Std.HashMap String (List String) := {}
   for (n, r) in index.toList do
@@ -299,6 +304,12 @@ structure Schema where
   /-- The rules that lead to a cycle of references (`recNames`), worked out
   once, when the schema is made. Only the speed of validation depends on it. -/
   recursive : Std.HashSet String := recNames rules
+  /-- The rules by name (`ruleIndex`), built once, when the schema is made: the
+  validator looks rules up in it. -/
+  index : Std.HashMap String Rule := ruleIndex rules
+  /-- `index` is the index of `rules`, so looking a rule up in it is `lookup`.
+  It holds by `rfl` wherever a schema is made with the default `index`. -/
+  index_eq : index = ruleIndex rules := by rfl
   deriving Repr
 
 namespace Schema
