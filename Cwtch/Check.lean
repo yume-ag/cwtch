@@ -47,7 +47,9 @@ inductive Outcome where
 
 /-- Check the input `raw` against `schema`. -/
 def checkBytes (schema : Schema) (raw : ByteArray) (o : CheckOpts := {}) : Outcome := Id.run do
-  let some bytes := cborBytes raw o.hex | return .error "it is not hex"
+  let bytes ← match cborBytes raw o.hex with
+    | .ok b => pure b
+    | .error e => return .error e
   match CBOR.decodeEncoded bytes with
   | .error e => return .error s!"it is not CBOR the validator can read: {e}"
   | .ok enc =>

@@ -357,12 +357,14 @@ theorem pairsUntilBreak_serialize (budget : Nat) :
     simp only [serializePairs, List.length_append] at hl hf
     have := one_le_length_serialize k h.1.1
     have := one_le_length_serialize v h.1.2
+    obtain ⟨bv, tv, hev, hbv⟩ := serialize_cons v h.1.2
+    have hvh : v.serialize.head? = some bv := by simp [hev]
     obtain ⟨b, t, he, hb⟩ := serialize_cons k h.1.1
     have hk' := item_serialize budget fuel k d (serialize v ++ (serializePairs kvs ++ 0xff :: rest))
       h.1.1 (by omega) (by omega) (by omega)
     rw [he, List.cons_append] at hk'
     simp only [serializePairs, List.append_assoc, he, List.cons_append, pairsUntilBreak, hb, ite_false]
-    simp [hk', item_serialize budget fuel v d _ h.1.2 (by omega) (by omega) (by omega),
+    simp [hk', hvh, hbv, item_serialize budget fuel v d _ h.1.2 (by omega) (by omega) (by omega),
       pairsUntilBreak_serialize budget fuel kvs d rest h.2 (by omega) (by omega) (by omega),
       bind, Except.bind]
 end
@@ -759,6 +761,9 @@ theorem pairsUntilBreak_inv (budget : Nat) :
       simp_all [wellFormedPairs, serializePairs]
     rw [Except.bind_eq_ok] at h
     obtain ⟨⟨key, bs'⟩, hk, h⟩ := h
+    dsimp only at h
+    split at h
+    · simp [fail] at h
     rw [Except.bind_eq_ok] at h
     obtain ⟨⟨v, bs''⟩, hv, h⟩ := h
     rw [Except.bind_eq_ok] at h

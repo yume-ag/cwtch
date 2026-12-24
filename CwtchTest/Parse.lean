@@ -83,6 +83,21 @@ def decodeErr (s : String) : String :=
 #guard (CBOR.decode (bytesOf "f97e00")).toOption.map CBOR.toDiag == some "NaN_1"
 #guard decodeErr "5a00000010" ==
   "byte 5: a string of 16 bytes runs past the end of the input"
+-- A break where a value should be: the map ends after a key with no value.
+#guard decodeErr "bf01ff" == "byte 2: the last key of an indefinite-length map has no value"
+#guard decodeErr "a201ff" == "byte 2: a break with no indefinite-length item to end"
+
+/-! Hex input says what is wrong with it, and where. -/
+def hexErr (s : String) : String :=
+  match readHex s with
+  | .ok _ => "hex"
+  | .error e => e
+
+#guard (readHex "83 01 02 03").toOption == some [0x83, 1, 2, 3]
+#guard hexErr "830" == "there is an odd number of hex digits (3)"
+#guard hexErr "83 0x" == "'x' at byte 4 is not a hex digit"
+#guard hexErr "é0" == "'é' at byte 0 is not a hex digit"
+#guard hexErr "00é" == "'é' at byte 2 is not a hex digit"
 
 /-! ## Rules defined elsewhere
 

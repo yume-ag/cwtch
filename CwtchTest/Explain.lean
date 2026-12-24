@@ -121,6 +121,24 @@ info: ✗ $ […] (2 items) : tx = [inputs: [* input], fee: coin, ? memo: {* tst
 #eval IO.println ((explain Tx (.array [.array [input, input 31 1, input 32 2], 5])).map
   (·.prune.render) |>.getD "")
 
+/-! A long run of parts that fail for the same reason shows the first three. -/
+
+/--
+info: ✗ $ […] (10 items) : a = [* tstr]  ← 10 items left over, from item 0
+  ✗ [0] 1 : tstr  ← left over: a repetition of tstr stopped here, as this doesn't match it: expected tstr
+  ✗ [1] 1  ← left over: the array should end before it
+  ✗ [2] 1  ← left over: the array should end before it
+  ✗ [3] 1  ← left over: the array should end before it
+  ✗ … 6 more  ← left over: the array should end before it
+-/
+#guard_msgs in
+#eval IO.println ((explain (schema "a = [* tstr]" "a") (.array ((List.range 10).map fun _ => 1))).map
+  (·.prune.render) |>.getD "")
+
+-- One more than are shown would take a line either way, so it is shown.
+#guard ((explain (schema "a = [* tstr]" "a") (.array ((List.range 5).map fun _ => 1))).map
+  (·.prune.children.length)) == some 5
+
 /-! The whole annotated data, on success too. -/
 
 /--

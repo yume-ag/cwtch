@@ -164,6 +164,9 @@ def simple (start : List UInt8) (ai : Nat) (bs : List UInt8) : Except Failure (E
 enough fuel for every well-formed encoding. -/
 def outOfFuel : String := "the input is too large to decode"
 
+/-- Why an indefinite-length map ends with a key and no value. -/
+def noValue : String := "the last key of an indefinite-length map has no value"
+
 mutual
 /-- One data item, nested at most `depth` deep, in at most `fuel` steps. -/
 def item (budget : Nat) : Nat → Nat → List UInt8 → Except Failure (Encoded × List UInt8)
@@ -242,9 +245,12 @@ def pairsUntilBreak (budget : Nat) : Nat → Nat → List UInt8 → Except Failu
     if b = 0xff then .ok ([], bs)
     else do
       let (key, bs) ← item budget fuel depth (b :: bs)
-      let (v, bs) ← item budget fuel depth bs
-      let (kvs, bs) ← pairsUntilBreak budget fuel depth bs
-      .ok ((key, v) :: kvs, bs)
+      -- A break here ends the map after a key with no value.
+      if bs.head? = some 0xff then fail bs noValue
+      else do
+        let (v, bs) ← item budget fuel depth bs
+        let (kvs, bs) ← pairsUntilBreak budget fuel depth bs
+        .ok ((key, v) :: kvs, bs)
 end
 
 end Decode

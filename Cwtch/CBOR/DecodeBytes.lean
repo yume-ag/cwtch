@@ -234,9 +234,11 @@ def pairsUntilBreak (budget : Nat) :
       if x = 0xff then .ok (acc.toList, p + 1)
       else match item budget fuel depth p with
         | .error e => .error e
-        | .ok (key, q) => match item budget fuel depth q with
-          | .error e => .error e
-          | .ok (v, q) => pairsUntilBreak budget fuel depth q (acc.push (key, v))
+        | .ok (key, q) =>
+          if b[q]? = some 0xff then fail q Decode.noValue
+          else match item budget fuel depth q with
+            | .error e => .error e
+            | .ok (v, q) => pairsUntilBreak budget fuel depth q (acc.push (key, v))
 end
 
 end
@@ -282,6 +284,9 @@ theorem rest_of_none {p : Nat} (h : b[p]? = none) : rest b p = [] := by
   exact List.drop_eq_nil_of_le h
 
 @[simp] theorem rest_size : rest b b.size = [] := by simp
+
+theorem head_rest (p : Nat) : (rest b p).head? = b[p]? := by
+  rw [getElem?_eq]; simp
 
 @[simp] theorem lift_fail {α : Type} (p : Nat) (m : String) :
     lift b (fail p m : Except Failure (α × Nat)) = .error ⟨rest b p, m⟩ := rfl
@@ -513,7 +518,10 @@ theorem pairsUntilBreak_eq (budget : Nat) : ∀ fuel d p (acc : Array (Encoded �
       rw [item_eq budget fuel d p]
       rcases item b budget fuel d p with _ | ⟨key, q⟩
       · rfl
-      simp only [lift_ok]
+      simp only [lift_ok, head_rest]
+      by_cases hb : b[q]? = some 0xff
+      · simp [hb, Decode.fail, fail]
+      simp only [hb, ↓reduceIte]
       rw [item_eq budget fuel d q]
       rcases item b budget fuel d q with _ | ⟨v, q⟩
       · rfl

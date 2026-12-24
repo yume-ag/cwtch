@@ -169,7 +169,7 @@ Options for generate:
 Exit status: 0 for success, 1 if a schema has errors or data is not valid
 (or not written as --encoding asks),
 2 if an input couldn't be read or got no verdict (with several inputs, the
-others are still checked).
+others are still checked), and 141 if the output is cut short (| head).
 
 Not everything in RFC 8610 is supported yet; `check` and `rules` say what
 isn't. `format` keeps comments before and after rules and group entries, and
@@ -603,11 +603,20 @@ def run (args : List String) : CliM Unit := do
     | "generate" => generate o
     | _ => failWith s!"cwtch: unknown command {cmd} (see cwtch --help)"
 
+/-- The exit status when standard output is closed before everything is
+written (`cwtch validate … | head`): what a SIGPIPE would give, without the
+message. -/
+def brokenPipe : UInt32 := 141
+
 def main (args : List String) : IO UInt32 := do
-  match ← (run args).run with
-  | .ok () => return 0
-  | .error f =>
-    unless f.msg.isEmpty do IO.eprintln f.msg
-    return f.code
+  try
+    match ← (run args).run with
+    | .ok () => return 0
+    | .error f =>
+      unless f.msg.isEmpty do IO.eprintln f.msg
+      return f.code
+  catch
+    | .resourceVanished .. => return brokenPipe
+    | e => throw e
 
 end Cwtch.Cli

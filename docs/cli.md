@@ -26,8 +26,10 @@ input) against a rule, by default the first. It needs only the rules that
 rule uses, so it works even if other parts of the schema aren't supported.
 Exit status is 0 for success; 1 for errors in a schema, invalid data, or data
 not written as `--encoding` asks; and 2 for an input with no verdict: one that
-couldn't be read, was larger than `--max-input`, or ran out of fuel.
-`cwtch --help` has the details.
+couldn't be read, was larger than `--max-input`, or ran out of fuel. If
+whatever reads the output stops early (`| head`), `cwtch` stops quietly
+with status 141, as a program killed by SIGPIPE does. `cwtch --help` has
+the details.
 
 `validate` can check many inputs against the same schema, which is read
 once: repeat `--cbor`, or name the inputs in a file, one per line, with

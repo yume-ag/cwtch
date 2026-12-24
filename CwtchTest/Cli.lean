@@ -90,7 +90,7 @@ def line (S : Schema) (hex : Bool) (file : String) (fuel := defaultFuel) : IO St
       r#""failure":{"path":"$[\"age\"]","reason":"expected 0..150"}}"#)
   -- No verdict: the input isn't hex, or isn't there.
   expect (← line S true "person.cddl")
-    r#"{"file":"person.cddl","rule":"person","result":"error","error":"it is not hex"}"#
+    r#"{"file":"person.cddl","rule":"person","result":"error","error":"it is not hex: ';' at byte 0 is not a hex digit"}"#
   -- No verdict: the validator ran out of fuel, which is not a rejection.
   expect (← line S false "person-valid.cbor" (fuel := 1))
     (r#"{"file":"person-valid.cbor","rule":"person","result":"unknown","# ++

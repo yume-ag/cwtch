@@ -555,8 +555,13 @@ partial def Annot.render (a : Annot) (indent : Nat := 0) : String :=
   let line := s!"{pad}{a.status.mark} {a.label} {a.value}{ty}{msg}"
   String.join (line :: a.children.map fun c => "\n" ++ c.render (indent + 2))
 
-/-- Keep the parts that failed, and their ancestors; runs of parts that
-matched, or weren't checked, are summarised. -/
+/-- How many parts in a row that fail for the same reason are shown before
+the rest are summarised. -/
+def repeatsShown : Nat := 3
+
+/-- Keep the parts that failed, and their ancestors. Runs of parts that
+matched, or weren't checked, are summarised, and so is a long run of parts
+that fail for the same reason, after the first `repeatsShown`. -/
 partial def Annot.prune (a : Annot) : Annot :=
   { a with children := go a.children [] }
 where
@@ -564,7 +569,15 @@ where
   go : List Annot → List Annot → List Annot
     | [], acc => acc.reverse
     | c :: cs, acc =>
-      if c.failed then go cs (c.prune :: acc)
+      if c.failed then
+        let same := if c.children.isEmpty then cs.takeWhile (sameFailure c) else []
+        -- Summarise only what would take more than one line to show.
+        if same.length ≤ repeatsShown then go cs (c.prune :: acc)
+        else
+          let shown := c :: same.take (repeatsShown - 1)
+          let n := same.length + 1 - repeatsShown
+          go (cs.drop same.length)
+            ({ label := "…", value := s!"{n} more", status := c.status } :: shown.reverse ++ acc)
       else
         let same := cs.takeWhile fun d => !d.failed && sameKind c d
         let n := same.length + 1
@@ -577,6 +590,12 @@ where
     | .unchecked, .unchecked => true
     | .ok, .ok => true
     | _, _ => false
+  /-- `d` fails, with nothing below it, for the reason `c` does. -/
+  sameFailure (c d : Annot) : Bool :=
+    d.children.isEmpty &&
+      match c.status, d.status with
+      | .fail m, .fail m' => m == m'
+      | _, _ => false
 
 /-- An annotated tree as JSON: each node's `label`, `value`, `key` (for a map
 member), `rules`, `ty`, `status` (`ok`, `fail` or `unchecked`), `reason` (for
