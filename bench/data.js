@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798154461705,
+  "lastUpdate": 1798156394130,
   "repoUrl": "https://github.com/yume-ag/cwtch",
   "entries": {
     "Time": [
@@ -805,6 +805,121 @@ window.BENCHMARK_DATA = {
             "range": "± 0.0009",
             "unit": "s",
             "extra": "min 0.0951, max 0.099, 10 runs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "committer": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "distinct": true,
+          "id": "a0c319d68ade4d5f8f0516d122213b65cc59321b",
+          "message": "generate --variants from data given (--cbor, --cbor-list)\n\nVariants of data given are made from its bytes as written, so each is one\nchange away from data known to be accepted, such as dataset samples.\n\n- Variants.given makes a base from given data: the validator must accept it\n  and, with --encoding P, it must keep P's rules, in embedded CBOR too, as\n  validate --encoding checks. Otherwise it says why (Unusable).\n- Variants.ofBases is the shared part, taking turns over bases; variants\n  builds its bases and calls it, so seeded output is unchanged. Base and\n  Case carry source, the base's place.\n- generate takes --cbor, --cbor-list, --hex and --max-input, with\n  --variants only. Skipped inputs get a line on standard error; one with no\n  verdict (unreadable, not CBOR, out of fuel) makes the exit status 2.\n  Each variant names its input (text: in PATH; JSON: file). readInput is\n  factored out of checkInput.\n- Tests: given's verdicts, bases taking turns, every variant one change from\n  the bytes given; smoke lines; docs/cli.md section with an example.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T23:50:19Z",
+          "tree_id": "6585e5b18c50f6f938a5ee2d88fd389ebc88184e",
+          "url": "https://github.com/yume-ag/cwtch/commit/a0c319d68ade4d5f8f0516d122213b65cc59321b"
+        },
+        "date": 1798156393544,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "conway: validate 2000 transactions",
+            "value": 0.3017,
+            "range": "± 0.0036",
+            "unit": "s",
+            "extra": "min 0.2938, max 0.3069, 10 runs"
+          },
+          {
+            "name": "conway: validate 200 transactions, --encoding preferred",
+            "value": 0.079,
+            "range": "± 0.0028",
+            "unit": "s",
+            "extra": "min 0.0777, max 0.0861, 10 runs"
+          },
+          {
+            "name": "conway: check",
+            "value": 0.0111,
+            "range": "± 0.0009",
+            "unit": "s",
+            "extra": "min 0.0104, max 0.0131, 10 runs"
+          },
+          {
+            "name": "conway: format",
+            "value": 0.011,
+            "range": "± 0.0004",
+            "unit": "s",
+            "extra": "min 0.0103, max 0.0117, 10 runs"
+          },
+          {
+            "name": "conway: generate 200 transactions",
+            "value": 0.2738,
+            "range": "± 0.0114",
+            "unit": "s",
+            "extra": "min 0.2659, max 0.3053, 10 runs"
+          },
+          {
+            "name": "conway: generate 100 near misses",
+            "value": 0.5465,
+            "range": "± 0.0044",
+            "unit": "s",
+            "extra": "min 0.5391, max 0.5533, 10 runs"
+          },
+          {
+            "name": "conway: generate 50 block variants",
+            "value": 0.2372,
+            "range": "± 0.0026",
+            "unit": "s",
+            "extra": "min 0.2333, max 0.2407, 10 runs"
+          },
+          {
+            "name": "decode 10M items, any",
+            "value": 0.8598,
+            "range": "± 0.0102",
+            "unit": "s",
+            "extra": "min 0.8507, max 0.88, 10 runs"
+          },
+          {
+            "name": "map of 1M keys, any",
+            "value": 0.5993,
+            "range": "± 0.0154",
+            "unit": "s",
+            "extra": "min 0.5892, max 0.6406, 10 runs"
+          },
+          {
+            "name": "regex over 300k strings",
+            "value": 0.2733,
+            "range": "± 0.0061",
+            "unit": "s",
+            "extra": "min 0.2719, max 0.2907, 10 runs"
+          },
+          {
+            "name": "recursive schema, 3M items (ADR 0012)",
+            "value": 0.7692,
+            "range": "± 0.0072",
+            "unit": "s",
+            "extra": "min 0.7632, max 0.786, 10 runs"
+          },
+          {
+            "name": "embedded alternatives, 18 deep (known limit)",
+            "value": 0.6147,
+            "range": "± 0.0161",
+            "unit": "s",
+            "extra": "min 0.5914, max 0.6358, 10 runs"
+          },
+          {
+            "name": "parse a 30k-entry line",
+            "value": 0.0983,
+            "range": "± 0.0024",
+            "unit": "s",
+            "extra": "min 0.0966, max 0.1052, 10 runs"
           }
         ]
       }
