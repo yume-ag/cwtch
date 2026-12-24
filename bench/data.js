@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798146500861,
+  "lastUpdate": 1798148074411,
   "repoUrl": "https://github.com/yume-ag/cwtch",
   "entries": {
     "Time": [
@@ -345,6 +345,121 @@ window.BENCHMARK_DATA = {
             "range": "± 0.0036",
             "unit": "s",
             "extra": "min 0.1089, max 0.1212, 10 runs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "committer": {
+            "email": "nick@topos.org.uk",
+            "name": "Nicholas Clarke",
+            "username": "nc6"
+          },
+          "distinct": true,
+          "id": "d90b914890d58e9ca7bb0074308b15708f6a3591",
+          "message": "CLI failure output: fold repeated failures, quiet broken pipe, hex and break messages\n\n- A long run of parts that fail for the same reason shows the first three\n  and a \"… N more\" line (Annot.prune). An invalid array of 100,000 items\n  printed 100,004 lines (6.3 MB); now 9. --annotate still shows everything.\n- Output cut short by the reader (cwtch ... | head) ends quietly with\n  exit status 141, as SIGPIPE would, not \"uncaught exception: resource\n  vanished\". scripts/smoke.sh checks it.\n- --hex input says what is wrong: an odd number of digits (how many), or\n  which character at which byte isn't a hex digit, or that it isn't UTF-8.\n  (readHex in Cwtch/Load.lean; cborBytes now returns the reason.)\n- An indefinite-length map that ends after a key (bf01ff) says the last key\n  has no value, not \"a break with no indefinite-length item to end\". Both\n  decoders check for it; the round trip and their agreement are proved\n  again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T21:30:27Z",
+          "tree_id": "988003855df70656fdf0439142a753cef0124123",
+          "url": "https://github.com/yume-ag/cwtch/commit/d90b914890d58e9ca7bb0074308b15708f6a3591"
+        },
+        "date": 1798148073808,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "conway: validate 2000 transactions",
+            "value": 0.3117,
+            "range": "± 0.0042",
+            "unit": "s",
+            "extra": "min 0.3056, max 0.3203, 10 runs"
+          },
+          {
+            "name": "conway: validate 200 transactions, --encoding preferred",
+            "value": 1.3966,
+            "range": "± 0.0086",
+            "unit": "s",
+            "extra": "min 1.388, max 1.4089, 10 runs"
+          },
+          {
+            "name": "conway: check",
+            "value": 0.0112,
+            "range": "± 0.0006",
+            "unit": "s",
+            "extra": "min 0.0105, max 0.0125, 10 runs"
+          },
+          {
+            "name": "conway: format",
+            "value": 0.0116,
+            "range": "± 0.001",
+            "unit": "s",
+            "extra": "min 0.0103, max 0.0139, 10 runs"
+          },
+          {
+            "name": "conway: generate 200 transactions",
+            "value": 0.3322,
+            "range": "± 0.0069",
+            "unit": "s",
+            "extra": "min 0.3253, max 0.3426, 10 runs"
+          },
+          {
+            "name": "conway: generate 100 near misses",
+            "value": 1.5239,
+            "range": "± 0.0075",
+            "unit": "s",
+            "extra": "min 1.5115, max 1.5365, 10 runs"
+          },
+          {
+            "name": "conway: generate 50 block variants",
+            "value": 0.2677,
+            "range": "± 0.0071",
+            "unit": "s",
+            "extra": "min 0.2607, max 0.2858, 10 runs"
+          },
+          {
+            "name": "decode 10M items, any",
+            "value": 0.8676,
+            "range": "± 0.0072",
+            "unit": "s",
+            "extra": "min 0.8536, max 0.8745, 10 runs"
+          },
+          {
+            "name": "map of 1M keys, any",
+            "value": 0.6925,
+            "range": "± 0.0465",
+            "unit": "s",
+            "extra": "min 0.6256, max 0.7603, 10 runs"
+          },
+          {
+            "name": "regex over 300k strings",
+            "value": 0.2701,
+            "range": "± 0.0027",
+            "unit": "s",
+            "extra": "min 0.2647, max 0.2739, 10 runs"
+          },
+          {
+            "name": "recursive schema, 3M items (ADR 0012)",
+            "value": 0.7918,
+            "range": "± 0.0072",
+            "unit": "s",
+            "extra": "min 0.7822, max 0.8046, 10 runs"
+          },
+          {
+            "name": "embedded alternatives, 18 deep (known limit)",
+            "value": 0.5957,
+            "range": "± 0.0068",
+            "unit": "s",
+            "extra": "min 0.5909, max 0.6112, 10 runs"
+          },
+          {
+            "name": "parse a 30k-entry line",
+            "value": 0.0975,
+            "range": "± 0.0007",
+            "unit": "s",
+            "extra": "min 0.0967, max 0.0991, 10 runs"
           }
         ]
       }
